@@ -243,7 +243,7 @@ RAZOAVEL_SIGMAS = 1.0
 COLS = [("sel", "Atualizar (x)", 3, "txt", "sel"), ("det", "Detido (x)", 4, "txt", "det"),
         ("qtd", "Nº de ações detidas", 7, "qtd", "det"), ("pcompra", "Preço médio de compra (por ação)", 8, "preco", "det"),
         ("valor_eur", "Valor detido (€)", 12, "eur", "det"), ("lp_eur", "Lucro / prejuízo (€)", 8, "eur", "det"),
-        ("lp_pct", "Lucro / prejuízo (%)", 7, "pct", "det"), ("corr", "Corretora", 8, "txt", "det"),
+        ("lp_pct", "Lucro / prejuízo (%)", 7, "pct", "det"), ("corr", "Plataforma", 13, "txt", "det"),   # V239: vem da folha Posição
         ("nome", "Empresa / ETF", 28, "txt", "id"),
         ("tipo", "Tipo", 5, "txt", "id"), ("codigo", "Código", 7, "txt", "id"),
         ("ticker", "Ticker Yahoo", 10, "txt", "id"), ("bolsa", "Bolsa", 18, "txt", "id"),
@@ -466,7 +466,8 @@ COL = {k: j for j, (k, *_) in enumerate(COLS, start=1)}   # chave -> nº da colu
 # cabeçalhos que mudam na folha ETFs (a mesma coluna, outro texto)
 CAB_ETF = {"nota": "Nota geral ETF (pesos na folha Ponderações)"}
 CAB_RANK = [h for _, h, *_ in COLS]
-CAB_ALIAS = {                                  # V221: cabeçalhos antigos (V218) -> chave, para ler livros anteriores
+CAB_ALIAS = {
+    "Corretora": "corr",                         # V239: agora «Plataforma»                                  # V221: cabeçalhos antigos (V218) -> chave, para ler livros anteriores
     "Nota global: nota geral + nível de preço (2 : 1, folha Ponderações)": "nota_geral",
     "Decisão (pela nota global: nota geral + preço)": "decisao",
     "Decisão (pela nota pelo negócio/preço: nota geral + preço)": "decisao",   # V221/V222
@@ -708,7 +709,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V238", "29/11/2026"
+VERSAO, DATA_VERSAO = "V239", "29/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1115,22 +1116,25 @@ def mov_guardados():
 
 
 def pos_serie(movs, moedas):
-    """V237: Resultado (%) e TIR (%/ano) da carteira ao longo do tempo (semanal), a partir das compras e vendas com data
-    e das cotações em € (sem ajuste de dividendos). [[data, resultado, tir], ...]"""
+    """V239: Resultado (%) e TIR (%/ano) da carteira em cada dia de bolsa, a partir das compras e vendas com data e das
+    cotações diárias em € (sem ajuste de dividendos). -> ([[data, resultado, tir], ...], {"acoes", "etfs", "total": TIR})"""
     import pandas as pd
     ms = [m for m in movs if m.get("ticker") and m.get("data") and m.get("valor")]
     if not ms:
-        return []
+        return [], {}
     ini = datetime.fromisoformat(min(m["data"] for m in ms))
     fim = datetime.now()
     tab, _ = _sim_cotacoes_eur(sorted({m["ticker"] for m in ms}), moedas, ini, fim, ajustado=False)
     if tab is None or not len(tab.columns):
-        return []
-    dias = list(pd.date_range(pd.Timestamp(ini.date()), pd.Timestamp(fim.date()), freq="W-FRI")) + [pd.Timestamp(fim.date())]
-    out = []
-    for dia in dias:
+        return [], {}
+    hoje = pd.Timestamp(fim.date())
+    dias = [d for d in tab.index if pd.Timestamp(ini.date()) <= d <= hoje]
+    if not dias or dias[-1] < hoje:
+        dias.append(hoje)
+
+    def calc(sub, dia):
         q, pago, rec, fl = {}, 0.0, 0.0, []
-        for m in ms:
+        for m in sub:
             d_ = pd.Timestamp(m["data"])
             if d_ > dia:
                 continue
@@ -1142,16 +1146,34 @@ def pos_serie(movs, moedas):
                 rec += m["valor"]
             fl.append((d_.to_pydatetime(), -s_ * m["valor"]))
         if pago <= 0:
-            continue
+            return None, None
         lin = tab.loc[tab.index <= dia]
         if not len(lin):
-            continue
+            return None, None
         px = lin.iloc[-1]
         val = sum(qq * float(px[t]) for t, qq in q.items() if t in px.index and pd.notna(px[t]))
-        res = (val + rec - pago) / pago
-        tir = _xirr(fl + [(dia.to_pydatetime(), val)]) if (dia - pd.Timestamp(ini.date())).days >= 30 else None
-        out.append([dia.date().isoformat(), round(res, 4), round(tir, 4) if isinstance(tir, (int, float)) else None])
-    return out
+        tir = _xirr(fl + [(dia.to_pydatetime(), val)]) if (dia - pd.Timestamp(ini.date())).days >= 60 else None
+        return (val + rec - pago) / pago, tir
+    out = []
+    for dia in dias:
+        res, tir = calc(ms, dia)
+        if res is not None:
+            out.append([dia.date().isoformat(), round(res, 4), round(tir, 4) if isinstance(tir, (int, float)) else None])
+    tirs = {}
+    for k, tp in (("acoes", "Ação"), ("etfs", "ETF"), ("total", None)):
+        sub = [m for m in ms if tp is None or (m.get("tipo") or "Ação") == tp]
+        if sub:
+            fl_ = [(pd.Timestamp(m["data"]).to_pydatetime(), (m["valor"] if m["op"] == "Venda" else -m["valor"])) for m in sub]
+            _, val_ = None, None
+            q = {}
+            for m in sub:
+                q[m["ticker"]] = q.get(m["ticker"], 0.0) + (-1 if m["op"] == "Venda" else 1) * m["qtd"]
+            px = tab.iloc[-1]
+            val_ = sum(qq * float(px[t]) for t, qq in q.items() if t in px.index and pd.notna(px[t]))
+            t_ = _xirr(fl_ + [(hoje.to_pydatetime(), val_)])
+            if isinstance(t_, (int, float)):
+                tirs[k] = round(t_, 4)
+    return out, tirs
 
 
 def folha_movimentos(wb, linhas, etfs, movs):
@@ -1236,16 +1258,16 @@ def dados_posicao(linhas, etfs):
                 tit.append([txt(d.get("nome")), tipo, q, d["valor_eur"] - d["lp_eur"], d["valor_eur"],
                             d.get("beta") if isinstance(d.get("beta"), (int, float)) else None])
     tit.sort(key=lambda x: -x[3])
-    serie = []
+    serie, tirs = [], {}
     try:                                               # V237: Resultado e TIR ao longo do tempo (folha Posição)
         movs = mov_guardados() or []
         if movs:
             moedas = {txt(d.get("ticker")).upper(): txt(d.get("moeda")) for d in list(linhas) + list(etfs)}
-            serie = pos_serie(movs, moedas)
+            serie, tirs = pos_serie(movs, moedas)
     except Exception as e:
         registo(f"aviso: gráfico da posição: {e}")
     return {"quando": f"{datetime.now():%d/%m/%Y %H:%M}", "acoes": tot["acoes"], "etfs": tot["etfs"],
-            "total": tot["total"], "beta": tot.get("beta") or {}, "titulos": tit, "serie": serie}
+            "total": tot["total"], "beta": tot.get("beta") or {}, "titulos": tit, "serie": serie, "tir": tirs}
 
 
 def gravar_posicao(dp):
@@ -1305,7 +1327,8 @@ def janela_posicao():
         res = ttk.Frame(raiz, padding=(12, 4))
         res.pack(fill="x")
         ct = dp["total"][0]
-        cols = ("", "Valor de compra", "% da carteira", "Valor atual", "Lucro / prejuízo", "%", "Beta médio")
+        cols = ("", "Valor de compra", "% da carteira", "Valor atual", "Lucro / prejuízo", "%", "TIR (por ano)", "Beta médio")
+        tirs_ = dp.get("tir") or {}
         bts = dp.get("beta") or {}
         for j, h in enumerate(cols):
             ttk.Label(res, text=h, font=("Segoe UI", 9, "bold"), anchor="e" if j else "w").grid(row=0, column=j, sticky="ew", padx=6)
@@ -1316,45 +1339,17 @@ def janela_posicao():
             cor = verde if l >= 0 else verm
             negr = ("Segoe UI", 10, "bold") if k == "total" else ("Segoe UI", 10)
             vals = (nome, fmt_eur(c), f"{c / ct:.1%}".replace(".", ",") if k != "total" else "100%", fmt_eur(a),
-                    fmt_eur(l, True), (f"{l / c:+.2%}".replace(".", ",") if c else ""), fmt_beta(bts.get(k)))
+                    fmt_eur(l, True), (f"{l / c:+.2%}".replace(".", ",") if c else ""),
+                    (f"{tirs_[k]:+.2%}".replace(".", ",") if isinstance(tirs_.get(k), (int, float)) else "–"),
+                    fmt_beta(bts.get(k)))
             for j, v in enumerate(vals):
+                cor_t = (verde if tirs_[k] >= 0 else verm) if j == 6 and isinstance(tirs_.get(k), (int, float)) else None
                 ttk.Label(res, text=v, font=negr, anchor="e" if j else "w",
-                          foreground=cor if 4 <= j <= 5 else None).grid(row=i, column=j, sticky="ew", padx=6, pady=1)
+                          foreground=cor if 4 <= j <= 5 else cor_t).grid(row=i, column=j, sticky="ew", padx=6, pady=1)
         ttk.Label(raiz, padding=(18, 2, 12, 0), foreground="#595959", font=("Segoe UI", 9), justify="left",
                   text="Beta = volatilidade comparada com o mercado (S&P 500): 1 = oscila como o mercado; "
                        "1,3 = oscila 30% mais; 0,7 = oscila 30% menos.\nBeta médio: média dos títulos, "
                        "ponderada pelo valor atual de cada um.").pack(fill="x")
-        serie = dp.get("serie") or []
-        if len(serie) >= 2:                             # V237: Resultado (%) e TIR (%/ano), escala de −100% a +100%
-            cv = tk.Canvas(raiz, height=190, bg="white", highlightthickness=1, highlightbackground="#d0d0d0")
-            cv.pack(fill="x", padx=12, pady=(6, 0))
-
-            def desenhar(_e=None):
-                cv.delete("all")
-                W, H = max(cv.winfo_width(), 300), max(cv.winfo_height(), 120)
-                x0, x1, y0, y1 = 48, W - 12, 14, H - 22
-                yv = lambda v: y0 + (1 - (max(-1.0, min(1.0, v)) + 1) / 2) * (y1 - y0)
-                for v, lb in ((1, "+100%"), (0.5, "+50%"), (0, "0%"), (-0.5, "−50%"), (-1, "−100%")):
-                    cv.create_line(x0, yv(v), x1, yv(v), fill="#999" if v == 0 else "#e6e6e6")
-                    cv.create_text(x0 - 4, yv(v), text=lb, anchor="e", font=("Segoe UI", 8), fill="#595959")
-                n = len(serie)
-                xv = lambda i: x0 + (x1 - x0) * i / max(1, n - 1)
-                for k_, cor_, nome_ in ((1, "#1f4e79", "Resultado"), (2, "#e46c0a", "TIR (por ano)")):
-                    pts = [(xv(i), yv(p[k_])) for i, p in enumerate(serie) if isinstance(p[k_], (int, float))]
-                    if len(pts) >= 2:
-                        cv.create_line(*[c for pt in pts for c in pt], fill=cor_, width=2)
-                for i in sorted({0, n // 2, n - 1}):
-                    d_ = serie[i][0]
-                    cv.create_text(xv(i), y1 + 10, text=f"{d_[8:10]}/{d_[5:7]}/{d_[:4]}", font=("Segoe UI", 8),
-                                   fill="#595959", anchor="w" if i == 0 else "e" if i == n - 1 else "center")
-                ul = serie[-1]
-                leg = f"Resultado {ul[1]:+.1%}".replace(".", ",")
-                if isinstance(ul[2], (int, float)):
-                    leg += f"   ·   TIR {ul[2]:+.1%}/ano".replace(".", ",")
-                cv.create_text(x0 + 6, y0 + 2, text="━ Resultado", fill="#1f4e79", anchor="nw", font=("Segoe UI", 9, "bold"))
-                cv.create_text(x0 + 96, y0 + 2, text="━ TIR (por ano)", fill="#e46c0a", anchor="nw", font=("Segoe UI", 9, "bold"))
-                cv.create_text(x1 - 4, y0 + 2, text=leg, anchor="ne", font=("Segoe UI", 9), fill="#262626")
-            cv.bind("<Configure>", desenhar)
         ttk.Separator(raiz).pack(fill="x", padx=12, pady=6)
         fr = ttk.Frame(raiz, padding=(12, 0))
         fr.pack(fill="both", expand=True)
@@ -1401,6 +1396,51 @@ def janela_posicao():
         tv.configure(yscrollcommand=sb.set)
         tv.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
+        serie = dp.get("serie") or []
+        if len(serie) >= 2:                             # V239: depois da lista; escala vertical automática; diário
+            cv = tk.Canvas(raiz, height=210, bg="white", highlightthickness=1, highlightbackground="#d0d0d0")
+            cv.pack(fill="x", padx=12, pady=(8, 0))
+
+            def desenhar(_e=None):
+                import math
+                cv.delete("all")
+                W, H = max(cv.winfo_width(), 300), max(cv.winfo_height(), 120)
+                x0, x1, y0, y1 = 54, W - 12, 26, H - 22
+                vs = [p[k_] for p in serie for k_ in (1, 2) if isinstance(p[k_], (int, float))] + [0.0]
+                lo, hi = min(vs), max(vs)
+                if hi - lo < 0.02:
+                    lo, hi = lo - 0.01, hi + 0.01
+                bruto = (hi - lo) / 5
+                passo = next(p_ for p_ in (0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 50, 100)
+                             if p_ >= bruto)
+                lo, hi = math.floor(lo / passo) * passo, math.ceil(hi / passo) * passo
+                yv = lambda v: y0 + (hi - v) / (hi - lo) * (y1 - y0)
+                k_ = lo
+                while k_ <= hi + passo / 2:
+                    cv.create_line(x0, yv(k_), x1, yv(k_), fill="#999" if abs(k_) < passo / 2 else "#e6e6e6")
+                    dec_ = 0 if abs(passo * 100 - round(passo * 100)) < 1e-9 else 1
+                    cv.create_text(x0 - 4, yv(k_), text=f"{k_:+.{dec_}%}".replace(".", ",") if abs(k_) >= passo / 2 else "0%",
+                                   anchor="e", font=("Segoe UI", 8), fill="#595959")
+                    k_ += passo
+                n = len(serie)
+                xv = lambda i: x0 + (x1 - x0) * i / max(1, n - 1)
+                for kk, cor_, nome_ in ((1, "#1f4e79", "Resultado"), (2, "#e46c0a", "TIR (por ano)")):
+                    pts = [(xv(i), yv(p[kk])) for i, p in enumerate(serie) if isinstance(p[kk], (int, float))]
+                    if len(pts) >= 2:
+                        cv.create_line(*[c for pt in pts for c in pt], fill=cor_, width=2)
+                for i in sorted({0, n // 2, n - 1}):
+                    d_ = serie[i][0]
+                    cv.create_text(xv(i), y1 + 10, text=f"{d_[8:10]}/{d_[5:7]}/{d_[:4]}", font=("Segoe UI", 8),
+                                   fill="#595959", anchor="w" if i == 0 else "e" if i == n - 1 else "center")
+                ul = serie[-1]
+                leg = f"Resultado {ul[1]:+.1%}".replace(".", ",")
+                if isinstance(ul[2], (int, float)):
+                    leg += f"   ·   TIR {ul[2]:+.1%}/ano".replace(".", ",")
+                cv.create_text(x0 + 2, 6, text="━ Resultado", fill="#1f4e79", anchor="nw", font=("Segoe UI", 9, "bold"))
+                cv.create_text(x0 + 92, 6, text="━ TIR (por ano; a partir de 60 dias)", fill="#e46c0a", anchor="nw",
+                               font=("Segoe UI", 9, "bold"))
+                cv.create_text(x1 - 4, 6, text=leg, anchor="ne", font=("Segoe UI", 9), fill="#262626")
+            cv.bind("<Configure>", desenhar)
 
     def fechar():
         try:
@@ -1756,7 +1796,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     lista_val(C_SEL, SELECOES)
     lc = get_column_letter(COL["corr"])                 # corretora: lista (em branco / T212 / TRep / T212+TRep)
     dvc = DataValidation(type="list", formula1='"' + ",".join(CORRETORAS) + '"', allow_blank=True)
-    dvc.error, dvc.errorTitle = "Escolhe T212, TRep ou T212+TRep (ou deixa em branco).", "Corretora"
+    dvc.error, dvc.errorTitle = "Escolhe TRD212, IBKR ou TRD212+IBKR (ou deixa em branco).", "Plataforma"
     ws.add_data_validation(dvc)
     dvc.add(f"{lc}{L0 + 1}:{lc}{L0 + MAX_LINHAS}")
     ws[C_SEL].font = Font(bold=True, size=9)
@@ -4318,8 +4358,8 @@ def folha_pesos(wb):
     ws.cell(81, 2, "Escala da Nota pelos Ganhos").font = Font(bold=True, size=12)
     ws["C81"] = ("Patamares da rentabilidade ajustada (%/ano, coluna V) a partir dos quais a Nota pelos Ganhos vale 0, 2, 3, "
                  "4 e 5; entre patamares em linha reta; 0% ou menos = 0. AÇÕES: acima do patamar máximo a nota continua a "
-                 "subir: 5 + (excesso ÷ degrau)^(1/raiz), em que o degrau é a distância entre os dois últimos patamares "
-                 "(raiz 1 = em linha reta; 2 = cada vez mais devagar); pode passar de 5. ETFs: acima do máximo fica 5.")
+                 "subir: 5 + (1 + excesso ÷ degrau)^(1/raiz) − 1, em que o degrau é a distância entre os dois últimos "
+                 "patamares (raiz 1 = em linha reta; 2 = cada vez mais devagar; muito grande = fica perto de 5); pode passar de 5. ETFs: acima do máximo fica 5.")
     ws["C81"].alignment, ws["C81"].font = Alignment(wrap_text=True, vertical="top"), Font(size=9)
     ws.row_dimensions[81].height = 64
     for i, (nome, kp, fm) in enumerate([(G5_TXT_A[k], f"g5a{k}", "0.0%") for k in range(5)]
@@ -6275,7 +6315,7 @@ def ler_estado():
                         estado.setdefault("linhas_ant", {})[idx] = [linha_lida(chaves, v) for v in linhas_t]
                     jq = cab.index("Nº de ações detidas") if "Nº de ações detidas" in cab else None
                     jp = cab.index("Preço médio de compra (por ação)") if "Preço médio de compra (por ação)" in cab else None
-                    jc = cab.index("Corretora") if "Corretora" in cab else None
+                    jc = cab.index("Plataforma") if "Plataforma" in cab else cab.index("Corretora") if "Corretora" in cab else None
                     jtp = cab.index("Tipo") if "Tipo" in cab else None
                     estado.setdefault("tit_mov", []).extend(
                         (_nome_de(v[jn]), txt(v[jt]).upper(), (txt(v[jtp]) if jtp is not None else "") or ("Ação" if idx == 1 else "ETF"))
@@ -12231,8 +12271,8 @@ def g5_nota(r, etf=False):
         raiz_ = max(0.1, float(PESOS.get("g5_raiz", 1.0)))
     except (TypeError, ValueError):
         raiz_ = 1.0
-    degrau = pts[-1][0] - pts[-2][0]
-    return round(5.0 + ((r - pts[-1][0]) / degrau) ** (1 / raiz_), 2) if degrau > 0 else 5.0
+    degrau = pts[-1][0] - pts[-2][0]               # V239: 5 + (1 + excesso/degrau)^(1/raiz) − 1 (raiz enorme -> ~5)
+    return round(5.0 + (1 + (r - pts[-1][0]) / degrau) ** (1 / raiz_) - 1, 2) if degrau > 0 else 5.0
 
 
 def nota_glob(d):
