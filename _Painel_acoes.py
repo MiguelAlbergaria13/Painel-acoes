@@ -709,7 +709,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V239", "29/11/2026"
+VERSAO, DATA_VERSAO = "V240", "29/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -6848,7 +6848,8 @@ main{padding:8px 10px 40px}
 .infx{display:none;color:var(--mu);font-size:11px;margin:3px 0 0 26px}.infx.on{display:block}
 .lv3{display:grid;grid-template-columns:1fr 1.2fr 0.9fr;gap:6px;margin-top:8px}
 .lv3 div{background:var(--bg);border-radius:8px;padding:6px 8px;font-size:11px;color:var(--mu)}.lv3 b{display:block;font-size:13px;color:var(--tx)}
-.lv3 b.cmx{font-size:16px}
+.lv3 b.cmx{font-size:13px;font-weight:400}.lv3 b.pm{font-weight:400}
+.lv3 b.big{font-size:16px;font-weight:700;color:#000}.lv3 b.esp{color:#7030A0}
 .cbt{display:flex;gap:6px;margin-top:8px}.cbt button{flex:1;border:1px solid var(--li);border-radius:8px;padding:6px;background:var(--card);color:var(--tx);font-size:12px}
 .cbt button.on{background:#7f7f7f;color:#fff;border-color:#7f7f7f}
 .card.fora{opacity:.55}.card.nula{opacity:.6;padding:8px 12px}.card.fora .nm b,.card.fora .px{text-decoration:line-through}
@@ -6989,7 +6990,7 @@ function cartao(d){
   return h+'</div></div>';
 }
 // ---- separador Compra (como a folha Compra do Excel): quanto investir em cada título
-const CMP0={a:3.5,e:3.5,t:1000,p:60,s:1,h:1,vq:1,vd:1,vn:1,fa:[],fe:[]};
+const CMP0={a:3.5,e:3.5,t:1000,p:60,s:1,h:1,vq:1,vd:1,vn:1,fa:[],fe:[],d:'notas',w:1};
 // valem sempre as escolhas guardadas mais recentes: as do telemóvel ou as da folha Compra (no último ▶ CALCULAR COMPRA)
 const tsX=D.cmp&&D.cmp.ts||0;
 const cmpCfg=()=>{let c=null;try{c=JSON.parse(localStorage.getItem('cmp_cfg')||'null');}catch(e){}
@@ -7011,11 +7012,14 @@ function compra(){
   <label>Ações: Nota Global ≥<input id="ca" inputmode="decimal" value="${num(c.a,2)}"></label>
   <label>ETFs: Nota Global ≥<input id="ce" inputmode="decimal" value="${num(c.e,2)}"></label>
   <label>Valor total (€)<input id="ct" inputmode="decimal" value="${num(c.t,2)}"></label>
-  <label>% em ações<input id="cp" inputmode="decimal" value="${num(c.p,2)}%"></label></div>
+  <label>Distribuição por % (em ações; vazio = sem divisão)<input id="cp" inputmode="decimal" value="${c.p==null||c.p===''?'':num(c.p,2)+'%'}"></label>
+  <label>Distribuição proporcional<select id="cd"><option value="igual"${c.d==='igual'?' selected':''}>De forma igual</option><option value="notas"${c.d!=='igual'?' selected':''}>Às notas</option></select></label></div>
   <div class="chk"><label><input type="checkbox" id="cs"${ck(c.s)}> Só os que o painel manda comprar</label><button class="inf" data-i="i1">i</button></div>
   <div class="infx" id="i1">Ligado: só entram decisões «Compra forte / média / Compra» (também «… : esperar»). Desligado: entram também os que estão em Manter (ou Venda) mas têm a Nota Global acima do mínimo.</div>
   <div class="chk"><label><input type="checkbox" id="ch"${ck(c.h)}> Incluir os que já tenho</label><button class="inf" data-i="i2">i</button></div>
   <div class="infx" id="i2">Ligado: entram também os títulos que já tens (★), para reforçar. Desligado: só os que ainda não tens.</div>
+  <div class="chk"><label><input type="checkbox" id="cw"${ck(c.w)}> Contar com os «esperar»</label><button class="inf" data-i="i5">i</button></div>
+  <div class="infx" id="i5">Desligado: os de decisão «… esperar (?)» ficam a cinzento, riscados e com 0 € (como os «Não quero»); o valor passa para os outros.</div>
   <div class="chk"><label><input type="checkbox" id="cvq"${ck(c.vq)}> Mostrar os «Não quero»</label></div>
   <div class="chk"><label><input type="checkbox" id="cvd"${ck(c.vd)}> Mostrar os «Não disponível»</label></div>
   <div class="chk"><label><input type="checkbox" id="cvn"${ck(c.vn)}> Mostrar títulos com compra nula</label><button class="inf" data-i="i3">i</button></div>
@@ -7028,23 +7032,27 @@ function compra(){
 }
 function calcCompra(){
   const g=id=>document.getElementById(id),c={a:nPt(g('ca').value)??CMP0.a,e:nPt(g('ce').value)??CMP0.e,
-    t:nPt(g('ct').value)??CMP0.t,p:nPt(g('cp').value)??CMP0.p,s:g('cs').checked?1:0,h:g('ch').checked?1:0,
-    vq:g('cvq').checked?1:0,vd:g('cvd').checked?1:0,vn:g('cvn').checked?1:0};
-  if(c.p>0&&c.p<=1)c.p*=100;
+    t:nPt(g('ct').value)??CMP0.t,p:g('cp').value.trim()===''?'':(nPt(g('cp').value)??CMP0.p),s:g('cs').checked?1:0,h:g('ch').checked?1:0,
+    vq:g('cvq').checked?1:0,vd:g('cvd').checked?1:0,vn:g('cvn').checked?1:0,d:g('cd').value,w:g('cw').checked?1:0};
+  if(c.p!==''&&c.p>0&&c.p<=1)c.p*=100;
+  const semP=c.p===''||c.p==null;                    // V240: sem % = sem divisão (ações e ETFs juntos)
   const porT=new Map([...D.a,...D.e].map(d=>[String(d.t||'').toUpperCase(),d]));
   for(const k of ['a','e'])for(let i=0;i<5;i++){const d=porT.get(g('fs'+k+i).value),b=g('fn'+k+i),v=d?(d.gl??d.ng??d.nt):null;  // V167: nota atual (V221: a Nota Global)
     b.textContent=v==null?'':num(v,2);b.style.background=v==null?'transparent':corGL(v,d&&d.lf);}
   for(const k of ['a','e']){const l=[];for(let i=0;i<5;i++){const t=g('fs'+k+i).value;let v=nPt(g('fp'+k+i).value);
     if(v!=null&&v>1)v/=100;if(t&&v>0)l.push([t,Math.round(v*10000)/10000]);}c['f'+k]=l;}   // V164: fixos
   const c0=cmpCfg();
-  if(['a','e','t','p','s','h','vq','vd','vn'].some(k=>c[k]!==c0[k])||JSON.stringify(c.fa)!==JSON.stringify((c0.fa||[]).map(x=>[x[0],x[1]]))||JSON.stringify(c.fe)!==JSON.stringify((c0.fe||[]).map(x=>[x[0],x[1]]))){c.ts=Date.now();try{localStorage.setItem('cmp_cfg',JSON.stringify(c));}catch(e){}}
+  if(['a','e','t','p','s','h','vq','vd','vn','d','w'].some(k=>c[k]!==c0[k])||JSON.stringify(c.fa)!==JSON.stringify((c0.fa||[]).map(x=>[x[0],x[1]]))||JSON.stringify(c.fe)!==JSON.stringify((c0.fe||[]).map(x=>[x[0],x[1]]))){c.ts=Date.now();try{localStorage.setItem('cmp_cfg',JSON.stringify(c));}catch(e){}}
   const X=cmpX(),nq=new Set(X.nq),nd=new Set(X.nd),q=(document.getElementById('q').value||'').trim().toLowerCase();
   const txtN=(v,L)=>v>=L[0]?'= Compra forte':v>=L[1]?'= Compra média':v>=L[2]?'= Compra':'= abaixo de Compra (entram títulos que o painel não aconselha comprar)';
   const LA=[(D.a[0]&&D.a[0].lf)||4,3.5,3],LE=[(D.e[0]&&D.e[0].lf)||4,3.5,3];
-  g('cx').textContent=`Nota Global: ações ≥ ${num(c.a,2)} · ETFs ≥ ${num(c.e,2)} · ações ${eur(c.t*c.p/100)} · ETFs ${eur(c.t*(1-c.p/100))}`;
+  g('cx').textContent=`Nota Global: ações ≥ ${num(c.a,2)} · ETFs ≥ ${num(c.e,2)} · `+(semP?`ações e ETFs juntos ${eur(c.t)}`:`ações ${eur(c.t*c.p/100)} · ETFs ${eur(c.t*(1-c.p/100))}`)+` · ${c.d==='igual'?'de forma igual':'às notas'}`;
   let h='';
   const todosT=new Map([...D.a,...D.e].map(d=>[String(d.t||'').toUpperCase(),d]));
-  for(const [nome,lista,mn,val,FXL] of [['Ações',D.a,c.a,c.t*c.p/100,c.fa||[]],['ETFs',D.e,c.e,c.t*(1-c.p/100),c.fe||[]]]){
+  const eTk=new Set(D.e.map(d=>String(d.t||'').toUpperCase()));
+  const grupos=semP?[['Ações e ETFs',[...D.a,...D.e],null,c.t,[...(c.fa||[]),...(c.fe||[])]]]:
+    [['Ações',D.a,c.a,c.t*c.p/100,c.fa||[]],['ETFs',D.e,c.e,c.t*(1-c.p/100),c.fe||[]]];
+  for(const [nome,lista,mn0,val,FXL] of grupos){
     const esc_=[],fixT=new Set();
     for(const [tk,pc] of FXL){const d=todosT.get(String(tk).toUpperCase());   // V163: fixos (definidos na folha Compra do Excel)
       if(!d||fixT.has(String(tk).toUpperCase())||!(pc>0))continue;fixT.add(String(tk).toUpperCase());
@@ -7053,7 +7061,7 @@ function calcCompra(){
     for(const d of lista){
       if(fixT.has(String(d.t||'').toUpperCase()))continue;
       let ng=d.gl??d.ng??d.nt;const dc=d.dc||'';   // V221: a Nota Global
-      const L=d.np!=null?LA:LE;
+      const L=d.np!=null?LA:LE,mn=mn0??(eTk.has(String(d.t||'').toUpperCase())?c.e:c.a);
       // a nota pelo negócio/preço da tabela (também nos «esperar»), como no Excel
       if(ng==null||Math.round(ng*100)/100<mn-1e-9)continue;
       if(c.s&&!dc.startsWith('Compra'))continue;
@@ -7062,18 +7070,20 @@ function calcCompra(){
     esc_.sort((a,b)=>(b.fixo!=null)-(a.fixo!=null)||b.ngc-a.ngc);
     const T=d=>String(d.t||'').toUpperCase(),acha=d=>!q||(d.n+' '+d.c+' '+d.t).toLowerCase().includes(q);
     // o que não aparece (procura, «não quero», «não disponível») fica sem valor; cada quadrado desligado esconde sempre
-    const fora=d=>nq.has(T(d))||nd.has(T(d))||!acha(d),soma=esc_.filter(d=>!fora(d)&&d.fixo==null).reduce((s,d)=>s+d.ngc,0);
+    const espF=d=>!c.w&&d.fixo==null&&(d.dc||'').includes(': esperar');   // V240: «esperar» fora da conta
+    const fora=d=>nq.has(T(d))||nd.has(T(d))||!acha(d)||espF(d),bw=d=>c.d==='igual'?1:d.ngc;
+    const soma=esc_.filter(d=>!fora(d)&&d.fixo==null).reduce((s,d)=>s+bw(d),0);
     const sfx=esc_.filter(d=>!fora(d)&&d.fixo!=null).reduce((s,d)=>s+d.fixo,0),resto=Math.max(0,1-sfx);
-    const wd=d=>fora(d)?0:d.fixo!=null?d.fixo/Math.max(1,sfx):(!soma?0:resto*d.ngc/soma);
+    const wd=d=>fora(d)?0:d.fixo!=null?d.fixo/Math.max(1,sfx):(!soma?0:resto*bw(d)/soma);
     let tv=0;
-    const vis=d=>acha(d)&&(c.vq||!nq.has(T(d)))&&(c.vd||!nd.has(T(d)))&&(c.vn||wd(d)*val>=0.005);   // 0 € (também com o grupo a 0 €)
+    const vis=d=>acha(d)&&(c.vq||!nq.has(T(d)))&&(c.vd||!nd.has(T(d)))&&(c.vn||espF(d)||wd(d)*val>=0.005);   // 0 € (também com o grupo a 0 €)
     const cards=esc_.filter(vis).map(d=>{
       const f=fora(d),w=wd(d),v=w*val,pe=d.p!=null&&d.fx!=null?d.p*d.fx:null,na=pe&&v>0?v/pe:null;
       return `<div class="card cmp${f?' fora':''}"><div class="top"><div class="nota" style="background:${corGL(d.ngc,d.lf)}" title="Nota Global (dá os montantes) · em baixo: Ganhos e Negócio/Preço">${num(d.ngc,2)}${d.g5!=null?`<small style="display:block;font-size:9.5px;font-weight:700;margin-top:2px;border-radius:4px;background:${corG5(d.g5,d.lf)}">ganhos ${num(d.g5,2)}</small>`:''}${(d.ng??d.nt)!=null?`<small style="display:block;font-size:9.5px;font-weight:400;margin-top:1px">negócio ${num(d.ng??d.nt,2)}</small>`:''}</div>
       <div class="nm"><b>${d.fixo!=null?'📌 ':''}${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}${d.fixo!=null?' <small style="font-weight:400;color:var(--mu)">(fixo)</small>':''}</b><span>${esc(d.c)} · ${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:inherit">${esc(d.t)} 📈</a>`:''}</span></div>
-      <div class="px">${eur(v)}<span>${num(w*100,1)}% do grupo</span></div></div>
+      <div class="px">${eur(v)}<span>${num(w*100,1)}% ${semP?'do total':'do grupo'}</span></div></div>
       <span class="dec" style="background:${corDecF(d)};${dc_(d)}">${esc(d.dc)}${d.dc0?` <small style="font-weight:400">(no painel: ${esc(d.dc0)})</small>`:''}</span>
-      <div class="lv3"><div>Preço de Mercado<b>${pr(d.p)} ${esc(d.m)}</b></div><div>Preço compra (Limite)<b class="cmx">${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
+      <div class="lv3"><div>Preço de Mercado<b class="pm${(d.dc||'').includes(': esperar')?'':' big'}">${pr(d.p)} ${esc(d.m)}</b></div><div>Preço compra (Limite)<b class="cmx${(d.dc||'').includes(': esperar')?' big esp':''}">${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
       <div>Nº de ações<b>${na==null?'–':num(na,2)}</b></div></div>
       <div class="cbt"><button data-k="nq" data-t="${esc(T(d))}" class="${nq.has(T(d))?'on':''}">Não quero</button><button data-k="nd" data-t="${esc(T(d))}" class="${nd.has(T(d))?'on':''}">Não disponível</button></div></div>`;});
     esc_.forEach(d=>{tv+=wd(d)*val;});
@@ -7087,10 +7097,10 @@ const dc_=d=>(d.dc||'').includes(': esperar')?'color:#7030A0;font-weight:700':(d
 function ligarCompra(){
   const cp=document.getElementById('cp');                       // % sempre com o símbolo (60%, não 0,6)
   cp.addEventListener('focus',()=>{cp.value=cp.value.replace('%','').trim();});
-  cp.addEventListener('blur',()=>{let v=nPt(cp.value);if(v!=null&&v>0&&v<=1)v*=100;cp.value=v==null?'':num(v,2)+'%';});
+  cp.addEventListener('blur',()=>{if(!cp.value.trim()){calcCompra();return;}let v=nPt(cp.value);if(v!=null&&v>0&&v<=1)v*=100;cp.value=v==null?'':num(v,2)+'%';});
   ['ca','ce','ct','cp'].forEach(id=>{const e=document.getElementById(id);e.addEventListener('input',calcCompra);
     e.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();e.blur();}});});
-  ['cs','ch','cvq','cvd','cvn'].forEach(id=>document.getElementById(id).addEventListener('change',calcCompra));
+  ['cs','ch','cvq','cvd','cvn','cd','cw'].forEach(id=>document.getElementById(id).addEventListener('change',calcCompra));
   for(const k of ['a','e'])for(let i=0;i<5;i++){document.getElementById('fs'+k+i).addEventListener('change',calcCompra);
     const e=document.getElementById('fp'+k+i);e.addEventListener('input',calcCompra);
     e.addEventListener('focus',()=>{e.value=e.value.replace('%','').trim();});
@@ -7744,7 +7754,9 @@ def pagina_html(linhas, etfs, texto):
         cp_ = _ler_json(FICH_COMPRA, {})
         if cp_:
             dados["cmp"] = {"a": cp_.get("min_a"), "e": cp_.get("min_e"), "t": cp_.get("total"),
-                            "p": round(100 * cp_["pct_a"]) if isinstance(cp_.get("pct_a"), (int, float)) else None,
+                            "p": round(100 * cp_["pct_a"]) if isinstance(cp_.get("pct_a"), (int, float)) else "",
+                            "d": "igual" if txt(cp_.get("dist")).lower().startswith("de") else "notas",   # V240
+                            "w": 0 if "esperar" in cp_ and not cp_.get("esperar") else 1,
                             "s": 1 if cp_.get("so_compra") else 0, "h": 1 if cp_.get("detidos") else 0,
                             "nq": cp_.get("excluir") or [], "nd": cp_.get("indisp") or [],
                             "fa": cp_.get("fixos_a") or [], "fe": cp_.get("fixos_e") or [],
