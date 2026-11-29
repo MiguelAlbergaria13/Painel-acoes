@@ -709,7 +709,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V240", "29/11/2026"
+VERSAO, DATA_VERSAO = "V241", "29/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2212,7 +2212,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L6", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L7", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -10260,7 +10260,7 @@ SIM_ESPERA = ["Comprar todas", "Só as que não dizem «esperar»"]   # V209
 SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 200, "comprar": SIM_COMPRAR[1],
               "infl": "Portugal",
               "n": 10, "entre": SIM_ENTRE[0], "d_ini": "01/01/2016", "d_fim": "", "bench": "IWDA.AS",
-              "carteira": [], "rodar": SIM_RODAR[0], "lucro_rodar": 0.2, "dist": "De forma igual", "nota_usada": SIM_NOTA[0], "n_a": 5, "v_a": 150, "n_e": 3, "v_e": 100,
+              "carteira": [], "rodar": SIM_RODAR[0], "lucro_rodar": 0.2, "dist": "De forma igual", "nota_min_e": None, "nota_usada": SIM_NOTA[0], "n_a": 5, "v_a": 150, "n_e": 3, "v_e": 100,
               "nota_min": 4}
 SIM_LIN_CART, SIM_MAX_CART = 16, 30          # carteira escolhida: B16:C45
 SIM_LIN_TIT, SIM_MAX_TIT = 16, 60            # resultado por título: N16:R75
@@ -10323,9 +10323,11 @@ def ler_simulador(ex):
     """Escolhas da folha Simulador (como estão agora no Excel)."""
     r = ex.ops([{"op": "ler", "folha": FOLHA_SIM, "rng": "C4:F13"},
                 {"op": "ler", "folha": FOLHA_SIM, "rng": f"B{SIM_LIN_CART}:C{SIM_LIN_CART + SIM_MAX_CART - 1}"},
-                {"op": "ler", "folha": FOLHA_SIM, "rng": "H7:J7"}])
+                {"op": "ler", "folha": FOLHA_SIM, "rng": "H6:J7"}])
     v, cart = r[0], r[1]
-    lin7 = (r[2] or [[None, None, None]])[0] if len(r) > 2 else [None, None, None]
+    lin6 = (r[2] or [[None] * 3, [None] * 3])[0] if len(r) > 2 else [None] * 3
+    lin7 = (r[2] or [[None] * 3, [None] * 3])[-1] if len(r) > 2 else [None] * 3
+    nme_ = _sim_num(lin6[2]) if txt(sem_esp(lin6[0])).startswith("ETFs: nota mínima") else None
     dist_ = txt(sem_esp(lin7[2])) if txt(sem_esp(lin7[0])).startswith("Distribuição") else ""
     g = lambda i, j: sem_esp(v[i][j]) if i < len(v) and j < len(v[i]) else None
     p = {"ini_sim": txt(g(0, 0)) or "Não", "ini_val": _sim_num(g(0, 3)) or 0, "per": txt(g(1, 0)) or "Nenhum",
@@ -10343,6 +10345,7 @@ def ler_simulador(ex):
         d = _sim_data(p[k])
         p[k] = d.strftime("%d/%m/%Y") if d else ""
     p["comprar"] = SIM_COMPRAR[_sim_cod(p["comprar"]) - 1]
+    p["nota_min_e"] = nme_                                # V241
     p["dist"] = DIST_OPC[1] if dist_.strip().lower().startswith("às") or dist_.strip().lower().startswith("as ") \
         else DIST_OPC[0]                                  # V236
     if isinstance(p.get("lucro_rodar"), (int, float)) and p["lucro_rodar"] > 1:   # 20 = 20%
@@ -10457,8 +10460,13 @@ def folha_simulador(wb):
                 "comprado quando deixa de esperar; nas «em cada data» o título não é escolhido nessa data)")
     ws["G8"] = ("(F7: com «Ações e ETFs», opções 2, 3, 5, 6, 9, 11: cada compra divide-se assim entre ações e ETFs; na "
                 "opção 5, N em cada parte · J7: dentro de cada parte, ou por todos se F7 estiver vazia, «De forma igual» ou "
-                "«Às notas» (a nota usada em F10, na data da compra); não conta na carteira escolhida, que tem os seus pesos)")
+                "«Às notas» (a nota usada em F10, na data da compra); não conta na carteira escolhida, que tem os seus pesos · J6: "
+                "nota mínima dos ETFs; com ela, a da F6 (opções 3 e 6) e a da C13 (5, 8-12) ficam só para as ações)")
     ws["G8"].font = Font(italic=True, size=9, color="808080")
+    ws["H6"] = "ETFs: nota mínima (vazio = a mesma)"   # V241: F6 / C13 só para as ações
+    ws["H6"].font, ws["H6"].alignment = Font(bold=True), Alignment(horizontal="right")
+    ws.merge_cells("H6:I6")
+    entrada("J6", p.get("nota_min_e"), "0.00")
     ws["H7"] = "Distribuição proporcional"           # V236
     ws["H7"].font, ws["H7"].alignment = Font(bold=True), Alignment(horizontal="right")
     ws.merge_cells("H7:I7")
@@ -13580,13 +13588,13 @@ def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, 
                 investido += entra
             nt = notas.loc[dia].dropna()
             nt = nt[[t for t in nt.index if pd.notna(px.get(t)) and px.get(t) > 0]]
-            if minimo is not None:
-                nt = nt[nt >= minimo]
+            if minimo is not None:                     # V241: pode ser um por título (ações / ETFs)
+                nt = nt[nt >= (minimo.reindex(nt.index) if hasattr(minimo, "reindex") else minimo)]
             if ordem is not None:                       # ordena por outra coisa (nível de preço) entre os que passam
                 ov = ordem.loc[dia].reindex(nt.index).dropna()
                 nt = ov
             esc = list(nt.sort_values(ascending=False).index[:int(limite)]) if modo == "n" else \
-                list(nt[nt >= limite].index)
+                list(nt[nt >= (limite.reindex(nt.index) if hasattr(limite, "reindex") else limite)].index)
             for t in esc:
                 vezes[t] = vezes.get(t, 0) + 1
             if not esc and entra:
@@ -13681,7 +13689,11 @@ def simular():
         pa = min(1.0, max(0.0, pa))
     dividir = isinstance(pa, float) and p["entre"] == SIM_ENTRE[0] and cod in (2, 3, 5, 6, 9, 11)
     nota_de = {txt(d.get("ticker")).upper(): _sim_num(d.get("nota")) for d in acoes + etfs if txt(d.get("ticker"))}
-    passa = lambda d: nmin is None or (_sim_num(d.get("nota")) is not None and _sim_num(d["nota"]) >= nmin)
+    nme = p.get("nota_min_e") if isinstance(p.get("nota_min_e"), (int, float)) else None   # V241: mínimo dos ETFs
+    etf_tk = {txt(d.get("ticker")).upper() for d in etfs if txt(d.get("ticker"))}
+    lim_tk = lambda t, base: nme if (nme is not None and base is not None and t in etf_tk) else base
+    passa = lambda d: (lim_tk(txt(d.get("ticker")).upper(), nmin) is None or (_sim_num(d.get("nota")) is not None and
+                       _sim_num(d["nota"]) >= lim_tk(txt(d.get("ticker")).upper(), nmin)))
     if not dinamico:                                      # nota mínima: só entram os que a cumprem (nota de hoje)
         acoes_c, etfs_c = [d for d in acoes if passa(d)], [d for d in etfs if passa(d)]
     else:
@@ -13726,7 +13738,8 @@ def simular():
         pesos = {txt(d["ticker"]).upper(): 1.0 for d in sel}
     elif cod == 3:
         m = p["n"] if p["n"] is not None else 4
-        sel = [d for d in univ_c if isinstance(_sim_num(d.get("nota")), (int, float)) and _sim_num(d["nota"]) >= m]
+        sel = [d for d in univ_c if isinstance(_sim_num(d.get("nota")), (int, float))
+               and _sim_num(d["nota"]) >= lim_tk(txt(d.get("ticker")).upper(), m)]
         pesos = {txt(d["ticker"]).upper(): 1.0 for d in sel}
     else:
         pesos = {}
@@ -13742,7 +13755,7 @@ def simular():
         if pesos and not any(pesos.values()):
             pesos = {t: 1.0 for t in pesos}
         pesos = {t: w for t, w in pesos.items() if w > 0 and
-                 (nmin is None or nota_de.get(t) is None or nota_de[t] >= nmin)}
+                 (lim_tk(t, nmin) is None or nota_de.get(t) is None or nota_de[t] >= lim_tk(t, nmin))}
     if pesos and cod != 4 and p.get("dist") == DIST_OPC[1]:   # V236: «Às notas» (a nota de hoje; dinâmicas: em cada data)
         pesos = {t: (max(float(nota_de[t]), 0.01) if isinstance(nota_de.get(t), (int, float)) else w)
                  for t, w in pesos.items()}
@@ -13893,6 +13906,12 @@ def simular():
             notas_p = notas_p.mask(esp_df.reindex(columns=notas_p.columns).fillna(False).astype(bool))
     modo = "n" if cod in (5, 10) else "nota"              # 6 e 12: todos os que passam o limite
     limite = (p["n"] or 10) if modo == "n" else (p["n"] if p["n"] is not None else 3.5)
+    if nme is not None and dinamico:                      # V241: os ETFs com a sua nota mínima
+        cols_ = list(pesos_ok)
+        if modo == "nota":
+            limite = pd.Series({t: (nme if t in etf_tk else limite) for t in cols_})
+        if nmin is not None:
+            nmin = pd.Series({t: (nme if t in etf_tk else nmin) for t in cols_})
     if dividir and not duplo:                             # V209: % em ações, o resto em ETFs
         tk_a = [t for t in pesos_ok if tipos.get(t) == "Ação"]
         tk_e = [t for t in pesos_ok if tipos.get(t) == "ETF"]
