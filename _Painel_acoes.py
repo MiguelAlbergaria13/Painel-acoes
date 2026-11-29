@@ -241,9 +241,10 @@ RAZOAVEL_SIGMAS = 1.0
 # Colunas da tabela, por ordem: (chave, cabeçalho, largura, formato, grupo)
 #   formato: "txt", "preco" ou "pct";  grupo: decide a cor do cabeçalho
 COLS = [("sel", "Atualizar (x)", 3, "txt", "sel"), ("det", "Detido (x)", 4, "txt", "det"),
+        ("corr", "Plataforma", 13, "txt", "det"),       # V242: na coluna C (vem da folha Posição)
         ("qtd", "Nº de ações detidas", 7, "qtd", "det"), ("pcompra", "Preço médio de compra (por ação)", 8, "preco", "det"),
         ("valor_eur", "Valor detido (€)", 12, "eur", "det"), ("lp_eur", "Lucro / prejuízo (€)", 8, "eur", "det"),
-        ("lp_pct", "Lucro / prejuízo (%)", 7, "pct", "det"), ("corr", "Plataforma", 13, "txt", "det"),   # V239: vem da folha Posição
+        ("lp_pct", "Lucro / prejuízo (%)", 7, "pct", "det"),
         ("nome", "Empresa / ETF", 28, "txt", "id"),
         ("tipo", "Tipo", 5, "txt", "id"), ("codigo", "Código", 7, "txt", "id"),
         ("ticker", "Ticker Yahoo", 10, "txt", "id"), ("bolsa", "Bolsa", 18, "txt", "id"),
@@ -709,7 +710,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V241", "29/11/2026"
+VERSAO, DATA_VERSAO = "V242", "29/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1424,22 +1425,44 @@ def janela_posicao():
                     k_ += passo
                 n = len(serie)
                 xv = lambda i: x0 + (x1 - x0) * i / max(1, n - 1)
-                for kk, cor_, nome_ in ((1, "#1f4e79", "Resultado"), (2, "#e46c0a", "TIR (por ano)")):
-                    pts = [(xv(i), yv(p[kk])) for i, p in enumerate(serie) if isinstance(p[kk], (int, float))]
-                    if len(pts) >= 2:
-                        cv.create_line(*[c for pt in pts for c in pt], fill=cor_, width=2)
+                VERDE_, VERM_ = "#2e7d32", "#c62828"      # V242: positivos a verde, negativos a vermelho
+                for kk, larg_, tr_ in ((1, 3, None), (2, 2, (5, 3))):   # Resultado: cheio, mais grosso; TIR: tracejado
+                    pts = [(xv(i), p[kk]) for i, p in enumerate(serie) if isinstance(p[kk], (int, float))]
+                    for (xa, va), (xb, vb) in zip(pts, pts[1:]):
+                        if (va >= 0) == (vb >= 0):
+                            segs = [((xa, va), (xb, vb))]
+                        else:                              # corta no zero para mudar de cor
+                            xz = xa + (xb - xa) * (0 - va) / (vb - va)
+                            segs = [((xa, va), (xz, 0.0)), ((xz, 0.0), (xb, vb))]
+                        for (xp, vp), (xq, vq) in segs:
+                            cor_ = VERDE_ if (vp + vq) / 2 >= 0 else VERM_
+                            cv.create_line(xp, yv(vp), xq, yv(vq), fill=cor_, width=larg_, dash=tr_ or ())
+                    if kk == 1 and pts:                    # máximo positivo e máximo negativo do Resultado
+                        ip = max(range(len(pts)), key=lambda i_: pts[i_][1])
+                        ineg = min(range(len(pts)), key=lambda i_: pts[i_][1])
+                        for i_, cor_ in ((ip, VERDE_), (ineg, VERM_)):
+                            xm, vm = pts[i_]
+                            if (cor_ == VERDE_ and vm > 0) or (cor_ == VERM_ and vm < 0):
+                                cv.create_oval(xm - 4, yv(vm) - 4, xm + 4, yv(vm) + 4, fill=cor_, outline="white")
+                                d_ = serie[[i2 for i2, p in enumerate(serie) if isinstance(p[1], (int, float))][i_]][0]
+                                cv.create_text(min(max(xm, x0 + 60), x1 - 60), yv(vm) + (-11 if vm > 0 else 11),
+                                               text=f"{vm:+.1%} ({d_[8:10]}/{d_[5:7]}/{d_[2:4]})".replace(".", ","),
+                                               fill=cor_, font=("Segoe UI", 8, "bold"))
                 for i in sorted({0, n // 2, n - 1}):
                     d_ = serie[i][0]
                     cv.create_text(xv(i), y1 + 10, text=f"{d_[8:10]}/{d_[5:7]}/{d_[:4]}", font=("Segoe UI", 8),
                                    fill="#595959", anchor="w" if i == 0 else "e" if i == n - 1 else "center")
                 ul = serie[-1]
-                leg = f"Resultado {ul[1]:+.1%}".replace(".", ",")
-                if isinstance(ul[2], (int, float)):
-                    leg += f"   ·   TIR {ul[2]:+.1%}/ano".replace(".", ",")
-                cv.create_text(x0 + 2, 6, text="━ Resultado", fill="#1f4e79", anchor="nw", font=("Segoe UI", 9, "bold"))
-                cv.create_text(x0 + 92, 6, text="━ TIR (por ano; a partir de 60 dias)", fill="#e46c0a", anchor="nw",
+                cv.create_text(x0 + 2, 6, text="━ Resultado", fill="#262626", anchor="nw", font=("Segoe UI", 9, "bold"))
+                cv.create_text(x0 + 92, 6, text="╍ TIR (por ano; a partir de 60 dias)", fill="#262626", anchor="nw",
                                font=("Segoe UI", 9, "bold"))
-                cv.create_text(x1 - 4, 6, text=leg, anchor="ne", font=("Segoe UI", 9), fill="#262626")
+                xr = x1 - 4
+                if isinstance(ul[2], (int, float)):
+                    t2 = cv.create_text(xr, 6, text=f"TIR {ul[2]:+.1%}/ano".replace(".", ","), anchor="ne",
+                                        font=("Segoe UI", 9, "bold"), fill=VERDE_ if ul[2] >= 0 else VERM_)
+                    xr = cv.bbox(t2)[0] - 12
+                cv.create_text(xr, 6, text=f"Resultado {ul[1]:+.1%}".replace(".", ","), anchor="ne",
+                               font=("Segoe UI", 9, "bold"), fill=VERDE_ if ul[1] >= 0 else VERM_)
             cv.bind("<Configure>", desenhar)
 
     def fechar():
