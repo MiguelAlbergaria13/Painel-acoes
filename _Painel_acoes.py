@@ -765,7 +765,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V250", "30/11/2026"
+VERSAO, DATA_VERSAO = "V252", "30/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -5485,8 +5485,50 @@ def incluir_novos(novos):
     base = re.sub(r" · \+\d+ acrescentado.*$", "", txt(r[2][0][0]) or "Atualizado")
     texto = base + f" · +{len(novos)} acrescentado(s) em {datetime.now():%d/%m/%Y %H:%M}"
     wb = construir(folhas[1], texto, folhas[2], criterios, acrescentados, estado)
+    apagados_foto(folhas[1], folhas[2])                   # V251
     guardar_e_abrir(wb)
     registo(f"acrescentados ao painel: {', '.join(t for _, _, t, _, _ in novos)}")
+
+
+FICH_APAG = os.path.join(PASTA_AUX, BASE + "_titulos_apagados.json")   # V251
+APAGADOS = set()          # V251: tickers cujas linhas o utilizador apagou das folhas: não voltam no ▶ ATUALIZAR
+
+
+def apagados_atualizar(ant):
+    """V251: compara os tickers das folhas agora com os do último livro construído; os que desapareceram foram
+    apagados à mão -> ficam em APAGADOS (até voltarem a estar nas folhas, p. ex. pelo ➕ ACRESCENTAR)."""
+    g = _ler_json(FICH_APAG, {})
+    apag = {t.upper() for t in g.get("apag", [])}
+    agora = set()
+    for idx in (1, 2):
+        if idx not in ant:
+            continue
+        cur = {txt(d.get("ticker")).upper() for d in ant[idx] if txt(d.get("ticker"))}
+        agora |= cur
+        ult = {t.upper() for t in (g.get("ult") or {}).get(str(idx), [])}
+        if cur and ult:
+            novos_ = ult - cur
+            if novos_:
+                print(f"{'Ações' if idx == 1 else 'ETFs'}: {len(novos_)} título(s) apagado(s) da folha não voltam: "
+                      + ", ".join(sorted(novos_)[:12]) + (" …" if len(novos_) > 12 else ""))
+            apag |= novos_
+    apag -= agora
+    g["apag"] = sorted(apag)
+    _gravar_json(FICH_APAG, g)
+    APAGADOS.clear()
+    APAGADOS.update(apag)
+
+
+def apagados_foto(linhas, etfs):
+    """V251: os tickers do livro acabado de construir (para o próximo ▶ ATUALIZAR saber o que foi apagado)."""
+    try:
+        g = _ler_json(FICH_APAG, {})
+        g["ult"] = {"1": sorted({txt(d.get("ticker")).upper() for d in linhas if txt(d.get("ticker"))}),
+                    "2": sorted({txt(d.get("ticker")).upper() for d in etfs if txt(d.get("ticker"))})}
+        g["apag"] = sorted(set(g.get("apag", [])) - set(g["ult"]["1"]) - set(g["ult"]["2"]))
+        _gravar_json(FICH_APAG, g)
+    except Exception as e:
+        print("   aviso: lista dos títulos apagados:", e)
 
 
 def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
@@ -5535,6 +5577,9 @@ def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
         for a in variantes(t):
             final = (a or t).upper()
             chaves = {final} if modo == "todos" else {t.upper(), final}
+            if final in APAGADOS or (modo != "todos" and t.upper() in APAGADOS):   # V251: apagado à mão
+                entrou = True
+                continue
             if chaves & vistos_t:
                 continue
             vistos_t |= chaves
@@ -5553,6 +5598,9 @@ def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
               + ", ".join(rep[:12]) + (" …" if len(rep) > 12 else ""))
     print(f"Bolsa: {MODOS[modo]}.")
     tickers = sorted({a[2] for a in todos} | {a for a in alt_de if a})
+    if not tickers:                            # V252: nenhum título a descarregar (p. ex. todos em dia): nada a fazer
+        print("Nenhum título para descarregar por inteiro.")
+        return [], []
     LONGO.update(longo_prazo(yf, [a[2] for a in todos]))
     print("A descarregar cotações diárias dos últimos 3 anos...")
     inicio = ((REF or datetime.now()) - timedelta(days=max(d for _, d in PERIODOS) + 10)).strftime("%Y-%m-%d")
@@ -6911,6 +6959,9 @@ def atualizar_precos(reclassificar=False, ganhos=False):
                 break
             linhas.append(d)
         folhas[idx] = (criterio, linhas)
+    if 1 in folhas and 2 in folhas and folhas[1][1] and folhas[2][1]:   # V251: títulos apagados à mão
+        apagados_atualizar({k_: v_[1] for k_, v_ in folhas.items()})
+        apagados_foto(folhas[1][1], folhas[2][1])
     try:                                          # V243: também aqui os x, nº, preço médio e plataforma da Posição
         rm = _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:I{MOV_L0 + MOV_MAX - 1}"}])
         if rm and txt(rm[0][0][0]) == MOV_CAB[0]:
@@ -9233,6 +9284,8 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             if rf is not None:
                 print(f"{nm}: situação em {rf:%d/%m/%Y} (preços e médias dessa data; analistas e valor justo de hoje).")
         # só os títulos que estão nas folhas (os que apagou não voltam)
+        if servidor is None and not estado.get("universo_incompleto"):
+            apagados_atualizar(estado.get("linhas_ant", {}))            # V251
         univ = None if (estado.get("universo_incompleto") or not estado.get("universo")) else estado["universo"]
         # o que atualizar em cada folha: Tudo / Assinalados / NG ≥ x (as outras linhas ficam como estão, a rosa)
         ant = estado.get("linhas_ant", {})
@@ -9266,8 +9319,6 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                     continue                        # atualização parcial escolhida ou data passada: como antes
                 dv = _ext_devidos(ant[idx], dias_ext, nome_)
                 if dv is not None:
-                    novos_ = {t.upper() for _, _, t, _, tp in acrescentados if (tp == "ETF") == (idx == 2)}
-                    dv |= novos_ - {txt(d.get("ticker")).upper() for d in ant[idx]}   # acrescentados novos
                     per[idx] = True
                     if idx == 1:
                         esc_a = dv
@@ -9410,6 +9461,8 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                     modo=modo_atual(), lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []))
         g_no_atualizar(linhas, etfs, estado, so, dias_ext if any(per.values()) else 0)   # V190: nota pelos ganhos (descarrega 10 anos de cotações)
         wb = construir(linhas, texto, etfs, criterios, acrescentados, estado)
+        if servidor is None:
+            apagados_foto(linhas, etfs)            # V251
         OCULTOS.clear()
         guardar_e_abrir(wb)                     # abre o livro e repõe os filtros (OCULTOS = as linhas que escondem)
         gerar_html(linhas, etfs, texto if isinstance(texto, str) else texto[0] if so == "acoes" else texto[1])
