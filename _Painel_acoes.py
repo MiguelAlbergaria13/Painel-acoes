@@ -765,7 +765,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V254", "30/11/2026"
+VERSAO, DATA_VERSAO = "V255", "30/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -13540,7 +13540,7 @@ def g_calcular(acoes, todos_nm, p, etf_, pre=None, gravar=True):
     for l in (linhas[:10] if gravar else []):
         if l[19] is not None:
             print(f"   {l[0]:3d}. {str(l[1])[:30]:30} nota pelos ganhos {l[19]:4.2f} (rent. {l[4]:+6.1%}, ajustada {l[3]:+6.1%})"
-                  f" · fator preço {l[8]:4.2f}")
+                  + (f" · fator preço {l[8]:4.2f}" if isinstance(l[8], (int, float)) else " · estimada pelas retas"))
     return res, gerado
 
 
