@@ -359,7 +359,7 @@ for _c in COLS:
 COLS = _cols + [("moeda_alt", "Moeda alternativa", 6, "txt", "ind"),
                 ("fx_alt", "Câmbio: moeda da cotação -> alternativa", 9, "geral", "ind"),
                 ("desat", "Não atualizado na última atualização parcial (1)", 5, "geral", "ind")]
-OCULTAS = ("moeda_alt", "fx_alt", "desat", "corr", "lp10", "lp5", "val_sempre", "val10", "val5", "val3", "val1", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "vol1a", "rec_media", "fator_tend", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
+OCULTAS = ("moeda_alt", "fx_alt", "desat", "lp10", "lp5", "val_sempre", "val10", "val5", "val3", "val1", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "vol1a", "rec_media", "fator_tend", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
            "compra", "compra_alt", "compra_pct")     # compra razoável (trigger): já não se usa; fica só a compra máxima   # corr: corretora (escondida por agora; os valores ficam)
 # larguras mais estreitas e letra 9 em algumas colunas
 _LARG = {"decisao": 30, "preco_hora": 10, "pont": 7, "etf_acoes": 7, "etf_desc": 24, "etf_comp": 30, "qual": 6, "saude_n": 6,
@@ -710,7 +710,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V243", "30/11/2026"
+VERSAO, DATA_VERSAO = "V244", "30/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1120,9 +1120,11 @@ def pos_serie(movs, moedas):
     """V239: Resultado (%) e TIR (%/ano) da carteira em cada dia de bolsa, a partir das compras e vendas com data e das
     cotações diárias em € (sem ajuste de dividendos). -> ([[data, resultado, tir], ...], {"acoes", "etfs", "total": TIR})"""
     import pandas as pd
-    ms = [m for m in movs if m.get("ticker") and m.get("data") and m.get("valor")]
+    ms = [m for m in movs if m.get("ticker") and m.get("valor")]
     if not ms:
         return [], {}
+    d0_ = min((m["data"] for m in ms if m.get("data")), default=datetime.now().date().isoformat())
+    ms = [m if m.get("data") else {**m, "data": d0_} for m in ms]     # V244: sem data = a 1.ª data (contam na mesma)
     ini = datetime.fromisoformat(min(m["data"] for m in ms))
     fim = datetime.now()
     tab, _ = _sim_cotacoes_eur(sorted({m["ticker"] for m in ms}), moedas, ini, fim, ajustado=False)
@@ -1154,7 +1156,8 @@ def pos_serie(movs, moedas):
         px = lin.iloc[-1]
         val = sum(qq * float(px[t]) for t, qq in q.items() if t in px.index and pd.notna(px[t]))
         tir = _xirr(fl + [(dia.to_pydatetime(), val)]) if (dia - pd.Timestamp(ini.date())).days >= 60 else None
-        return (val + rec - pago) / pago, tir
+        base = pago - rec if pago - rec > 0 else pago   # V244: o dinheiro posto (os lucros das vendas são reinvestidos)
+        return (val + rec - pago) / base, tir
     out = []
     for dia in dias:
         res, tir = calc(ms, dia)
@@ -1171,7 +1174,7 @@ def pos_serie(movs, moedas):
                 q[m["ticker"]] = q.get(m["ticker"], 0.0) + (-1 if m["op"] == "Venda" else 1) * m["qtd"]
             px = tab.iloc[-1]
             val_ = sum(qq * float(px[t]) for t, qq in q.items() if t in px.index and pd.notna(px[t]))
-            t_ = _xirr(fl_ + [(hoje.to_pydatetime(), val_)])
+            t_ = _xirr(fl_ + [(hoje.to_pydatetime(), val_)]) if (hoje - pd.Timestamp(ini.date())).days >= 60 else None
             if isinstance(t_, (int, float)):
                 tirs[k] = round(t_, 4)
     return out, tirs
@@ -1265,6 +1268,17 @@ def dados_posicao(linhas, etfs):
         if movs:
             moedas = {txt(d.get("ticker")).upper(): txt(d.get("moeda")) for d in list(linhas) + list(etfs)}
             serie, tirs = pos_serie(movs, moedas)
+            # V244: o resumo com a mesma base do gráfico: investido = pago nas compras − recebido nas vendas;
+            # lucro = valor atual + recebido − pago (o que se ganhou nas vendas também conta)
+            for k_, tp_ in (("acoes", "Ação"), ("etfs", "ETF")):
+                sub = [m for m in movs if m.get("ticker") and m.get("valor") and (m.get("tipo") or "Ação") == tp_]
+                if sub:
+                    pago = sum(m["valor"] for m in sub if m["op"] != "Venda")
+                    rec = sum(m["valor"] for m in sub if m["op"] == "Venda")
+                    tot[k_] = (pago - rec, tot[k_][1])   # valor atual − investido = atual + recebido − pago
+            tot["total"] = (tot["acoes"][0] + tot["etfs"][0], tot["acoes"][1] + tot["etfs"][1])
+            if serie and tot["total"][0]:                 # último ponto = o do resumo (preços da última atualização)
+                serie[-1][1] = round((tot["total"][1] - tot["total"][0]) / tot["total"][0], 4)
     except Exception as e:
         registo(f"aviso: gráfico da posição: {e}")
     return {"quando": f"{datetime.now():%d/%m/%Y %H:%M}", "acoes": tot["acoes"], "etfs": tot["etfs"],
@@ -1328,7 +1342,7 @@ def janela_posicao():
         res = ttk.Frame(raiz, padding=(12, 4))
         res.pack(fill="x")
         ct = dp["total"][0]
-        cols = ("", "Valor de compra", "% da carteira", "Valor atual", "Lucro / prejuízo", "%", "TIR (por ano)", "Beta médio")
+        cols = ("", "Investido (compras − vendas)", "% da carteira", "Valor atual", "Lucro / prejuízo", "%", "TIR (por ano)", "Beta médio")
         tirs_ = dp.get("tir") or {}
         bts = dp.get("beta") or {}
         for j, h in enumerate(cols):
@@ -1959,7 +1973,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
                        if j - 1 in vertical else Alignment(horizontal="center", vertical="center", wrap_text=True))
         ws.column_dimensions[let(j)].width = larguras[j - 1]
     ws.column_dimensions["A"].width = 3                 # coluna «Atualizar (x)»: estreita (texto ao alto)
-    for k_, w_ in (("valor_eur", 10), ("bolsa", 12), ("corr", 4.78)):    # mais estreitas (V243: Plataforma)
+    for k_, w_ in (("valor_eur", 10), ("bolsa", 12), ("corr", 5.49)):    # mais estreitas (V244: Plataforma = 4,78 no Excel)
         if k_ in COL:
             ws.column_dimensions[let(COL[k_])].width = w_
     # altura do cabeçalho: chega para o texto mais comprido (letra 8: ≈ 1,3 caracteres por unidade de largura na
