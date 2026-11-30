@@ -317,7 +317,7 @@ COLS = [("sel", "Atualizar (x)", 3, "txt", "sel"), ("det", "Detido (x)", 4, "txt
         ("saude_n", "Saúde financeira (0-5)", 8, "nota", "conselho"),
         ("sinal", "Médias 100/200: compra / venda próxima ou por inversão", 18, "txt", "conselho"),
         ("saude", "Saúde financeira: detalhe (ALERTA = nota geral no máx. 2,5)", 16, "txt", "conselho"),
-        ("lp_txt", "Longo prazo: subida média por ano (desde sempre; 10 anos; 5 anos; 3 anos; 1 ano)", 15, "txt", "conselho"),
+        ("lp_txt", "Longo prazo: subida média por ano (desde sempre; 10 anos; 5 anos; 3 anos, só informativo; 1 ano) e fator de tendência", 15, "txt", "conselho"),
         ("div", "Dividendo anual por ação", 7, "preco", "fund"),
         ("div_yield", "Dividend yield (%)", 7, "pct", "fund"),
         ("payout", "Payout ratio (% do lucro)", 7, "pct", "fund"),
@@ -520,6 +520,7 @@ COL = {k: j for j, (k, *_) in enumerate(COLS, start=1)}   # chave -> nº da colu
 CAB_ETF = {"nota": "Nota geral ETF (pesos na folha Ponderações)"}
 CAB_RANK = [h for _, h, *_ in COLS]
 CAB_ALIAS = {
+    "Longo prazo: subida média por ano (desde sempre; 10 anos; 5 anos; 3 anos; 1 ano)": "lp_txt",   # V246
     "Corretora": "corr",                         # V239: agora «Plataforma»                                  # V221: cabeçalhos antigos (V218) -> chave, para ler livros anteriores
     "Nota global: nota geral + nível de preço (2 : 1, folha Ponderações)": "nota_geral",
     "Decisão (pela nota global: nota geral + preço)": "decisao",
@@ -762,7 +763,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V245", "30/11/2026"
+VERSAO, DATA_VERSAO = "V247", "30/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1678,6 +1679,8 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         traceback.print_exc()
         print("   aviso: folha Posição não criada:", e)
     try:
+        if not PESOS_LIDOS[0]:                        # V247: nunca escrever as de omissão por cima das do utilizador
+            carregar_pesos(Excel(FICHEIRO) if os.name == "nt" or os.path.exists(FICHEIRO) else None)
         folha_pesos(wb)
     except Exception as e:
         print("   aviso: folha Ponderações não criada:", e)
@@ -3497,6 +3500,7 @@ MARCA_PESOS = "pesos V048"           # folha Ponderações já com as percentage
 PESOS_ANTIGOS = {"pont": 0.75, "qual": 0.125, "saude": 0.125, "tend": 0.0, "etf_pont": 0.75, "etf_acoes": 0.25,
                  "etf_tend": 0.0, "usar_tend": 0, "lp_brando": 0, "pico_lucro": 0}   # = classificação de antes da V039
 PESOS = dict(PESOS_PROPOSTOS)
+PESOS_LIDOS = [False]      # V247: só se reescreve a folha Ponderações depois de ler o que lá está
 PESOS_TXT = [  # (chave, componente, o que representa)
     ("pont", "Sinal (pontuação 1-5)",
      "O momento e o preço: médias 100/200 (tendência), valor justo face ao preço e potencial dos analistas a 12 meses. "
@@ -3542,6 +3546,7 @@ def usar_pesos(p, origem=""):
     q.update({k: float(v) for k, v in (p or {}).items() if k in q and isinstance(v, (int, float))})
     if _pesos_ok(q):
         PESOS.update(q)
+        PESOS_LIDOS[0] = True
         if origem:
             print(f"Ponderações ({origem}): ações {pc1(PESOS['pont'])} sinal + {pc1(PESOS['qual'])} qualidade + "
                   f"{pc1(PESOS['saude'])} saúde + {pc1(PESOS['tend'])} tendência LP; ETFs {pc1(PESOS['etf_pont'])} sinal + "
@@ -4049,7 +4054,10 @@ def fator_txt(ft):
         porque += f"; volatilidade {vol[0]:.0%} → × {vol[1]:.2f}".replace(".", ",")
     if fb > 1.004:
         porque += f"; estável (oscila pouco e sobe com regularidade) → × {fb:.2f}".replace(".", ",")
-    return (f"fator {f:.2f}".replace(".", ",") + f" (média ponderada {pc(m)}/ano; {porque})"
+    v6 = next((v for nome, v, _ in partes if nome == "Últimos 6 meses"), None)
+    return (f"fator {f:.2f}".replace(".", ",") + f" (índice de tendência {pc(m)}/ano, não é a rentabilidade: pesa "
+            "sobretudo o último ano e os 6 meses, as quedas a dobrar; só reduz abaixo de +10%/ano"
+            + (f"; 6 meses {pc(v6)}/ano" if v6 is not None else "") + f"; {porque})"
             + (f" → penaliza a nota geral × {f:.2f}".replace(".", ",") if f < 0.90 else
                f" → reduz ligeiramente a nota geral × {f:.2f}".replace(".", ",") if f < 0.995 else
                f" → premeia a nota geral × {f:.2f}".replace(".", ",") + " (no máx. 5)" if f > 1.004 else ""))
@@ -5433,6 +5441,7 @@ def incluir_novos(novos):
         folhas[2 if d.get("tipo") == "ETF" else 1].append(d)
     pontuar_etfs(folhas[2])
     criterios, acrescentados, estado = ler_estado()
+    carregar_pesos(ex)                                    # V247: as Ponderações como estão (antes ficavam as de omissão)
     carregar_simulador(ex)                                # V213: o que está escrito no Simulador e no Histórico
     carregar_historico(ex)
     base = re.sub(r" · \+\d+ acrescentado.*$", "", txt(r[2][0][0]) or "Atualizado")
@@ -12896,6 +12905,68 @@ def g_vals_params(blocos):
 G_PRE = {}                       # V206: cotações já descarregadas (para calcular a nota pelos ganhos em várias datas)
 
 
+def _g_estimada(d, p, etf_, ng_painel=None):
+    """V246: para os títulos sem Ganhos calculados (sem cotações no período, histórico curto, cotações que não batem):
+    rent. anual estimada a partir das retas da coluna Longo prazo (1, 3, 5 e 10 anos), por troços (0-1, 1-3, 3-5 e
+    5-10 anos), cada troço com o peso da meia-vida (como a ponderada mensal), e os mesmos fatores (preço, volatilidade,
+    qualidade e saúde). Devolve (rent. ajustada, rent. estimada, texto) ou None."""
+    import math
+    def v_(k):
+        x = d.get(k)
+        if not isinstance(x, (int, float)):
+            return None
+        x = x / 100 if abs(x) > 3 else x
+        return x if x > -0.99 else None
+    anos = float(p.get("anos") or 10)
+    hz = [(h, v_(k)) for h, k in ((1, "val1"), (3, "val3"), (5, "val5"), (10, "val10"))]
+    if hz[0][1] is None and isinstance(d.get("inc1a"), (int, float)):
+        hz[0] = (1, v_("inc1a"))
+    hz = [(h, v) for h, v in hz if v is not None and h <= anos + 0.05]
+    if not hz:
+        return None
+    meia = p.get("meia") or 0
+    meia = meia if 0 < meia < 1e5 else None
+    soma = sw = 0.0
+    h0, l0 = 0.0, 0.0
+    for h, v in hz:
+        lh = h * math.log1p(v)                       # subida acumulada (log) até h anos atrás
+        r = (lh - l0) / (h - h0)                     # subida por ano (log) do troço h0..h
+        w = (meia / math.log(2) * (0.5 ** (h0 / meia) - 0.5 ** (h / meia))) if meia else (h - h0)
+        soma += w * r
+        sw += w
+        h0, l0 = h, lh
+    pond = math.exp(soma / sw) - 1
+    vol = d.get("vol1a") if isinstance(d.get("vol1a"), (int, float)) and d.get("vol1a") > 0 else None
+    met = p.get("met") or ALT_METODOS[0]
+    _pes = [x for x in (d.get("pe"), d.get("pe_fwd")) if isinstance(x, (int, float)) and x > 0]
+    pe0 = max(_pes) if _pes else None
+    nv = d.get("nivel_preco") if isinstance(d.get("nivel_preco"), (int, float)) and d.get("nivel_preco") > 0 else None
+    usar = ("nivel" if met in ("Nível do painel", ALT_METODOS[1]) else "tend" if met == "Distância à tendência" else
+            "pe" if met == "P/E" else ("pe" if pe0 is not None else "nivel" if nv is not None else "tend"))
+    f_pe, obs = 1.0, []
+    if usar == "nivel" and nv is not None:
+        f_pe = (3.0 / nv) ** (1 / p["m"])
+        obs.append(f"nível {nv:.2f}")
+    elif usar == "pe":
+        if pe0 is None:
+            pe_u = p["pe_ref"] if etf_ else p["pe_max"]
+        else:
+            pe_u = max(min(pe0, p["pe_max"]), min(p.get("pe_min") or 0, p["pe_ref"]))
+            obs.append(f"P/E {pe0:.1f}")
+        f_pe = (pe_u / p["pe_ref"]) ** (1 / p["m"])
+    f_vol = 1.0 if not p.get("n") or not vol else max(1.0, (vol / p["vol_ref"]) ** (1 / p["n"]))
+    f = f_pe * f_vol
+    q_, s_n = d.get("qual"), d.get("saude_n")
+    ng_ = (q_ + s_n) / 2 if isinstance(q_, (int, float)) and isinstance(s_n, (int, float)) and q_ > 0 and s_n > 0 \
+        else ng_painel
+    if p.get("k") and isinstance(ng_, (int, float)) and ng_ > 0:
+        f = f / (ng_ / 3.0) ** (1 / p["k"])
+    nota = pond / f if pond >= 0 else pond * f
+    txt_ = ("estimada pelas retas do Longo prazo (" + "; ".join(f"{h} ano{'s' if h > 1 else ''} {v:+.0%}"
+                                                              for h, v in hz).replace(".", ",") + ")")
+    return nota, pond, " · ".join([txt_] + obs)
+
+
 def g_calcular(acoes, todos_nm, p, etf_, pre=None, gravar=True):
     """Nota pelos Ganhos de cada título (acoes: dicionários com as colunas do painel). Devolve ({ticker: {g_…}}, texto).
     V206: pre = G_PRE de um cálculo anterior (não descarrega outra vez); gravar=False não muda o último cálculo."""
@@ -13109,6 +13180,15 @@ def g_calcular(acoes, todos_nm, p, etf_, pre=None, gravar=True):
                        txt(d.get("decisao")), nt_painel.get(t), pos_painel.get(t), None, real_t, real_a,
                        (pond - pond_ref) if pond is not None and pond_ref is not None else None,
                        " · ".join(obs) or None])
+    if dref is None:                                   # V246: os sem Ganhos: estimativa pelas retas do Longo prazo
+        por_t = {txt(d.get("ticker")).upper(): d for d in acoes}
+        for l in linhas:
+            if l[4] is None and l[2] in por_t:
+                e_ = _g_estimada(por_t[l[2]], p, etf_, nt_painel.get(l[2]))
+                if e_:
+                    l[3], l[4] = e_[0], e_[1]
+                    l[5] = l[6] = l[7] = l[8] = l[9] = None
+                    l[17] = e_[2] + (f" · ({l[17].replace(': sem nota', '')})" if l[17] else "")
     # V221: Nota pelos Ganhos absoluta (pela rent. ajustada; tabelas G5_ESCALA de ações e de ETFs)
     ref5 = None
     for l in linhas:
