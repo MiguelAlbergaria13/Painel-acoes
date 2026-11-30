@@ -196,6 +196,49 @@ ACOES = [
     ("Caterpillar", "CAT", "CAT", "NYSE"),
     ("Wells Fargo", "WFC", "WFC", "NYSE"),
     ("Taiwan Semiconductor (ADR)", "TSM", "TSM", "NYSE"),
+    # V245: com bons resultados a 5/10 anos ou recomendados (bancos, defesa, semicondutores, dividendos, PSI, EUA)
+    ("CaixaBank", "CABK", "CABK.MC", "Bolsa de Madrid"),
+    ("Banco Sabadell", "SAB", "SAB.MC", "Bolsa de Madrid"),
+    ("Bankinter", "BKT", "BKT.MC", "Bolsa de Madrid"),
+    ("Commerzbank", "CBK", "CBK.DE", "Xetra"),
+    ("Société Générale", "GLE", "GLE.PA", "Euronext Paris"),
+    ("ABN AMRO", "ABN", "ABN.AS", "Euronext Amesterdão"),
+    ("KBC Group", "KBC", "KBC.BR", "Euronext Bruxelas"),
+    ("Erste Group", "EBS", "EBS.VI", "Viena"),
+    ("Raiffeisen Bank International", "RBI", "RBI.VI", "Viena"),
+    ("Banco BPM", "BAMI", "BAMI.MI", "Borsa Italiana"),
+    ("BPER Banca", "BPE", "BPE.MI", "Borsa Italiana"),
+    ("Bank of Ireland", "BIRG", "BIRG.IR", "Euronext Dublin"),
+    ("Thales", "HO", "HO.PA", "Euronext Paris"),
+    ("Leonardo", "LDO", "LDO.MI", "Borsa Italiana"),
+    ("Hensoldt", "HAG", "HAG.DE", "Xetra"),
+    ("Dassault Aviation", "AM", "AM.PA", "Euronext Paris"),
+    ("Renk", "R3NK", "R3NK.DE", "Xetra"),
+    ("OHB", "OHB", "OHB.DE", "Xetra"),
+    ("Saab", "SAAB B", "SAAB-B.ST", "Estocolmo"),
+    ("Kongsberg Gruppen", "KOG", "KOG.OL", "Oslo"),
+    ("AIXTRON", "AIXA", "AIXA.DE", "Xetra"),
+    ("BE Semiconductor Industries", "BESI", "BESI.AS", "Euronext Amesterdão"),
+    ("Technoprobe", "TPRO", "TPRO.MI", "Borsa Italiana"),
+    ("AT&S", "ATS", "ATS.VI", "Viena"),
+    ("Saipem", "SPM", "SPM.MI", "Borsa Italiana"),
+    ("ArcelorMittal", "MT", "MT.AS", "Euronext Amesterdão"),
+    ("Ferrovial", "FER", "FER.MC", "Bolsa de Madrid"),
+    ("Prysmian", "PRY", "PRY.MI", "Borsa Italiana"),
+    ("Hannover Re", "HNR1", "HNR1.DE", "Xetra"),
+    ("NN Group", "NN", "NN.AS", "Euronext Amesterdão"),
+    ("ASR Nederland", "ASRNL", "ASRNL.AS", "Euronext Amesterdão"),
+    ("Poste Italiane", "PST", "PST.MI", "Borsa Italiana"),
+    ("Michelin", "ML", "ML.PA", "Euronext Paris"),
+    ("Mota-Engil", "EGL", "EGL.LS", "Euronext Lisboa"),
+    ("CTT", "CTT", "CTT.LS", "Euronext Lisboa"),
+    ("REN", "RENE", "RENE.LS", "Euronext Lisboa"),
+    ("Corticeira Amorim", "COR", "COR.LS", "Euronext Lisboa"),
+    ("Comfort Systems USA", "FIX", "FIX", "NYSE"),
+    ("Arista Networks", "ANET", "ANET", "NYSE"),
+    ("Lam Research", "LRCX", "LRCX", "Nasdaq"),
+    ("Axon Enterprise", "AXON", "AXON", "Nasdaq"),
+    ("Amphenol", "APH", "APH", "NYSE"),
 ]
 
 # ETFs UCITS (os que se compram na Europa, p. ex. na Trading 212) sobre os mesmos mercados.
@@ -221,6 +264,15 @@ ETFS = [
     ("iShares Core Euro Government Bond (obrigações do Estado zona euro)", "IEGA", "IEGA.AS", "Euronext Amesterdão"),
     ("iShares $ Treasury Bond 20+yr (obrigações EUA longo prazo)", "IDTL", "IDTL.L", "Londres"),
     ("Xetra-Gold (ouro)", "4GLD", "4GLD.DE", "Xetra"),
+    # V245: com bons resultados a 5 anos ou de dividendos
+    ("iShares EURO STOXX Banks 30-15 (DE)", "EXX1", "EXX1.DE", "Xetra"),
+    ("iShares STOXX Europe 600 Banks (DE)", "EXV1", "EXV1.DE", "Xetra"),
+    ("VanEck Semiconductor", "VVSM", "VVSM.DE", "Xetra"),
+    ("VanEck Gold Miners (mineiras de ouro)", "G2X", "G2X.DE", "Xetra"),
+    ("iShares Gold Producers (mineiras de ouro)", "IS0E", "IS0E.DE", "Xetra"),
+    ("SPDR S&P Euro Dividend Aristocrats", "SPYW", "SPYW.DE", "Xetra"),
+    ("Vanguard FTSE All-World High Dividend Yield (Acc)", "VGWD", "VGWD.DE", "Xetra"),
+    ("iShares STOXX Global Select Dividend 100 (DE)", "ISPA", "ISPA.DE", "Xetra"),
 ]
 
 # períodos analisados: (nome curto, dias de calendário)
@@ -710,7 +762,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V244", "30/11/2026"
+VERSAO, DATA_VERSAO = "V245", "30/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1468,7 +1520,7 @@ def janela_posicao():
                                 cv.create_oval(xm - 4, yv(vm) - 4, xm + 4, yv(vm) + 4, fill=cor_, outline="white")
                                 d_ = serie[[i2 for i2, p in enumerate(serie) if isinstance(p[1], (int, float))][i_]][0]
                                 cv.create_text(min(max(xm, x0 + 60), x1 - 60), yv(vm) + (-11 if vm > 0 else 11),
-                                               text=f"{vm:+.1%} ({d_[8:10]}/{d_[5:7]}/{d_[2:4]})".replace(".", ","),
+                                               text=f"{vm:+.2%} ({d_[8:10]}/{d_[5:7]}/{d_[2:4]})".replace(".", ","),
                                                fill=cor_, font=("Segoe UI", 8, "bold"))
                 for i in sorted({0, n // 2, n - 1}):
                     d_ = serie[i][0]
@@ -1480,10 +1532,10 @@ def janela_posicao():
                                font=("Segoe UI", 9, "bold"))
                 xr = x1 - 4
                 if isinstance(ul[2], (int, float)):
-                    t2 = cv.create_text(xr, 6, text=f"TIR {ul[2]:+.1%}/ano".replace(".", ","), anchor="ne",
+                    t2 = cv.create_text(xr, 6, text=f"TIR {ul[2]:+.2%}/ano".replace(".", ","), anchor="ne",
                                         font=("Segoe UI", 9, "bold"), fill=VERDE_ if ul[2] >= 0 else VERM_)
                     xr = cv.bbox(t2)[0] - 12
-                cv.create_text(xr, 6, text=f"Resultado {ul[1]:+.1%}".replace(".", ","), anchor="ne",
+                cv.create_text(xr, 6, text=f"Resultado {ul[1]:+.2%}".replace(".", ","), anchor="ne",
                                font=("Segoe UI", 9, "bold"), fill=VERDE_ if ul[1] >= 0 else VERM_)
             cv.bind("<Configure>", desenhar)
 
@@ -7238,14 +7290,14 @@ function evolucao(){                           // V243: Resultado e TIR da folha
       for(const [p1,v1,p2,v2] of sg)g+=`<line x1="${p1}" y1="${yv(v1)}" x2="${p2}" y2="${yv(v2)}" stroke="${(v1+v2)/2>=0?VD:VM}" stroke-width="${lw}"${da?` stroke-dasharray="${da}"`:''}/>`;}
     if(kk===1&&pts.length){let ip=0,im=0;pts.forEach((p,i)=>{if(p[1]>pts[ip][1])ip=i;if(p[1]<pts[im][1])im=i;});
       for(const [i,c] of [[ip,VD],[im,VM]]){const [x,v]=pts[i];if((c===VD&&v>0)||(c===VM&&v<0))
-        g+=`<circle cx="${x}" cy="${yv(v)}" r="3.5" fill="${c}" stroke="#fff"/><text x="${Math.min(Math.max(x,x0+30),x1-30)}" y="${yv(v)+(v>0?-6:12)}" font-size="8.5" font-weight="700" text-anchor="middle" fill="${c}">${(v>0?'+':'')+num(v*100,1)}%</text>`;}}
+        g+=`<circle cx="${x}" cy="${yv(v)}" r="3.5" fill="${c}" stroke="#fff"/><text x="${Math.min(Math.max(x,x0+30),x1-30)}" y="${yv(v)+(v>0?-6:12)}" font-size="8.5" font-weight="700" text-anchor="middle" fill="${c}">${(v>0?'+':'')+num(v*100,2)}%</text>`;}}
   }
   const d0=S[0][0],d1=S[n-1][0],fd=d=>d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(2,4);
   g+=`<text x="${x0}" y="${H-4}" font-size="8" fill="#595959">${fd(d0)}</text><text x="${x1}" y="${H-4}" font-size="8" fill="#595959" text-anchor="end">${fd(d1)}</text>`;
   const ul=S[n-1],cr=v=>v>=0?VD:VM,T=P.t||{};
-  const lin=(nm,k)=>T[k]!=null?`<span style="color:${cr(T[k])}">${nm} ${(T[k]>=0?'+':'')+num(T[k]*100,1)}%</span>`:'';
+  const lin=(nm,k)=>T[k]!=null?`<span style="color:${cr(T[k])}">${nm} ${(T[k]>=0?'+':'')+num(T[k]*100,2)}%</span>`:'';
   return `<div class="card"><b>Evolução: Resultado (━) e TIR por ano (╍)</b>
-  <div style="font-size:12px;font-weight:700;margin:4px 0"><span style="color:${cr(ul[1])}">Resultado ${(ul[1]>=0?'+':'')+num(ul[1]*100,1)}%</span>${ul[2]!=null?` · <span style="color:${cr(ul[2])}">TIR ${(ul[2]>=0?'+':'')+num(ul[2]*100,1)}%/ano</span>`:''}</div>
+  <div style="font-size:12px;font-weight:700;margin:4px 0"><span style="color:${cr(ul[1])}">Resultado ${(ul[1]>=0?'+':'')+num(ul[1]*100,2)}%</span>${ul[2]!=null?` · <span style="color:${cr(ul[2])}">TIR ${(ul[2]>=0?'+':'')+num(ul[2]*100,2)}%/ano</span>`:''}</div>
   <div style="font-size:11px;margin-bottom:4px">TIR: ${[lin('ações','acoes'),lin('ETFs','etfs'),lin('total','total')].filter(x=>x).join(' · ')||'–'}</div>
   <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${g}</svg>
   <div style="display:flex;gap:6px;justify-content:flex-end">${['Automática','±50%','±100%'].map((t,i)=>`<button style="border:1px solid #c9ccd1;border-radius:6px;padding:3px 8px;font-size:12px;background:${ESCG===i?'#1f3b57':'#fff'};color:${ESCG===i?'#fff':'#1f3b57'}" onclick="ESCG=${i};try{localStorage.setItem('escg',${i})}catch(e){};mostrar()">${t}</button>`).join('')}</div></div>`;
@@ -7911,6 +7963,8 @@ NOME_IDX = {1: "Ações(2)", 2: "ETFs(2)"}          # livros da V179-V189: as fo
                                                   # usa 1 e 2 e o Excel.ops traduz enquanto o livro não for refeito
 NOME_PROC_ANT = {FOLHA_PROC: "Procurar ações", FOLHA_PROC_ETF: "Procurar ETFs"}     # nomes até à V122
 P_TXT, P_CRIT, P_REG, P_N = "C3", "C4", "C5", "C6"
+P_LISTA_COL, P_LISTA_L0, P_LISTA_N = "L", 4, 300    # V245: lista de tickers / nomes (um por linha) para ▶ PROCURAR
+P_LISTA = f"{P_LISTA_COL}{P_LISTA_L0}:{P_LISTA_COL}{P_LISTA_L0 + P_LISTA_N - 1}"
 MAXP = 500            # nº máximo de resultados
 CAB_P = ["x", "Empresa / ETF", "Tipo", "Código", "Ticker Yahoo", "Bolsa", "Capitalização (mil M USD)",
          "Moeda", "Já está em", "Pontuação / outras bolsas da mesma empresa ou fundo (não se copiam)"]
@@ -7969,10 +8023,17 @@ ETFS_CANDIDATOS = {
     "Emergentes e Ásia": ["EMIM.AS", "IS3N.DE", "VFEM.AS", "XMME.DE", "IJPA.AS", "VJPN.AS"],
     "Obrigações": ["IEGA.AS", "IEAC.AS", "EUNA.DE", "XGLE.DE", "IDTL.L", "VAGF.DE"],
     "Ouro": ["4GLD.DE", "SGLN.L", "IGLN.L", "EWG2.DE", "SGLD.L"],
-    "Setores e temas": ["VVSM.DE", "QDVE.DE", "INRG.L", "2B76.DE", "IUHC.L"],
-    "Dividendos": ["VHYL.AS", "TDIV.AS", "ISPA.DE"],
+    "Setores e temas": ["VVSM.DE", "QDVE.DE", "INRG.L", "2B76.DE", "IUHC.L", "EXX1.DE", "EXV1.DE", "G2X.DE",
+                        "IS0E.DE", "DFEN.DE"],
+    "Dividendos": ["VHYL.AS", "TDIV.AS", "ISPA.DE", "SPYW.DE", "VGWD.DE"],
+    "Países": ["GRE.PA", "FLXK.DE", "LYXIB.MC", "IMIB.MI"],
 }
 CATEGORIAS_ETF = ["Todas"] + list(ETFS_CANDIDATOS)
+# V245: 2.ª opção do critério: títulos recomendados que ainda não estão no painel
+REC = "Recomendadas pelos analistas (só as que ainda não estão no painel)"
+REC_ETF = "Recomendados: melhor valorização em 5 anos (só os que ainda não estão no painel)"
+CRIT_LISTA = [CRITERIOS[0], REC] + CRITERIOS[1:]
+CRIT_LISTA_ETF = [CRITERIOS_ETF[0], REC_ETF] + CRITERIOS_ETF[1:]
 _EUROPA = ["gb", "de", "fr", "nl", "ch", "es", "it", "se", "dk", "no", "fi", "be", "pt", "ie", "at"]
 _ASIA = ["jp", "cn", "hk", "tw", "kr", "sg", "au", "nz", "in"]
 _EMERG = ["cn", "tw", "kr", "in", "br", "mx", "za", "sa", "ae", "tr", "pl", "gr", "cl", "id", "th", "my"]
@@ -8065,7 +8126,7 @@ def folha_procurar(wb, pf):
             ws[f"{col}{linha}"].border = borda
     ws[P_TXT] = None
     if True:
-        crits, regs = (CRITERIOS_ETF, CATEGORIAS_ETF) if etf else (CRITERIOS, list(REGIOES))
+        crits, regs = (CRIT_LISTA_ETF, CATEGORIAS_ETF) if etf else (CRIT_LISTA, list(REGIOES))
         ws[P_CRIT], ws[P_REG], ws[P_N] = crits[0], ("Todas" if etf else "EUA + Europa"), (30 if etf else 100)
         ws[P_N].alignment = Alignment(horizontal="left")
         def lista(itens, col):                  # lista longa (> 255 caracteres): numa coluna escondida da folha
@@ -8082,6 +8143,17 @@ def folha_procurar(wb, pf):
                                                       "Valor inválido", False)
             ws.add_data_validation(dv)
             dv.add(cel)
+    c_ = ws[f"{P_LISTA_COL}2"]                    # V245: lista de vários tickers (ou nomes), um por linha
+    c_.value = "Lista para ▶ PROCURAR (cola aqui, um ticker ou nome por linha):"
+    c_.font = Font(bold=True, color="1F4E79")
+    c_.alignment = Alignment(wrap_text=True, vertical="bottom")
+    ws.row_dimensions[2].height = 30
+    ws[f"{P_LISTA_COL}3"] = "(ações e ETFs juntos; C3 tem de estar vazio)"
+    ws[f"{P_LISTA_COL}3"].font = Font(italic=True, size=8, color="595959")
+    ws.column_dimensions[P_LISTA_COL].width = 30
+    for i in range(P_LISTA_L0, P_LISTA_L0 + P_LISTA_N):
+        ws[f"{P_LISTA_COL}{i}"].fill = amarelo
+        ws[f"{P_LISTA_COL}{i}"].border = borda
     botao(ws, "B8", "▶ PROCURAR", f"{PROTOCOLO}://procurar/{qual}", "2E75B6", "1F4E79")
     ws.merge_cells("D8:F8")
     botao(ws, "D8", "★ MAIS SIGNIFICATIVOS" if etf else "★ MAIS SIGNIFICATIVAS", f"{PROTOCOLO}://top/{qual}",
@@ -8097,7 +8169,9 @@ def folha_procurar(wb, pf):
     ws[C_ESTADO] = ("Escreve um nome e carrega em ▶ PROCURAR, ou escolhe o critério e a " +
                     ("categoria" if etf else "região") + " e carrega em ★.")
     ws[C_ESTADO].font = Font(italic=True, color="595959")
-    ws["B10"] = (("▶ PROCURAR: os " + ("ETFs" if etf else "ações") + " que o Yahoo encontra para o texto em C3. ")
+    ws["B10"] = (("▶ PROCURAR: os " + ("ETFs" if etf else "ações") + " que o Yahoo encontra para o texto em C3; ou, com vários "
+                  "tickers em C3 separados por vírgulas, ou uma lista na coluna " + P_LISTA_COL + " (um por linha, "
+                  "ações e ETFs juntos), cada um desses títulos (se C3 tiver um só nome, procura o C3). ")
                  + ("★ MAIS SIGNIFICATIVOS: os N ETFs europeus (UCITS) maiores (património) ou mais transacionados da "
                     "categoria, a partir de uma lista dos mais conhecidos (o Yahoo não tem filtro de ETFs); a dimensão "
                     "aparece na coluna G. " if etf else
@@ -8268,8 +8342,16 @@ def procurar_nome(pf):
     _procurar_formato_ok(ex, pf)
     etf = pf == FOLHA_PROC_ETF
     texto = txt(ex.ops([{"op": "ler", "folha": pf, "rng": P_TXT}])[0][0][0])
+    try:
+        lista = [txt(r[0]) for r in ex.ops([{"op": "ler", "folha": pf, "rng": P_LISTA}])[0] if r and txt(r[0])]
+    except BaseException:
+        lista = []
+    partes = [x.strip() for x in re.split(r"[,;\n\t]+", texto) if x.strip()]
+    if len(partes) > 1 or (lista and not texto):          # V245: vários tickers / nomes de uma vez
+        return procurar_lista(ex, pf, partes if len(partes) > 1 else lista)
     if not texto:
-        raise SystemExit(f"Escreve em {P_TXT} (folha {NOME_PROC[pf]}) o nome ou o ticker a procurar.")
+        raise SystemExit(f"Escreve em {P_TXT} (folha {NOME_PROC[pf]}) o nome ou o ticker a procurar, ou cola uma lista "
+                         f"na coluna {P_LISTA_COL} (um por linha).")
     print(f"A procurar '{texto}' no Yahoo ({'ETFs' if etf else 'ações'})...")
     yf = _yf()
     try:
@@ -8288,6 +8370,57 @@ def procurar_nome(pf):
     _escrever_resultados(ex, pf, linhas, f"{datetime.now():%d/%m/%Y %H:%M} · '{texto}': {len(linhas)} resultado(s), "
                                          f"{novos} ainda não estão no painel (marcados com x). Tira os x que não quiseres "
                                          "e carrega em ➕ ACRESCENTAR MARCADOS.")
+    time.sleep(2)
+
+
+def procurar_lista(ex, pf, itens):
+    """V245: ▶ PROCURAR com vários tickers (ou nomes): uma linha por item, exatamente esse ticker (sem trocar de bolsa);
+    um nome vai para o 1.º resultado do Yahoo. Ações e ETFs podem vir misturados (a coluna Tipo diz qual é)."""
+    vistos, itens_ = set(), []
+    for it in itens:
+        k = it.strip().upper()
+        if k and k not in vistos:
+            vistos.add(k)
+            itens_.append(it.strip())
+    print(f"A procurar {len(itens_)} título(s) da lista no Yahoo...")
+    yf = _yf()
+    ja, nomes = _ja_no_painel(ex)
+    linhas, novos, falhou = [], 0, []
+    for i, it in enumerate(itens_, 1):
+        q = None
+        try:
+            qs = [x for x in (yf.Search(it, max_results=10, news_count=0, lists_count=0, raise_errors=True).quotes or [])
+                  if x.get("symbol") and x.get("quoteType") in ("EQUITY", "ETF")]
+        except Exception:
+            qs = []
+        q = next((x for x in qs if x["symbol"].upper() == it.upper()), None)
+        if q is None and " " not in it:
+            try:                                   # ticker que a pesquisa não devolve: os dados do próprio ticker
+                inf = yf.Ticker(it).info or {}
+                if inf.get("quoteType") in ("EQUITY", "ETF"):
+                    q = {"symbol": inf.get("symbol") or it, "quoteType": inf["quoteType"],
+                         "longname": inf.get("longName") or inf.get("shortName"), "exchDisp": inf.get("exchange")}
+            except Exception:
+                pass
+        nota = None
+        if q is None and qs:                       # um nome (ou ticker que não existe assim): o 1.º resultado
+            q, nota = qs[0], f"1.º resultado do Yahoo para '{it}'"
+        if q is None:
+            falhou.append(it)
+            continue
+        t = q["symbol"]
+        nome = q.get("longname") or q.get("shortname") or t
+        onde = ja.get(t.upper()) or nomes.get(nome_norm(nome))
+        novos += not onde
+        linhas.append(["x" if not onde else None, nome, "ETF" if q.get("quoteType") == "ETF" else "Ação",
+                       t.split(".")[0], t, q.get("exchDisp") or q.get("exchange"), None, None, onde, nota])
+        if i % 10 == 0:
+            print(f"   {i}/{len(itens_)}")
+        time.sleep(0.1)
+    estado = (f"{datetime.now():%d/%m/%Y %H:%M} · lista de {len(itens_)}: {len(linhas)} encontrado(s), {novos} ainda não "
+              "estão no painel (marcados com x). Tira os x que não quiseres e carrega em ➕ ACRESCENTAR MARCADOS."
+              + (f" Não encontrados: {', '.join(falhou)}." if falhou else ""))
+    _escrever_resultados(ex, pf, linhas, estado)
     time.sleep(2)
 
 
@@ -8360,6 +8493,39 @@ def _por_qualidade(yf, cand, n, so_potencial=False):
     return out
 
 
+def _recomendadas(yf, cand, n, ja, nomes):
+    """V245: as recomendadas pelos analistas (média até 2,0 = compra; 1 = compra forte) que ainda não estão no painel
+    (nem noutra bolsa), com pelo menos 5 opiniões e preço-alvo acima do preço; ordem: recomendação, depois potencial."""
+    pre, vistos = [], set()
+    for _, cap_usd, x in cand:
+        nome = x.get("longName") or x.get("shortName") or x["symbol"]
+        k = nome_norm(nome)
+        rt = _rating(x)
+        if rt is None or rt > 2.0 or ja.get(x["symbol"].upper()) or nomes.get(k) or k in vistos:
+            continue
+        vistos.add(k)
+        pre.append((rt, cap_usd, x))
+    pre.sort(key=lambda c: (c[0], -(c[1] or 0)))
+    pre = pre[:max(3 * n, 30)]
+    print(f"   {len(pre)} recomendadas fora do painel; a ir buscar o preço-alvo dos analistas...")
+    out = []
+    for rt, cap_usd, x in pre:
+        try:
+            inf = yf.Ticker(x["symbol"]).info or {}
+        except Exception:
+            continue
+        p, alvo = _num(inf.get("regularMarketPrice") or inf.get("currentPrice")), _num(inf.get("targetMeanPrice"))
+        nop = inf.get("numberOfAnalystOpinions") or 0
+        if not (p and alvo) or nop < 5 or alvo <= p:
+            continue
+        pot = alvo / p - 1
+        x["_nota"] = (f"analistas {rt:.1f} (1 = compra forte) · potencial {pot:+.0%} · {nop} opiniões").replace(".", ",")
+        out.append(((2.0 - rt) * 10 + pot, cap_usd, x))
+        time.sleep(0.15)
+    out.sort(key=lambda c: -c[0])
+    return out
+
+
 def mais_significativas():
     ex = Excel(FICHEIRO)
     _procurar_formato_ok(ex, FOLHA_PROC)
@@ -8375,8 +8541,9 @@ def mais_significativas():
     if not hasattr(yf, "screen") or not hasattr(yf, "EquityQuery"):
         raise SystemExit("O teu yfinance é antigo e não tem o filtro de ações. Atualiza-o (numa linha de comandos):\n"
                          "   python -m pip install -U yfinance")
-    if crit not in CRITERIOS:
+    if crit not in CRITERIOS and crit != REC:
         crit = CRITERIOS[0]
+    rec = crit == REC
     volume = crit == CRITERIOS[1]
     qualidade = crit in (CRITERIOS[2], CRITERIOS[3])     # precisam de analistas: universo largo, depois escolhe-se
     hv = _horiz_val(crit)
@@ -8385,6 +8552,8 @@ def mais_significativas():
         campo = "avgdailyvol3m"
     elif qualidade:
         filtros = [yf.EquityQuery("gt", ["intradaymarketcap", 3e8])]    # inclui médias empresas (p. ex. a Soitec)
+    elif rec:                                         # as até 500 maiores da região (com analistas a segui-las)
+        filtros = [yf.EquityQuery("gt", ["intradaymarketcap", 1e9])]
     elif crit == CRITERIOS[4]:
         filtros, campo = [yf.EquityQuery("gt", ["intradaymarketcap", 1e9])], "fiftytwowkpercentchange"
     elif hv:                                          # valorização: as maiores da região, depois a reta de cada uma
@@ -8397,7 +8566,7 @@ def mais_significativas():
     quotes = []
     for regiao in REGIOES[reg]:
         q = yf.EquityQuery("and", [yf.EquityQuery("eq", ["region", regiao])] + filtros)
-        pedidos = min(MAXP, 500 if (qualidade or hv) else n * 2 if volume else n)   # pontuação/analistas/valorização: universo maior
+        pedidos = min(MAXP, 500 if (qualidade or hv or rec) else n * 2 if volume else n)   # pontuação/analistas/valorização: universo maior
         offset = 0
         while offset < pedidos:
             try:
@@ -8452,6 +8621,8 @@ def mais_significativas():
     if qualidade:
         cand = _por_qualidade(yf, cand, n, so_potencial=crit == CRITERIOS[3])
     ja, nomes = _ja_no_painel(ex)
+    if rec:
+        cand = _recomendadas(yf, cand, n, ja, nomes)
     linhas, novas, grupos = [], 0, {}
     for chave, cap_usd, x in cand:                       # a mesma empresa em várias bolsas: fica a primeira (a maior)
         k = nome_norm(x.get("longName") or x.get("shortName") or x["symbol"]) or x["symbol"]
@@ -8506,7 +8677,7 @@ def etfs_significativos():
         time.sleep(0.2)
     tx = _taxas_usd(yf, {inf.get("currency") for _, inf, _ in dados})
     tend = {}
-    hv = _horiz_val(crit)
+    hv = ("em 5 anos",) + HORIZ_VAL["em 5 anos"] if crit == REC_ETF else _horiz_val(crit)
     val = _valorizacoes(yf, [t for t, _, _ in dados], hv[1], hv[2]) if hv else {}
     if crit in CRITERIOS_ETF[2:4]:                     # pontuação / subida: com as cotações do último ano e meio
         lst = [t for t, _, _ in dados]
@@ -8559,6 +8730,8 @@ def etfs_significativos():
     for chave, aum_usd, t, inf in linhas_c:                # o mesmo fundo em várias bolsas: fica o primeiro (o maior)
         nome = inf.get("longName") or inf.get("shortName") or t
         k = nome_norm(nome) or t
+        if crit == REC_ETF and (chave is None or ja.get(t.upper()) or nomes.get(k)):   # V245: só os que faltam
+            continue
         if k in grupos:
             grupos[k][-1].append(t)
         elif len(grupos) < n:
