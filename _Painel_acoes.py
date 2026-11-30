@@ -410,7 +410,9 @@ for _c in COLS:
         _cols.append((_c[0] + "_alt", _c[1] + " (noutra moeda)", 8, "alt", _c[4]))
 COLS = _cols + [("moeda_alt", "Moeda alternativa", 6, "txt", "ind"),
                 ("fx_alt", "Câmbio: moeda da cotação -> alternativa", 9, "geral", "ind"),
-                ("desat", "Não atualizado na última atualização parcial (1)", 5, "geral", "ind")]
+                ("desat", "Não atualizado na última atualização parcial (1)", 5, "geral", "ind"),
+                ("dt_ext", "Atualização extensiva dos dados (data; apagar = atualizar no próximo ▶ ATUALIZAR)", 11, "txt", "ind"),
+                ("dt_res", "Próximos resultados (data)", 11, "txt", "ind")]          # V249
 OCULTAS = ("moeda_alt", "fx_alt", "desat", "lp10", "lp5", "val_sempre", "val10", "val5", "val3", "val1", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "vol1a", "rec_media", "fator_tend", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
            "compra", "compra_alt", "compra_pct")     # compra razoável (trigger): já não se usa; fica só a compra máxima   # corr: corretora (escondida por agora; os valores ficam)
 # larguras mais estreitas e letra 9 em algumas colunas
@@ -763,7 +765,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V247", "30/11/2026"
+VERSAO, DATA_VERSAO = "V249", "30/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3464,7 +3466,12 @@ PESOS_PROPOSTOS = {"pont": 0.30, "qual": 0.30, "saude": 0.20, "tend": 0.20,
                    "ft_bonus": 1, "ft_bmax": 0.09, "ft_bvol": 0.20, "g_nota": 2.0, "g_preco": 1.0,
                    "rec_jan": 45, "rec_jan_etf": 60, "usar_analistas": 1, "w_neg": 0.5, "w_gan": 0.5, "lim_fa": 4.0, "lim_fe": 4.0,
                     "g5a0": 0.0, "g5a1": 0.08, "g5a2": 0.12, "g5a3": 0.16, "g5a4": 0.20, "g5_raiz": 1.0,   # V237
-                    "g5e0": 0.0, "g5e1": 0.05, "g5e2": 0.10, "g5e3": 0.135, "g5e4": 0.185}
+                    "g5e0": 0.0, "g5e1": 0.05, "g5e2": 0.10, "g5e3": 0.135, "g5e4": 0.185,
+                    "ext_dias": 2.0}                                   # V249: atualização extensiva de 2 em 2 dias
+EXT_TXT = "Atualização extensiva dos dados de cada título"
+EXT_OPC = [("Sempre", 0), ("Uma vez por dia", 1), ("De dois em dois dias", 2), ("Semanal", 7), ("Quinzenal", 15)]
+EXT_DIAS = dict(EXT_OPC)
+EXT_NOME = {v: k for k, v in EXT_OPC}
 CALIB = {}                 # calibração da nota pelo negócio/preço com os analistas (último cálculo)
 FICH_CALIB = os.path.join(PASTA_AUX, BASE + "_calibracao_nota_geral.json")
 # Fator de tendência (folha Ponderações): média ponderada das inclinações das retas (desde sempre, 10 e 5 anos com
@@ -3575,7 +3582,8 @@ def carregar_pesos(ex=None):
                         {"op": "ler", "folha": FOLHA_PESOS, "rng": "D71:E71"},
                         {"op": "ler", "folha": FOLHA_PESOS, "rng": "B74:E75"},
                         {"op": "ler", "folha": FOLHA_PESOS, "rng": "B78:E79"},
-                        {"op": "ler", "folha": FOLHA_PESOS, "rng": "B83:E94"}])
+                        {"op": "ler", "folha": FOLHA_PESOS, "rng": "B83:E94"},
+                        {"op": "ler", "folha": FOLHA_PESOS, "rng": "B97:E97"}])
             antiga = not txt(r[3][0][0]).startswith("ETFs: tendência")   # folha da V039: sem os quadros novos
             if antiga:
                 r[1][2][0], r[2][0][0], r[2][1][0] = 0, 0, 0
@@ -3628,6 +3636,10 @@ def carregar_pesos(ex=None):
                         pass
             mapa_g5 = {**{t_: f"g5a{i_}" for i_, t_ in enumerate(G5_TXT_A)},
                        **{t_: f"g5e{i_}" for i_, t_ in enumerate(G5_TXT_E)}, G5_RAIZ_TXT: "g5_raiz"}
+            if len(r) > 19 and txt(r[19][0][0]) == EXT_TXT:            # V249: periodicidade da atualização extensiva
+                v_ = txt(r[19][0][3]).strip()
+                if v_ in EXT_DIAS:
+                    lidos["ext_dias"] = float(EXT_DIAS[v_])
             for lin in (r[18] if len(r) > 18 else []):                 # V237: escala da Nota pelos Ganhos
                 k_ = mapa_g5.get(txt(lin[0]))
                 if k_ and lin[3] not in (None, ""):
@@ -4488,6 +4500,26 @@ def folha_pesos(wb):
         e_.fill, e_.border, e_.font = amarelo, borda, Font(bold=True, size=12)
         ws.cell(i, 4).number_format = e_.number_format = fm
         ws.cell(i, 4).alignment = e_.alignment = Alignment(horizontal="center", vertical="center")
+    # --- V249: periodicidade da atualização extensiva ---
+    ws.cell(96, 2, "Atualização dos dados").font = Font(bold=True, size=12)
+    ws.cell(97, 2, EXT_TXT).font = Font(bold=True)
+    ws["C97"] = ("No ▶ ATUALIZAR, os dados de cada título (analistas, lucros, P/E, qualidade, saúde, dividendos, histórico) "
+                 "só se descarregam quando passou este tempo desde a data na última coluna das folhas Ações / ETFs "
+                 "(ou já houve resultados desde então; ou a data está apagada). Os preços e tudo o que depende deles "
+                 "atualizam-se sempre, em todos. O trabalho reparte-se pelos dias. ▶ ATUALIZAR TUDO (FORÇAR), aqui ao lado: "
+                 "todos os dados de todos os títulos, já.")
+    ws["C97"].alignment, ws["C97"].font = Alignment(wrap_text=True, vertical="top"), Font(size=9)
+    ws.row_dimensions[97].height = 78
+    ws.cell(97, 4, EXT_NOME[int(PESOS_PROPOSTOS["ext_dias"])]).font = Font(color="808080")
+    e_ = ws.cell(97, 5, EXT_NOME.get(int(PESOS.get("ext_dias", 2)), "De dois em dois dias"))
+    e_.fill, e_.border, e_.font = amarelo, borda, Font(bold=True, size=11)
+    ws.cell(97, 4).alignment = e_.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    dv_ext = DataValidation(type="list", formula1='"' + ",".join(k for k, _ in EXT_OPC) + '"', allow_blank=False)
+    ws.add_data_validation(dv_ext)
+    dv_ext.add("E97")
+    ws.merge_cells("G97:I97")
+    botao(ws, "G97", "▶ ATUALIZAR TUDO (FORÇAR)", f"{PROTOCOLO}://atualizar/forcar", "7F6000", "4D3A00", 11)
+    ws["G97"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     ws["C21"].font = Font(italic=True, size=8, color="595959")
     ws["C21"].alignment = Alignment(wrap_text=True, vertical="center")
     ws.row_dimensions[21].height = 30
@@ -5296,6 +5328,12 @@ def dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, eur, tx_orig):
     except Exception as e:
         print(f"   aviso: {codigo}: ordens não calculadas ({e})")
     d["_info_vazia"] = not info
+    d["dt_ext"] = f"{datetime.now():%d/%m/%Y}"         # V249: data da atualização extensiva
+    try:
+        ts_ = info.get("earningsTimestampStart") or info.get("earningsTimestamp")
+        d["dt_res"] = f"{datetime.fromtimestamp(int(ts_)):%d/%m/%Y}" if ts_ else None
+    except Exception:
+        d["dt_res"] = None
     if etf:                                             # descrição e composição (para a nota ponderada das ações)
         try:
             c = composicao(yf, tk, ticker_orig, ticker, nome, info)
@@ -6791,7 +6829,48 @@ def recalcular(d, preco, hora, ref):
     preencher_alt(d)
     carteira(d)
 
-def atualizar_precos(reclassificar=False):
+def _g_pre_disco(etf_, acoes, todos_nm, p, dias_max=None):
+    """V248: as cotações guardadas no último ▶ ATUALIZAR, se servirem (todos os títulos, a referência e o período);
+    senão None (descarrega-se tudo)."""
+    try:
+        import pickle
+        with open(FICH_G_COT[etf_], "rb") as f_:
+            c = pickle.load(f_)
+    except Exception:
+        return None
+    precisa = {txt(d.get("ticker")).upper() for d in acoes if txt(d.get("ticker"))}
+    d_ref = todos_nm.get((p.get("ref") or "").strip().lower())
+    if d_ref is not None:
+        precisa.add(txt(d_ref.get("ticker")).upper())
+    from datetime import date as date_
+    falta = [t for t in precisa if t not in c["hist"] or c["hist"][t] not in c["eur"].columns]
+    ini_ = date_.today() - timedelta(days=int(p["anos"] * 365.25) + 10)
+    if dias_max is not None:                         # V249: no ▶ ATUALIZAR: só se tiverem menos de «dias_max» dias
+        if (date_.today() - c.get("dia", date_(2000, 1, 1))).days >= dias_max or c["ini"] > ini_ + timedelta(days=15):
+            return None
+        if falta:                                     # os que faltam: só esses
+            try:
+                import pandas as pd
+                print(f"   {len(falta)} título(s) sem cotações guardadas: a descarregar só esses...")
+                eur2, _ = _sim_cotacoes_eur(falta, {t: "EUR" for t in falta}, c["ini"], date_.today())
+                eur = pd.concat([c["eur"], eur2[[x for x in eur2.columns if x not in c["eur"].columns]]], axis=1)
+                hist = {**c["hist"], **{t: t for t in falta}}
+                import pickle
+                with open(FICH_G_COT[etf_], "wb") as f_:
+                    pickle.dump({**c, "hist": hist, "eur": eur}, f_)
+                return {"hist": hist, "eur": eur}
+            except Exception as e:
+                print("   aviso:", e)
+                return None
+        return {"hist": dict(c["hist"]), "eur": c["eur"]}
+    if falta or c["ini"] > ini_ + timedelta(days=15):
+        print(f"   {len(falta)} título(s) sem cotações guardadas"
+              + (" e período maior" if c["ini"] > ini_ + timedelta(days=15) else "") + ": a descarregar...")
+        return None
+    return {"hist": dict(c["hist"]), "eur": c["eur"]}
+
+
+def atualizar_precos(reclassificar=False, ganhos=False):
     """reclassificar=True (botão da folha Ponderações): só volta a calcular notas e decisões com as percentagens novas
     e reordena, sem descarregar nada.
     ↻ PREÇOS: preços de agora (com pré-abertura e pós-fecho) e as contas que dependem deles, nas folhas Ações e ETFs,
@@ -6853,6 +6932,28 @@ def atualizar_precos(reclassificar=False):
     tickers = sorted({txt(d["ticker"]) for _, ls in folhas.values() for d in ls})
     precos = {} if reclassificar else precos_agora(tickers)
     ops, n_ok = [], 0
+    if ganhos:                                  # V248: notas dos ganhos com os dados e os parâmetros das folhas
+        todos_nm = {}
+        for _, ls in folhas.values():
+            for d_ in ls:
+                todos_nm.setdefault(txt(d_.get("nome")).strip().lower(), d_)
+        for idx in (1, 2):
+            etf_ = idx == 2
+            if passada[idx]:
+                print(f"{'ETFs' if etf_ else 'Ações'}: a folha está numa data passada; notas dos ganhos não recalculadas.")
+                continue
+            rp = ex.ops(g_ops_params(idx))
+            p_ = g_ler_params(g_vals_params(rp))
+            ls = folhas[idx][1]
+            pre_ = _g_pre_disco(etf_, ls, todos_nm, p_)
+            print(f"\n{FOLHA_E2 if etf_ else FOLHA_A2}: a recalcular a nota pelos ganhos"
+                  + (" (cotações do último ▶ ATUALIZAR)..." if pre_ else "..."))
+            res, gerado = g_calcular(ls, todos_nm, p_, etf_, pre=pre_)
+            for d in ls:
+                v = res.get(txt(d.get("ticker")).upper()) or {}
+                for k in G_KEYS:
+                    d[k] = v.get(k)
+            ops.append({"op": "escrever", "folha": idx, "rng": G_C_GER, "valores": [[gerado]]})
     if reclassificar:                           # notas das ações primeiro (entram na nota ponderada dos ETFs)
         for d in folhas[1][1]:
             if isinstance(d.get("preco"), (int, float)):
@@ -6881,6 +6982,7 @@ def atualizar_precos(reclassificar=False):
     sem = len(tickers) - len(precos)
     msg = (f"Reclassificado e reordenado em {datetime.now():%d/%m/%Y %H:%M} com as percentagens da folha Ponderações "
            f"(ações: {texto_pesos(True).split(' (')[0]}). Preços e dados do último ▶ ATUALIZAR / ↻ PREÇOS."
+           .replace("Reclassificado", "Notas dos ganhos recalculadas, reclassificado" if ganhos else "Reclassificado")
            if reclassificar else None) or (f"Preços atualizados em {datetime.now():%d/%m/%Y %H:%M} ({len(precos)} títulos"
            + (f"; {sem} sem preço novo" if sem else "") + "). O resto é do último ▶ ATUALIZAR.")
     try:
@@ -8981,8 +9083,8 @@ def main():
                                      for n, c, t, b in lista]
         construir(vazio(ACOES, "Ação"), "Ainda sem dados: carrega em ▶ ATUALIZAR", vazio(ETFS, "ETF")).save(FICHEIRO)
         print("modelo criado:", FICHEIRO)
-    elif "repor_detidos" in arg:             # V185: ↺ REPOR DETIDOS (de uma cópia)
-        repor_detidos()
+    elif "://ganhos" in arg:                 # V248: ↻ RECALCULAR NOTAS DOS GANHOS (sem descarregar os dados das folhas)
+        atualizar_precos(reclassificar=True, ganhos=True)
     elif "posicao" in arg:                   # ▣ VER POSIÇÃO
         ver_posicao()
     elif "fechar_quadro" in arg:             # ✕ do quadro da carteira (versões anteriores)
@@ -9004,7 +9106,7 @@ def main():
     elif "comparar" in arg:                  # folha Comparar notas: ⚖ COMPARAR
         comparar_notas()
     elif "reclassificar" in arg:             # folha Ponderações: ↻ RECLASSIFICAR E REORDENAR
-        atualizar_precos(reclassificar=True)
+        atualizar_precos(reclassificar=True, ganhos=True)      # V248: com as notas dos ganhos recalculadas
     elif "ordenar" in arg:                   # ↕ ORDENAR (painelacoes://ordenar/1 ou /2)
         ordenar(2 if re.search(r"ordenar/+2", arg) else 1)
     elif "procurar" in arg:                  # folhas Procurar: ▶ PROCURAR (/acoes ou /etfs)
@@ -9018,13 +9120,15 @@ def main():
         da_lista_base(FOLHA_PROC_ETF if "etf" in arg else FOLHA_PROC)
     elif "acrescentar" in arg:               # folhas Procurar: ➕ ACRESCENTAR MARCADOS (/acoes ou /etfs)
         acrescentar_marcados(FOLHA_PROC_ETF if "etf" in arg else FOLHA_PROC)
-    elif "precos" in arg:                    # ↻ PREÇOS (rápido)
-        atualizar_precos()
+    elif "precos" in arg:                    # ↻ PREÇOS (rápido); V248: também as notas dos ganhos
+        atualizar_precos(ganhos=True)
     elif "://modo" in arg:                   # ◎ / € / $ : bolsa preferida, e atualiza tudo
         m = next((k for k in MODOS if re.search(rf"modo/+{k}", arg)), "eur")
         guardar_modo(m)
         print(f"Bolsa: {MODOS[m]}. A atualizar o painel...")
         atualizar_tudo()
+    elif re.search(r"atualizar/+forcar", arg):  # V249: ▶ ATUALIZAR TUDO (FORÇAR): todos os dados de todos
+        atualizar_tudo(forcar=True)
     elif re.search(r"atualizar/+acoes", arg):   # ▶ ATUALIZAR AÇÕES (folha Ações)
         atualizar_tudo("acoes")
     elif re.search(r"atualizar/+etfs", arg):    # ▶ ATUALIZAR ETFs (folha ETFs)
@@ -9048,7 +9152,50 @@ def ler_folha_atual(idx):
     return linhas, txt(r[1][0][0]) or "Atualizado antes"
 
 
-def atualizar_tudo(so=None, servidor=None):
+def _ler_dia(v):
+    """V249: data de uma célula (texto dd/mm/aaaa ou aaaa-mm-dd, data do Excel ou número de série) -> date ou None."""
+    from datetime import date as date_
+    if v in (None, ""):
+        return None
+    if hasattr(v, "year"):
+        return date_(v.year, v.month, v.day)
+    if isinstance(v, (int, float)) and v > 20000:
+        return (datetime(1899, 12, 30) + timedelta(days=float(v))).date()
+    for f_ in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(txt(v).strip()[:19], f_).date()
+        except ValueError:
+            pass
+    return None
+
+
+def _ext_devidos(ls, dias, nome):
+    """V249: os títulos (nomes e tickers) cuja atualização extensiva já se deve fazer: sem data, data com «dias» ou
+    mais, ou resultados entre essa data e hoje; e, para repartir o trabalho pelos dias, os mais antigos até ~1/dias
+    do total por dia (contando os já feitos hoje). None = todos."""
+    from datetime import date as date_
+    if not ls or dias <= 0:
+        return None
+    hoje = date_.today()
+    devidos, outros, feitos_hoje = [], [], 0
+    for d in ls:
+        de, dr = _ler_dia(d.get("dt_ext")), _ler_dia(d.get("dt_res"))
+        if de is None or (hoje - de).days >= dias or (dr is not None and de < dr <= hoje):
+            devidos.append(d)
+        else:
+            feitos_hoje += de == hoje
+            outros.append((de, d))
+    quota = -(-len(ls) // int(dias)) - feitos_hoje - len(devidos)
+    outros.sort(key=lambda x: x[0])
+    extra = [d for _, d in outros[:max(0, quota)]]
+    esc = devidos + extra
+    print(f"{nome}: atualização extensiva de {len(esc)} de {len(ls)} títulos ({EXT_NOME.get(int(dias), str(dias))}: "
+          f"{len(devidos)} com o prazo cumprido ou resultados" + (f", {len(extra)} adiantados" if extra else "")
+          + "); nos outros só os preços.")
+    return {txt(d.get("nome")) for d in esc} | {txt(d.get("ticker")).upper() for d in esc}
+
+
+def atualizar_tudo(so=None, servidor=None, forcar=False):
     if True:
         global REF, LP_MIN
         outra = None
@@ -9109,6 +9256,25 @@ def atualizar_tudo(so=None, servidor=None):
         esc_e = escolhidos(2, estado.get("sel_e")) if so in (None, "etfs") and servidor is None else None
         if servidor is not None and servidor.get("_sel"):
             esc_a, esc_e = servidor["_sel"]
+        per = {1: False, 2: False}                  # V249: atualização extensiva periódica (os outros: só preços)
+        dias_ext = 0 if forcar else int(PESOS.get("ext_dias", 2) or 0)
+        if servidor is None and dias_ext > 0:
+            for idx, nome_ in ((1, "Ações"), (2, "ETFs")):
+                if so not in (None, "acoes" if idx == 1 else "etfs") or idx not in ant:
+                    continue
+                if (esc_a if idx == 1 else esc_e) is not None or (REF_A if idx == 1 else REF_E) is not None:
+                    continue                        # atualização parcial escolhida ou data passada: como antes
+                dv = _ext_devidos(ant[idx], dias_ext, nome_)
+                if dv is not None:
+                    novos_ = {t.upper() for _, _, t, _, tp in acrescentados if (tp == "ETF") == (idx == 2)}
+                    dv |= novos_ - {txt(d.get("ticker")).upper() for d in ant[idx]}   # acrescentados novos
+                    per[idx] = True
+                    if idx == 1:
+                        esc_a = dv
+                    else:
+                        esc_e = dv
+        elif forcar:
+            print("Atualização extensiva de todos os títulos (forçada).")
         fa = esc_a if esc_a is not None else univ
         fe = esc_e if esc_e is not None else univ
         dos_etfs = [tuple(x) for x in _ler_json(FICH_ACOES_ETF, [])]       # ações acrescentadas pelas composições
@@ -9157,6 +9323,27 @@ def atualizar_tudo(so=None, servidor=None):
                 return novas
             por_tk = {txt(d.get("ticker")).upper(): d for d in novas}
             res = []
+            if per.get(idx):                     # V249: os outros ficam com os dados e com os preços de agora
+                mant = [d0 for d0 in ant.get(idx, []) if txt(d0.get("ticker")).upper() not in por_tk]
+                if mant:
+                    print(f"   {'Ações' if idx == 1 else 'ETFs'}: preços de agora de {len(mant)} títulos...")
+                    pr_ = precos_agora(sorted({txt(d0.get("ticker")) for d0 in mant}))
+                    for d0 in mant:
+                        p_ = pr_.get(txt(d0.get("ticker")))
+                        if p_:
+                            try:
+                                recalcular(d0, *p_)
+                            except Exception as e:
+                                print(f"   aviso: {d0.get('ticker')}: {e}")
+                for d0 in ant.get(idx, []):
+                    d = por_tk.pop(txt(d0.get("ticker")).upper(), None)
+                    if d is None:
+                        d0["desat"] = None
+                        d0["sel"] = d0.get("sel")
+                    else:
+                        d["desat"] = None
+                    res.append(d if d is not None else d0)
+                return res + list(por_tk.values())
             ref_f = REF_A if idx == 1 else REF_E
             for d0 in ant.get(idx, []):
                 if ref_f is None:
@@ -9173,7 +9360,7 @@ def atualizar_tudo(so=None, servidor=None):
             linhas = juntar(linhas, 1, esc_a)
         if so in (None, "etfs"):
             etfs = juntar(etfs, 2, esc_e)
-            if esc_e is not None:
+            if esc_e is not None or per.get(2):
                 pontuar_etfs(etfs)
         comp = _ler_json(FICH_COMP, {})
         if so != "acoes":                       # composições novas; ações que faltam na folha Ações -> acrescentam-se
@@ -9221,7 +9408,7 @@ def atualizar_tudo(so=None, servidor=None):
         SYNC.update(acrescentados=[list(a) for a in acrescentados], det=sorted(x for x in (estado.get("det") or set()) if x),
                     qtd=estado.get("qtd", {}), pcompra=estado.get("pcompra", {}), corr=estado.get("corr", {}),
                     modo=modo_atual(), lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []))
-        g_no_atualizar(linhas, etfs, estado, so)   # V190: nota pelos ganhos (descarrega 10 anos de cotações)
+        g_no_atualizar(linhas, etfs, estado, so, dias_ext if any(per.values()) else 0)   # V190: nota pelos ganhos (descarrega 10 anos de cotações)
         wb = construir(linhas, texto, etfs, criterios, acrescentados, estado)
         OCULTOS.clear()
         guardar_e_abrir(wb)                     # abre o livro e repõe os filtros (OCULTOS = as linhas que escondem)
@@ -12675,7 +12862,7 @@ def g_params(etf):
 
 
 def g_topo(wb, ws, etf):
-    """V190/V192: na folha Ações / ETFs, linhas 6-8 (à esquerda) o estado da nota pelos ganhos e o ↺ REPOR DETIDOS;
+    """V190/V192: na folha Ações / ETFs, linhas 6-8 (à esquerda) o estado da nota pelos ganhos e o ↻ RECALCULAR NOTAS DOS GANHOS;
     linhas 1-9 (à direita) as 2 tabelas de parâmetros. Também as cores das colunas da nota pelos ganhos."""
     from openpyxl.worksheet.datavalidation import DataValidation as DV_
     from openpyxl.formatting.rule import FormulaRule
@@ -12686,7 +12873,7 @@ def g_topo(wb, ws, etf):
     fina, grossa = Side(style="thin", color="A6A6A6"), Side(style="medium", color="595959")
     let = get_column_letter
     ws.merge_cells("A6:D6")
-    botao(ws, "A6", "↺ REPOR DETIDOS (cópia)", f"{PROTOCOLO}://repor_detidos", "7030A0", "4B2070", 9)
+    botao(ws, "A6", "↻ RECALCULAR NOTAS DOS GANHOS", f"{PROTOCOLO}://ganhos", "7030A0", "4B2070", 9)   # V248
     ws.merge_cells("E6:O7")
     ws[G_C_GER] = g.get("gerado") or "Nota pelos Ganhos: calcula-se em cada ▶ ATUALIZAR (ações, ETFs ou tudo)."
     ws[G_C_GER].font = Font(size=9, color="7030A0")
@@ -12696,7 +12883,8 @@ def g_topo(wb, ws, etf):
                 "preço [÷ fator da volatilidade] [× qualidade + saúde]; Nota pelos Ganhos absoluta (ações: 10% → 2, 15% → 3, 20% → 4, "
                 "25% → 5; ETFs: 5% → 2, 10% → 3, 13,5% → 4, 18,5% → 5). NOTA GLOBAL (coluna S) = Negócio/Preço + Ganhos "
                 "(pesos na folha Ponderações). "
-                "Calcula-se em cada ▶ ATUALIZAR. Explicação completa no fim da tabela.")
+                "Calcula-se em cada ▶ ATUALIZAR, ↻ PREÇOS, ↻ RECLASSIFICAR e ↻ RECALCULAR NOTAS DOS GANHOS (estes três com "
+                "as cotações do último ▶ ATUALIZAR, sempre com os parâmetros desta folha). Explicação completa no fim da tabela.")
     ws["A8"].font = Font(italic=True, size=8, color="595959")
     ws["A8"].alignment = Alignment(wrap_text=True, vertical="top")
     for i, (k, rot, fm) in enumerate(ALT_PAR):
@@ -12902,6 +13090,8 @@ def g_vals_params(blocos):
     return [(lin[0] if isinstance(lin, (list, tuple)) else lin) for bl in blocos for lin in bl]
 
 
+FICH_G_COT = {False: os.path.join(PASTA_AUX, BASE + "_ganhos_cotacoes_acoes.pkl"),
+              True: os.path.join(PASTA_AUX, BASE + "_ganhos_cotacoes_etfs.pkl")}   # V248: para recalcular sem descarregar
 G_PRE = {}                       # V206: cotações já descarregadas (para calcular a nota pelos ganhos em várias datas)
 
 
@@ -13023,6 +13213,13 @@ def g_calcular(acoes, todos_nm, p, etf_, pre=None, gravar=True):
         eur, _ = _sim_cotacoes_eur(sorted(set(hist.values()) | set(hist)), moedas, ini, hoje)
         G_PRE.clear()
         G_PRE.update(hist=hist, eur=eur)
+        if dref is None:                               # V248: guardar (o ↻ RECALCULAR NOTAS DOS GANHOS usa-as)
+            try:
+                import pickle
+                with open(FICH_G_COT[etf_], "wb") as f_:
+                    pickle.dump({"hist": dict(hist), "eur": eur, "ini": ini, "dia": hoje}, f_)
+            except Exception as e:
+                print("   aviso: cotações dos ganhos não guardadas:", e)
     idx_ = eur.dropna(how="all").index
     fim = idx_[idx_ <= dref][-1] if dref is not None and (idx_ <= dref).any() else idx_[-1]
     inicio = pd.Timestamp(fim) - pd.Timedelta(days=int(p["anos"] * 365.25))
@@ -13307,7 +13504,7 @@ def calcular_alt(etf_=False):
         ordenar(idx)
 
 
-def g_no_atualizar(linhas, etfs, estado, so=None):
+def g_no_atualizar(linhas, etfs, estado, so=None, dias_ext=0):
     """▶ ATUALIZAR: calcula a nota pelos ganhos dos grupos atualizados (com os parâmetros lidos da folha) e junta-a às
     linhas; nos outros fica a do último cálculo."""
     todos_nm = {}
@@ -13318,12 +13515,22 @@ def g_no_atualizar(linhas, etfs, estado, so=None):
         if so is not None and so != ("etfs" if etf_ else "acoes"):
             continue
         vals = (estado or {}).get("gp_e" if etf_ else "gp")
-        if _ler_json(FICH_ALT_G[etf_], {}).get("v") != ALT_V:
-            vals = None                            # parâmetros de outra versão (outra disposição): os aconselhados
-        p = g_ler_params(vals) if vals else g_params(etf_)
+        p = None
+        if vals:                                   # V248: sempre os parâmetros que estão na folha
+            try:
+                p = g_ler_params(vals)
+            except BaseException as e:
+                print(f"   aviso: parâmetros da nota pelos ganhos ilegíveis na folha ({e}): os últimos guardados.")
+        p = p or g_params(etf_)
         try:
             print(f"\n{FOLHA_E2 if etf_ else FOLHA_A2}: a calcular a nota pelos ganhos...")
-            res, gerado = g_calcular([d for d in dados if txt(d.get("ticker"))], todos_nm, p, etf_)
+            ls_ = [d for d in dados if txt(d.get("ticker"))]
+            pre_ = _g_pre_disco(etf_, ls_, todos_nm, p, dias_ext) if dias_ext > 0 else None   # V249
+            if pre_:
+                print("   (cotações guardadas, com menos de " + EXT_NOME.get(dias_ext, f"{dias_ext} dias").lower()
+                      .replace("de dois em dois dias", "2 dias").replace("uma vez por dia", "1 dia")
+                      .replace("semanal", "7 dias").replace("quinzenal", "15 dias") + ")")
+            res, gerado = g_calcular(ls_, todos_nm, p, etf_, pre=pre_)
             for d in dados:
                 v = res.get(txt(d.get("ticker")).upper()) or {}
                 for k in G_KEYS:
@@ -13406,112 +13613,6 @@ def _ui_aviso(titulo, texto):
     w.withdraw()
     messagebox.showinfo(titulo, texto, parent=w)
     w.destroy()
-
-
-def repor_detidos():
-    """V185: repõe o x, o nº de ações, o preço de compra e a corretora nas folhas Ações / ETFs
-    a partir de uma cópia: as definições enviadas para a app (config.enc no GitHub, com histórico) ou as cópias locais
-    (_detidos.json / _detidos_anterior.json). Mostra as diferenças e só escreve se confirmares."""
-    fontes = []                                       # (descrição, função que devolve o dicionário)
-    cfg = _config_github()
-    if cfg:
-        try:
-            cms = _api_github(cfg, "commits?path=config.enc&sha=main&per_page=40")
-            for c_ in cms:
-                quando = datetime.strptime(c_["commit"]["committer"]["date"], "%Y-%m-%dT%H:%M:%SZ")
-                quando += (datetime.now() - datetime.utcnow())
-                sha_ = c_["sha"]
-
-                def ler_(sha_=sha_):
-                    import base64
-                    j_ = _api_github(cfg, f"contents/config.enc?ref={sha_}")
-                    return json.loads(_decifrar(base64.b64decode(j_["content"]).decode("utf-8"), cfg["senha"]))
-                fontes.append((f"app (GitHub) · {quando:%d/%m/%Y %H:%M}", ler_, quando))
-        except Exception as e:
-            print("Não consegui ler o histórico do GitHub:", e)
-    for idx_ in (1, 2):                                # V188: cópias feitas antes de cada sincronização (V184-V187)
-        f_ = FICH_SINC_ANTES.replace(".json", f"_{idx_}.json")
-        if os.path.exists(f_):
-            def ler_s(f_=f_):
-                j_ = _ler_json(f_, {})
-                det_, q_, p_, c_ = [], {}, {}, {}
-                for t_, (sel_, dt_, qt_, pc_, co_) in (j_.get("linhas") or {}).items():
-                    q0 = qt_ if isinstance(qt_, (int, float)) else qtd_detida(dt_)
-                    if e_detido(dt_) or q0:
-                        det_.append(t_)
-                    if isinstance(q0, (int, float)) and q0 > 0:
-                        q_[t_] = q0
-                    if isinstance(pc_, (int, float)):
-                        p_[t_] = pc_
-                    if txt(co_).strip():
-                        c_[t_] = txt(co_).strip()
-                return {"det": det_, "qtd": q_, "pcompra": p_, "corr": c_, "_so": idx_}
-            j0 = _ler_json(f_, {})
-            q_ = datetime.fromtimestamp(os.path.getmtime(f_))
-            fontes.append((f"cópia antes da sincronização ({FOLHA_A2 if idx_ == 1 else FOLHA_E2}) · {j0.get('quando') or f'{q_:%d/%m/%Y %H:%M}'}",
-                           ler_s, q_))
-    for f_ in (FICH_DET.replace(".json", "_anterior.json"), FICH_DET):
-        if os.path.exists(f_):
-            q_ = datetime.fromtimestamp(os.path.getmtime(f_))
-            fontes.append((f"cópia local {os.path.basename(f_)} · {q_:%d/%m/%Y %H:%M}", lambda f_=f_: _ler_json(f_, {}), q_))
-    if not fontes:
-        _ui_aviso("Repor detidos", "Não encontrei nenhuma cópia dos detidos.")
-        return
-    i_esc = _ui_escolher("Painel de ações · Repor detidos", [d_ for d_, _, _ in fontes],
-                         "Cópias dos títulos detidos (x, nº de ações, preço de compra, corretora), mais recentes primeiro. "
-                         "Escolhe uma de ANTES do problema. A seguir vês as alterações e só se confirmares é que se escreve.")
-    if i_esc is None:
-        return
-    try:
-        j = fontes[i_esc][1]() or {}
-    except Exception as e:
-        _ui_aviso("Repor detidos", f"Não consegui ler essa cópia: {e}")
-        return
-    det = set(j.get("det") or [])
-    qtd, pc, co = j.get("qtd") or {}, j.get("pcompra") or {}, j.get("corr") or {}
-    ex = Excel(FICHEIRO)
-    ultima = get_column_letter(len(COLS))
-    jt, jn, jh = COL["ticker"] - 1, COL["nome"] - 1, COL["corr"] - 1
-    lh = get_column_letter(COL["corr"])
-    plano, mud = {}, []
-    for idx in (1, 2):
-        plano[idx] = []
-        if j.get("_so") and j["_so"] != idx:
-            continue
-        rr = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0 + 1}:{ultima}{L0 + MAX_LINHAS}"}])[0]
-        ops_ = []
-        for i_, v in enumerate(rr):
-            t_, n_ = txt(v[jt]).upper(), txt(v[jn])
-            m_ = re.search(r',"([^"]*)"\)\s*$', n_) if n_.startswith("=") else None
-            n_ = m_.group(1) if m_ else n_
-            if not t_:
-                continue
-            ks = [k for k in (t_, n_) if k]
-            g_ = lambda dd: next((dd[k] for k in ks if k in dd), None)
-            tem = any(k in det for k in ks) or bool(g_(qtd))
-            novo = ["x" if tem else " ", g_(qtd) if tem and g_(qtd) is not None else " ",
-                    g_(pc) if g_(pc) is not None else " ", g_(co) or " "]
-            atual = [v[1], v[2], v[3], v[jh]]
-            norm = lambda x: "" if x is None or txt(x).strip() == "" else (round(float(x), 6) if isinstance(x, (int, float)) else txt(x).strip().lower())
-            if [norm(x) for x in novo] != [norm(x) for x in atual]:
-                mud.append(f"   {n_[:28]:28} {t_:10} detido/nº/preço/corretora: "
-                           f"{[txt(x) for x in atual]} -> {[txt(x) for x in novo]}")
-                ops_.append({"op": "escrever", "folha": idx, "rng": f"B{L0 + 1 + i_}:D{L0 + 1 + i_}", "valores": [novo[:3]]})
-                ops_.append({"op": "escrever", "folha": idx, "rng": f"{lh}{L0 + 1 + i_}", "valores": [[novo[3]]]})
-        plano[idx] = ops_
-    if not mud:
-        _ui_aviso("Repor detidos", "Essa cópia é igual ao que está nas folhas: nada a mudar.")
-        return
-    if not _ui_confirmar("Painel de ações · Repor detidos", f"Cópia: {fontes[i_esc][0]}\nAlterações ({len(mud)} títulos):"
-                         f"  [atual] -> [reposto]\n\n" + "\n".join(m_.strip() for m_ in mud),
-                         "Repor estes valores?"):
-        _ui_aviso("Repor detidos", "Nada mudado.")
-        return
-    for idx in (1, 2):
-        if plano[idx]:
-            com_filtros(ex, plano[idx], [idx])
-    _ui_aviso("Repor detidos", "Títulos detidos repostos. Confere nas folhas; o próximo ▶ ATUALIZAR envia-os também "
-                               "para a app.")
 
 
 def esperar_excel(espera=90):
@@ -14680,12 +14781,12 @@ def acao_do_botao(arg):
     """(chave, descrição) da ação pedida, para a janela de progresso e para a estimativa do tempo."""
     a = arg.lower()
     for chave, padrao, txt_ in (
-            ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("historico", "://historico", "Histórico da classificação"), ("evolucao", "://evolucao", "Evolução das compras"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("repor", "repor_detidos", "Repor detidos"), ("alvojusto", "://alvojusto", "Analistas vs valor justo"),
+            ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("historico", "://historico", "Histórico da classificação"), ("evolucao", "://evolucao", "Evolução das compras"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("ganhos", "://ganhos", "Recalcular notas dos ganhos"), ("alvojusto", "://alvojusto", "Analistas vs valor justo"),
             ("ordenar", "ordenar", "Ordenar"),
             ("procurar", "procurar", "Procurar"), ("top", "://top", "Mais significativas"),
             ("base", "://base", "Lista base"), ("acrescentar", "acrescentar", "Acrescentar marcados"),
             ("precos", "precos", "Atualizar preços"), ("modo", "://modo", "Mudar de bolsa e atualizar tudo"),
-            ("acoes", "atualizar/acoes", "Atualizar ações"), ("acoes", "atualizar//acoes", "Atualizar ações"),
+            ("tudo", "atualizar/forcar", "Atualizar tudo (forçar)"), ("acoes", "atualizar/acoes", "Atualizar ações"), ("acoes", "atualizar//acoes", "Atualizar ações"),
             ("etfs", "atualizar/etfs", "Atualizar ETFs"), ("etfs", "atualizar//etfs", "Atualizar ETFs")):
         if padrao in a:
             return chave, txt_
@@ -14875,7 +14976,7 @@ def usar_janela_progresso():
     if os.name != "nt" and "--janela-progresso" not in sys.argv:
         return False
     a = " ".join(sys.argv[1:]).lower()
-    if any(x in a for x in ("--servidor", "--janela", "--modelo", "posicao", "fechar_quadro", "repor_detidos")) and \
+    if any(x in a for x in ("--servidor", "--janela", "--modelo", "posicao", "fechar_quadro")) and \
             "--janela-progresso" not in sys.argv:
         return False
     return sys.stdout is None or "--janela-progresso" in sys.argv
