@@ -710,7 +710,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V242", "29/11/2026"
+VERSAO, DATA_VERSAO = "V243", "30/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1399,8 +1399,14 @@ def janela_posicao():
         sb.pack(side="right", fill="y")
         serie = dp.get("serie") or []
         if len(serie) >= 2:                             # V239: depois da lista; escala vertical automática; diário
+            esc_ = [0]                                  # V243: 0 automática, 1 ±50%, 2 ±100%
+            fb = ttk.Frame(raiz, padding=(12, 6, 12, 0))
+            fb.pack(fill="x")
+            ESC_TXT = ("Escala: automática", "Escala: −50% / +50%", "Escala: −100% / +100%")
+            bt_esc = ttk.Button(fb, text=ESC_TXT[0])
+            bt_esc.pack(side="right")
             cv = tk.Canvas(raiz, height=210, bg="white", highlightthickness=1, highlightbackground="#d0d0d0")
-            cv.pack(fill="x", padx=12, pady=(8, 0))
+            cv.pack(fill="x", padx=12, pady=(4, 0))
 
             def desenhar(_e=None):
                 import math
@@ -1409,13 +1415,15 @@ def janela_posicao():
                 x0, x1, y0, y1 = 54, W - 12, 26, H - 22
                 vs = [p[k_] for p in serie for k_ in (1, 2) if isinstance(p[k_], (int, float))] + [0.0]
                 lo, hi = min(vs), max(vs)
+                if esc_[0]:
+                    lo, hi = (-0.5, 0.5) if esc_[0] == 1 else (-1.0, 1.0)
                 if hi - lo < 0.02:
                     lo, hi = lo - 0.01, hi + 0.01
                 bruto = (hi - lo) / 5
                 passo = next(p_ for p_ in (0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 50, 100)
                              if p_ >= bruto)
                 lo, hi = math.floor(lo / passo) * passo, math.ceil(hi / passo) * passo
-                yv = lambda v: y0 + (hi - v) / (hi - lo) * (y1 - y0)
+                yv = lambda v: y0 + (hi - max(lo, min(hi, v))) / (hi - lo) * (y1 - y0)
                 k_ = lo
                 while k_ <= hi + passo / 2:
                     cv.create_line(x0, yv(k_), x1, yv(k_), fill="#999" if abs(k_) < passo / 2 else "#e6e6e6")
@@ -1464,6 +1472,12 @@ def janela_posicao():
                 cv.create_text(xr, 6, text=f"Resultado {ul[1]:+.1%}".replace(".", ","), anchor="ne",
                                font=("Segoe UI", 9, "bold"), fill=VERDE_ if ul[1] >= 0 else VERM_)
             cv.bind("<Configure>", desenhar)
+
+            def mudar_escala():
+                esc_[0] = (esc_[0] + 1) % 3
+                bt_esc.config(text=ESC_TXT[esc_[0]])
+                desenhar()
+            bt_esc.config(command=mudar_escala)
 
     def fechar():
         try:
@@ -1932,6 +1946,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
             vertical.add(j)
             larguras[j] = min(larguras[j], estreita)
     H_ALTO = 47                                         # altura máxima do cabeçalho (pontos), mesmo que algum
+    if "corr" in COL:                                   # V243: Plataforma estreita, título ao alto
+        vertical.add(COL["corr"] - 1)
     for j in vertical:                                  # título não caiba todo; as colunas com texto ao alto
         n_lin = math.ceil(len(cabs[j]) * 4.4 / (H_ALTO - 10))   # alargam um pouco (no máximo 7,5)
         larguras[j] = max(larguras[j], min(2 * n_lin + 1.5, 7.5))
@@ -1943,7 +1959,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
                        if j - 1 in vertical else Alignment(horizontal="center", vertical="center", wrap_text=True))
         ws.column_dimensions[let(j)].width = larguras[j - 1]
     ws.column_dimensions["A"].width = 3                 # coluna «Atualizar (x)»: estreita (texto ao alto)
-    for k_, w_ in (("valor_eur", 10), ("bolsa", 12)):    # mais estreitas
+    for k_, w_ in (("valor_eur", 10), ("bolsa", 12), ("corr", 4.78)):    # mais estreitas (V243: Plataforma)
         if k_ in COL:
             ws.column_dimensions[let(COL[k_])].width = w_
     # altura do cabeçalho: chega para o texto mais comprido (letra 8: ≈ 1,3 caracteres por unidade de largura na
@@ -1960,6 +1976,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
             if k == "nome" and isinstance(c.value, str) and c.value.startswith("=HYPERLINK("):
                 c.font = _FontL(color="000000", underline=None, size=c.font.size, bold=c.font.bold)   # V234
             _fmt_cel_base(c, k, fmt)
+            if k == "corr":                           # V243: letra 7
+                c.font = Font(size=7)
     n = L0 + max(len(linhas), 1)
     faixa = lambda k: f"{let(COL[k])}{L0+1}:{let(COL[k])}{n}"
     from openpyxl.styles.differential import DifferentialStyle
@@ -6739,6 +6757,24 @@ def atualizar_precos(reclassificar=False):
                 break
             linhas.append(d)
         folhas[idx] = (criterio, linhas)
+    try:                                          # V243: também aqui os x, nº, preço médio e plataforma da Posição
+        rm = _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:I{MOV_L0 + MOV_MAX - 1}"}])
+        if rm and txt(rm[0][0][0]) == MOV_CAB[0]:
+            nomes_ = mov_nomes([(d.get("nome"), d.get("ticker"), "Ação" if idx == 1 else "ETF")
+                                for idx, (_, ls) in folhas.items() for d in ls])
+            movs_ = mov_ler_linhas(rm[0][1:], nomes_)
+            mov_gravar(movs_)
+            if movs_:
+                pos_ = mov_posicoes(movs_)
+                for _, ls in folhas.values():
+                    for d in ls:
+                        q_, pm_, pl_ = pos_.get(txt(d.get("ticker")).upper(), (0, None, ""))
+                        if q_ and q_ > 1e-9:
+                            d["det"], d["qtd"], d["pcompra"], d["corr"] = "x", q_, pm_, pl_ or d.get("corr")
+                        else:
+                            d["det"], d["qtd"], d["pcompra"], d["corr"] = "", None, None, None
+    except Exception as e:
+        print("   aviso: folha Posição:", e)
     tickers = sorted({txt(d["ticker"]) for _, ls in folhas.values() for d in ls})
     precos = {} if reclassificar else precos_agora(tickers)
     ops, n_ok = [], 0
@@ -7168,13 +7204,46 @@ function barras(t){
     <rect x="${L+130}" y="${H-18}" width="10" height="10" fill="#d93025"/><text x="${L+144}" y="${H-9}">Prejuízo</text></g>`;
   return `<section class="gr"><h3>Cada título: valor de compra, + lucro (verde) / − prejuízo (vermelho)</h3><svg viewBox="0 0 ${W+40} ${H}" width="100%" role="img" aria-label="Lucro e prejuízo por título">${g}</svg></section>`;
 }
+let ESCG=0;try{ESCG=+localStorage.getItem('escg')||0;}catch(e){}
+function evolucao(){                           // V243: Resultado e TIR da folha Posição
+  const P=D.ps;if(!P||!P.s||P.s.length<2)return '';
+  const S=P.s,n=S.length,W=360,H=200,x0=40,x1=W-6,y0=22,y1=H-18,VD='#2e7d32',VM='#c62828';
+  let vs=[0];S.forEach(p=>{if(p[1]!=null)vs.push(p[1]);if(p[2]!=null)vs.push(p[2]);});
+  let lo=Math.min(...vs),hi=Math.max(...vs);
+  if(ESCG===1){lo=-0.5;hi=0.5;}else if(ESCG===2){lo=-1;hi=1;}
+  if(hi-lo<0.02){lo-=0.01;hi+=0.01;}
+  const st=[0.005,0.01,0.02,0.025,0.05,0.1,0.2,0.25,0.5,1,2,5,10].find(p=>p>=(hi-lo)/5)||10;
+  lo=Math.floor(lo/st)*st;hi=Math.ceil(hi/st)*st;
+  const yv=v=>y0+(hi-Math.max(lo,Math.min(hi,v)))/(hi-lo)*(y1-y0),xv=i=>x0+(x1-x0)*i/(n-1);
+  let g='';
+  for(let k=lo;k<=hi+st/2;k+=st){const z=Math.abs(k)<st/2;g+=`<line x1="${x0}" x2="${x1}" y1="${yv(k)}" y2="${yv(k)}" stroke="${z?'#999':'#e6e6e6'}"/><text x="${x0-3}" y="${yv(k)+3}" font-size="8" text-anchor="end" fill="#595959">${z?'0%':(k>0?'+':'')+num(k*100,st<0.01?1:0)+'%'}</text>`;}
+  for(const [kk,lw,da] of [[1,2.6,''],[2,1.6,'4 3']]){
+    const pts=S.map((p,i)=>[xv(i),p[kk]]).filter(p=>p[1]!=null);
+    for(let i=1;i<pts.length;i++){const [xa,va]=pts[i-1],[xb,vb]=pts[i];let sg=[[xa,va,xb,vb]];
+      if((va>=0)!==(vb>=0)){const xz=xa+(xb-xa)*(0-va)/(vb-va);sg=[[xa,va,xz,0],[xz,0,xb,vb]];}
+      for(const [p1,v1,p2,v2] of sg)g+=`<line x1="${p1}" y1="${yv(v1)}" x2="${p2}" y2="${yv(v2)}" stroke="${(v1+v2)/2>=0?VD:VM}" stroke-width="${lw}"${da?` stroke-dasharray="${da}"`:''}/>`;}
+    if(kk===1&&pts.length){let ip=0,im=0;pts.forEach((p,i)=>{if(p[1]>pts[ip][1])ip=i;if(p[1]<pts[im][1])im=i;});
+      for(const [i,c] of [[ip,VD],[im,VM]]){const [x,v]=pts[i];if((c===VD&&v>0)||(c===VM&&v<0))
+        g+=`<circle cx="${x}" cy="${yv(v)}" r="3.5" fill="${c}" stroke="#fff"/><text x="${Math.min(Math.max(x,x0+30),x1-30)}" y="${yv(v)+(v>0?-6:12)}" font-size="8.5" font-weight="700" text-anchor="middle" fill="${c}">${(v>0?'+':'')+num(v*100,1)}%</text>`;}}
+  }
+  const d0=S[0][0],d1=S[n-1][0],fd=d=>d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(2,4);
+  g+=`<text x="${x0}" y="${H-4}" font-size="8" fill="#595959">${fd(d0)}</text><text x="${x1}" y="${H-4}" font-size="8" fill="#595959" text-anchor="end">${fd(d1)}</text>`;
+  const ul=S[n-1],cr=v=>v>=0?VD:VM,T=P.t||{};
+  const lin=(nm,k)=>T[k]!=null?`<span style="color:${cr(T[k])}">${nm} ${(T[k]>=0?'+':'')+num(T[k]*100,1)}%</span>`:'';
+  return `<div class="card"><b>Evolução: Resultado (━) e TIR por ano (╍)</b>
+  <div style="font-size:12px;font-weight:700;margin:4px 0"><span style="color:${cr(ul[1])}">Resultado ${(ul[1]>=0?'+':'')+num(ul[1]*100,1)}%</span>${ul[2]!=null?` · <span style="color:${cr(ul[2])}">TIR ${(ul[2]>=0?'+':'')+num(ul[2]*100,1)}%/ano</span>`:''}</div>
+  <div style="font-size:11px;margin-bottom:4px">TIR: ${[lin('ações','acoes'),lin('ETFs','etfs'),lin('total','total')].filter(x=>x).join(' · ')||'–'}</div>
+  <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${g}</svg>
+  <div style="display:flex;gap:6px;justify-content:flex-end">${['Automática','±50%','±100%'].map((t,i)=>`<button style="border:1px solid #c9ccd1;border-radius:6px;padding:3px 8px;font-size:12px;background:${ESCG===i?'#1f3b57':'#fff'};color:${ESCG===i?'#fff':'#1f3b57'}" onclick="ESCG=${i};try{localStorage.setItem('escg',${i})}catch(e){};mostrar()">${t}</button>`).join('')}</div></div>`;
+}
 function graficos(){
+  const ev_=evolucao();
   const t=D.a.map(d=>({...d,tp:'Ação'})).concat(D.e.map(d=>({...d,tp:'ETF'}))).filter(d=>d.ce!=null&&d.vd!=null)
     .map(d=>({n:d.n,c:d.ce,a:d.vd,tp:d.tp})).sort((x,y)=>y.c-x.c);
-  if(!t.length)return '<p class="vazio">Escreve o nº de ações e o preço médio de compra nas folhas Ações / ETFs para ver os gráficos.</p>';
+  if(!t.length)return ev_+'<p class="vazio">Regista as compras na folha Posição para ver os gráficos.</p>';
   const ca=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.c,0), ce=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.c,0);
   const va=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.a,0), ve=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.a,0);
-  return tarte(t.map(x=>({n:x.n,v:x.c})),'Carteira por valor de compra (€ e %)')
+  return ev_+tarte(t.map(x=>({n:x.n,v:x.c})),'Carteira por valor de compra (€ e %)')
     +tarte([{n:'Ações',v:ca,cor:'#4e79a7'},{n:'ETFs',v:ce,cor:'#f28e2b'}].filter(x=>x.v),'Ações vs ETFs (valor de compra)')
     +tarte([{n:'Ações',v:va,cor:'#4e79a7'},{n:'ETFs',v:ve,cor:'#f28e2b'}].filter(x=>x.v),'Ações vs ETFs (valor atual)')
     +tarte(lucros(t),'Lucros (verde) e prejuízos (vermelho) por título',true)
@@ -7785,6 +7854,12 @@ def pagina_html(linhas, etfs, texto):
                             "fa": cp_.get("fixos_a") or [], "fe": cp_.get("fixos_e") or [],
                             "ts": cp_.get("ts") or int(os.path.getmtime(FICH_COMPRA) * 1000)}
             dados["cmp"] = {k: v for k, v in dados["cmp"].items() if v is not None}
+    except Exception:
+        pass
+    try:                                       # V243: Resultado e TIR ao longo do tempo (folha Posição)
+        pq_ = _ler_json(FICH_POS, {}) or {}
+        if pq_.get("serie"):
+            dados["ps"] = {"s": pq_["serie"], "t": pq_.get("tir") or {}}
     except Exception:
         pass
     js = json.dumps(dados, ensure_ascii=False).replace("</", "<\\/")
@@ -8602,6 +8677,8 @@ def atualizar_servidor(tipo):
     else:
         print("Ainda sem definições do PC (config.enc): uso a lista base. Faz um ▶ ATUALIZAR no PC para as enviar.")
     guardar_modo(cfg.get("modo", "eur"))
+    if cfg.get("pos") and cfg["pos"].get("serie"):   # V243: evolução da posição (gráfico da app)
+        gravar_posicao(cfg["pos"])
     if cfg.get("compra"):                          # escolhas da folha Compra do PC (separador Compra da app)
         _gravar_json(FICH_COMPRA, cfg["compra"])
     if cfg.get("dos_etfs") and not os.path.exists(FICH_ACOES_ETF):
@@ -8940,6 +9017,8 @@ def atualizar_tudo(so=None, servidor=None):
         global QUADRO
         QUADRO = dados_posicao(linhas, etfs)
         gravar_posicao(QUADRO)
+        if (QUADRO or {}).get("serie"):            # V243: para o gráfico da app nas atualizações automáticas
+            SYNC.update(pos={"serie": QUADRO["serie"], "tir": QUADRO.get("tir") or {}})
         assin = {k for ls in estado.get("linhas_ant", {}).values() for d in ls if txt(d.get("sel"))
                  for k in (txt(d.get("nome")), txt(d.get("ticker")).upper())}
         SYNC.update(universo=sorted(estado.get("universo") or []), assinalados=sorted(assin))
