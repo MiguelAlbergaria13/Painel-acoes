@@ -765,7 +765,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V249", "30/11/2026"
+VERSAO, DATA_VERSAO = "V250", "30/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -10748,7 +10748,7 @@ SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 20
               "carteira": [], "rodar": SIM_RODAR[0], "lucro_rodar": 0.2, "dist": "De forma igual", "nota_min_e": None, "nota_usada": SIM_NOTA[0], "n_a": 5, "v_a": 150, "n_e": 3, "v_e": 100,
               "nota_min": 4}
 SIM_LIN_CART, SIM_MAX_CART = 16, 30          # carteira escolhida: B16:C45
-SIM_LIN_TIT, SIM_MAX_TIT = 16, 60            # resultado por título: N16:R75
+SIM_LIN_TIT, SIM_MAX_TIT = 16, 300           # resultado por título: N16:T315 (V250: eram só 60)
 SIM_R0 = 15                                  # resumo do resultado: E15:F25
 SIM_LIN_SER, SIM_MAX_SER = 14, 150           # série para o gráfico (colunas U:X; sempre 150 pontos)
 SIM = {}
