@@ -765,7 +765,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V252", "30/11/2026"
+VERSAO, DATA_VERSAO = "V254", "30/11/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2398,6 +2398,15 @@ def _repor_folhas_antigas(antigo, folhas):
             xl.Quit()
         except Exception:
             pass
+        # V253: largar todas as referências, senão o Excel escondido continua vivo e o livro abria nele (2 janelas)
+        sa = sn = wa = wn = xl = None
+        import gc
+        gc.collect()
+        try:
+            pythoncom.CoUninitialize()
+        except Exception:
+            pass
+        time.sleep(1.5)
     if feitas:
         print(f"   {', '.join(feitas)}: ficaram como estavam (não mexo nelas ao atualizar).")
 
@@ -5712,7 +5721,7 @@ $res = New-Object System.Collections.ArrayList
 foreach ($o in $req.ops) {
   if ($o.op -eq 'autosave') { try { $wb.AutoSaveOn = [bool]$o.valor } catch {}; [void]$res.Add($null); continue }
   if ($o.op -eq 'ativa') { [void]$res.Add([int]$wb.ActiveSheet.Index); continue }
-  if ($o.op -eq 'fechar') { try { if (-not $wb.Saved) { $wb.Save() } } catch {}; $wb.Close($false); [void]$res.Add($null); break }
+  if ($o.op -eq 'fechar') { try { if (-not $wb.Saved) { $wb.Save() } } catch {}; $xa = $wb.Application; $wb.Close($false); try { if ($xa.Workbooks.Count -eq 0) { $xa.Quit() } } catch {}; [void]$res.Add($null); break }
   if ($o.op -eq 'quadro' -or $o.op -eq 'fechar_quadro') {
     foreach ($sh in $wb.Worksheets) {
       $nomes = @(); foreach ($x in $sh.Shapes) { if ($x.Name -like 'Quadro*') { $nomes += $x.Name } }
@@ -5895,7 +5904,16 @@ def _ops_pywin32(livro, ops, guardar):
                     wb.Save()                    # ficarem iguais antes de o script escrever o ficheiro novo
             except Exception:
                 pass
+            try:
+                app_ = wb.Application
+            except Exception:
+                app_ = None
             wb.Close(SaveChanges=False)
+            try:                                 # V253: o Excel ficou vazio -> fecha-se (senão o livro novo abria
+                if app_ is not None and app_.Workbooks.Count == 0:   # noutra janela e ficavam duas)
+                    app_.Quit()
+            except Exception:
+                pass
             return res + [None]
         if o["op"] in ("quadro", "fechar_quadro"):   # quadro flutuante da carteira (caixa de texto + botão ✕)
             for sh in wb.Worksheets:
@@ -9880,7 +9898,8 @@ def calcular_evolucao():
 FOLHA_COMPRA = "Compra"
 FICH_COMPRA = os.path.join(PASTA_AUX, BASE + "_compra.json")
 COMPRA_PADRAO = {"min_a": 3.5, "min_e": 3.5, "total": 1000.0, "pct_a": 0.6, "so_compra": "x", "detidos": "x", "esperar": "x",
-                 "dist": "Às notas"}
+                 "dist": "Às notas", "n_a": None, "n_e": None}        # V254: só as N melhores (vazio = todas)
+CMP_N_TXT = ("Ações: só as N melhores (vazio = todas)", "ETFs: só os N melhores (vazio = todos)")
 DIST_OPC = ["De forma igual", "Às notas"]        # V236: distribuição proporcional (Compra H7, Simulador J7)
 CMP_IGUAL = 'LEFT(UPPER(TRIM($H$7)),2)="DE"'       # V236: «De forma igual»
 CMP_ESP_TXT = "Contar com os «esperar» (x)"     # V226: D10
@@ -9929,7 +9948,9 @@ def folha_compra(wb):
                 "ou 50 dias e/ou até à compra máxima): usa a ordem limite ou põe x em «Não quero» se preferires esperar. "
                 "FIXOS (linhas 13-17): até 5 ações e 5 ETFs que entram sempre (mesmo sem cumprir os critérios), com a % "
                 "escrita do valor do seu grupo (ex.: 60% dos ETFs no S&P 500); o resto do grupo divide-se pela Nota Global "
-                "pelos outros. Escolhe o nome na lista (pela ordem das folhas Ações / ETFs): o ticker aparece sozinho.")
+                "pelos outros. Escolhe o nome na lista (pela ordem das folhas Ações / ETFs): o ticker aparece sozinho. "
+                "H4 / H5: só as N ações / os N ETFs com melhor Nota Global entre os que cumprem a nota mínima (vazio = "
+                "todos; os com x e os «esperar» que ficam de fora não contam para o N; os fixos são à parte).")
     ws["C2"].alignment = Alignment(wrap_text=True, vertical="top")
     ws["C2"].font = Font(italic=True, size=9, color="595959")
     ws.merge_cells("C2:N2")
@@ -9952,6 +9973,12 @@ def folha_compra(wb):
         ws[cv].font = Font(bold=True, size=12)
         ws[cv].alignment = Alignment(horizontal="center")
     ws["E4"] = ws["E5"] = None                     # V204: a nota pelos ganhos (0-5) não tem os escalões da decisão
+    for r_, k_, t_ in ((4, "n_a", CMP_N_TXT[0]), (5, "n_e", CMP_N_TXT[1])):   # V254: N máximo de cada tipo
+        ws[f"G{r_}"] = t_
+        ws[f"G{r_}"].font, ws[f"G{r_}"].alignment = Font(bold=True), Alignment(horizontal="right")
+        ws[f"H{r_}"] = p.get(k_) if isinstance(p.get(k_), (int, float)) and p.get(k_) > 0 else None
+        ws[f"H{r_}"].fill, ws[f"H{r_}"].border, ws[f"H{r_}"].number_format = amarelo, borda, "0"
+        ws[f"H{r_}"].font, ws[f"H{r_}"].alignment = Font(bold=True, size=12), Alignment(horizontal="center")
     ws["E6"] = ('=IF(ISNUMBER(D6),IF(ISNUMBER(D7),"Ações: "&FIXED(D6*D7,2)&" € · ETFs: "&FIXED(D6*(1-D7),2)&" €",'
                 '"Ações e ETFs juntos: "&FIXED(D6,2)&" €"),"")')
     ws["E7"] = '=IF(ISNUMBER(D7),"ETFs: "&TEXT(1-D7,"0%"),"sem divisão")'
@@ -10079,7 +10106,8 @@ def folha_compra(wb):
             type="expression", dxf=DS_(numFmt=NF_(numFmtId=400 + i, formatCode=fmt_moeda(m))),
             formula=[f'${CMO}{a0}="{m}"']))
     ws.conditional_formatting.add(f"{CQ}{a0}:{CND}{an}", FR(          # colunas A e B: amarelas nos títulos
-        formula=[f'AND(${CTK}{a0}<>"",LEFT(${CT}{a0},5)<>"Total")'], fill=PatternFill("solid", bgColor="FFF2CC")))
+        formula=[f'AND(${CTK}{a0}<>"",${CT}{a0}<>"Total ações",${CT}{a0}<>"Total ETFs")'],   # V253: não a TotalEnergies
+        fill=PatternFill("solid", bgColor="FFF2CC")))
     ws.conditional_formatting.add(f"{CT}{a0}:{CTEM}{an}", FR(          # excluído: cinzento riscado
         formula=[f'OR(LOWER(TRIM(${CQ}{a0}))="x",LOWER(TRIM(${CND}{a0}))="x",'
                  f'AND(ISNUMBER(${CPS}{a0}),{CMP_ESP_FORA.format(c=CDC, r=a0)}))'], font=Font(color="A6A6A6", strike=True),
@@ -10094,7 +10122,8 @@ def folha_compra(wb):
             ws.conditional_formatting.add(f"{col_}{a0}:{col_}{an}", FR(
                 formula=[cond_.format(lim=lim)], fill=PatternFill("solid", bgColor=cor), stopIfTrue=True))
     ws.conditional_formatting.add(f"{CT}{a0}:{CTEM}{an}", FR(
-        formula=[f'OR(LEFT(${CT}{a0},5)="Total",LEFT(${CT}{a0},5)="Lista")'], font=Font(bold=True),
+        formula=[f'AND(${CTK}{a0}="",OR(${CT}{a0}="Total ações",${CT}{a0}="Total ETFs",LEFT(${CT}{a0},15)="Lista de espera"))'],
+        font=Font(bold=True),                         # V253: só as linhas de total (a TotalEnergies ficava como um total)
         fill=PatternFill("solid", bgColor="DDEBF7")))
     # decisão: as mesmas cores das folhas Ações / ETFs
     dcl = f"${CDC}{a0}"
@@ -10180,6 +10209,14 @@ def calcular_compra():
     try:
         dv_ = txt(ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "H7"}])[0][0][0])
         p["dist"] = DIST_OPC[0] if dv_.strip().lower().startswith("de") else DIST_OPC[1]
+    except Exception:
+        pass
+    try:                                          # V254: só as N melhores de cada tipo
+        rn_ = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "G4:H5"}])[0]
+        for lin_, k_, t_ in zip(rn_, ("n_a", "n_e"), CMP_N_TXT):
+            if txt(lin_[0]) == t_:
+                x_ = _num_ou(lin_[1])
+                p[k_] = int(round(x_)) if x_ is not None and x_ >= 1 else None
     except Exception:
         pass
     p["so_compra"] = "x" if txt(vals[4]).lower() == "x" else ""
@@ -10290,6 +10327,20 @@ def calcular_compra():
                 continue
             esc.append((ng, d, tem))
         esc.sort(key=lambda x: -x[0])
+        n_max = p.get("n_a" if nome_g == "Ações" else "n_e")
+        if n_max:                                 # V254: só as N melhores (os com x e os «esperar» fora não contam)
+            fica, conta = [], 0
+            for e_ in esc:
+                tk_e = txt(e_[1].get("ticker")).upper()
+                fora_ = tk_e in excluir or tk_e in indisp or \
+                    (not p.get("esperar") and ": esperar" in txt(e_[1].get("decisao")))
+                if conta >= n_max:
+                    break
+                fica.append(e_)
+                conta += not fora_
+            if len(fica) < len(esc):
+                print(f"   {nome_g}: só {'as' if nome_g == 'Ações' else 'os'} {n_max} melhores (de {len(esc)} que cumprem os critérios).")
+            esc = fica
         tipo = "Ação" if nome_g == "Ações" else "ETF"
         val_g = "IF(ISNUMBER($D$7),$D$6*$D$7,$D$6)" if nome_g == "Ações" else "IF(ISNUMBER($D$7),$D$6*(1-$D$7),$D$6)"
         if not esc and not fixos:
