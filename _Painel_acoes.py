@@ -765,7 +765,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V256", "30/11/2026"
+VERSAO, DATA_VERSAO = "V257", "01/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -5551,6 +5551,63 @@ def apagados_atualizar(ant):
     APAGADOS.update(apag)
 
 
+FICH_V257 = os.path.join(PASTA_AUX, BASE + "_v257_acrescentados.json")
+
+
+def _acr_em_falta(acrescentados, ant, so, fa, fe):
+    """V257: os títulos da folha Acrescentados que não estão nas folhas Ações / ETFs (nem a mesma empresa noutra bolsa)
+    descarregam-se no ▶ ATUALIZAR (também na atualização periódica). Os que apagaste das folhas (APAGADOS) não, exceto
+    na 1.ª vez da V257 (repõe os que se perderam)."""
+    nomes, tks = set(), set()
+    for ls in ant.values():
+        for d in ls:
+            tks.add(txt(d.get("ticker")).upper())
+            k = nome_norm(_nome_de(d.get("nome")))
+            if k:
+                nomes.add(k)
+    primeira = not os.path.exists(FICH_V257)
+
+    def existe(n):
+        k = nome_norm(n)
+        return bool(k) and (k in nomes or any(len(min(x, k, key=len)) >= 4 and (x.startswith(k) or k.startswith(x))
+                                              for x in nomes))
+    falta = {1: [], 2: []}
+    for n, c, t, b, tp in acrescentados:
+        idx = 2 if tp == "ETF" else 1
+        if so not in (None, "acoes" if idx == 1 else "etfs"):
+            continue
+        if t.upper() in tks or existe(n) or (not primeira and t.upper() in APAGADOS):
+            continue
+        falta[idx].append((n, t))
+    try:                                           # a mesma, noutra bolsa (p. ex. AMD -> AMD.DE): já lá está
+        modo_ = modo_atual()
+        if modo_ != "todos" and (falta[1] or falta[2]):
+            cand = [(n, "", t, "", idx == 2) for idx in (1, 2) for n, t in falta[idx]]
+            alt_ = bolsas_alt(cand, modo_)
+            for idx in (1, 2):
+                falta[idx] = [(n, t) for n, t in falta[idx] if txt(alt_.get(t)).upper() not in tks]
+    except Exception:
+        pass
+    if primeira:
+        for idx in (1, 2):
+            APAGADOS.difference_update(t.upper() for _, t in falta[idx])
+        g = _ler_json(FICH_APAG, {})
+        g["apag"] = sorted(set(g.get("apag", [])) - {t.upper() for idx in (1, 2) for _, t in falta[idx]})
+        _gravar_json(FICH_APAG, g)
+        _gravar_json(FICH_V257, {"feito": datetime.now().isoformat(timespec="seconds"),
+                                 "repostos": [t for idx in (1, 2) for _, t in falta[idx]]})
+    for idx, nome_ in ((1, "Ações"), (2, "ETFs")):
+        if falta[idx]:
+            print(f"{nome_}: {len(falta[idx])} título(s) da folha Acrescentados que não estavam na folha entram agora: "
+                  + ", ".join(t for _, t in falta[idx][:15]) + (" …" if len(falta[idx]) > 15 else ""))
+            extra = {n for n, _ in falta[idx]} | {t.upper() for _, t in falta[idx]}
+            if idx == 1 and fa is not None:
+                fa = set(fa) | extra
+            if idx == 2 and fe is not None:
+                fe = set(fe) | extra
+    return fa, fe
+
+
 def apagados_foto(linhas, etfs):
     """V251: os tickers do livro acabado de construir (para o próximo ▶ ATUALIZAR saber o que foi apagado)."""
     try:
@@ -6473,7 +6530,7 @@ def txt(v):
 
 
 # ================================================================================================ ↕ ORDENAR
-MAX_LINHAS = 400
+MAX_LINHAS = 1000                       # V257: eram 400 (as linhas a mais perdiam-se)
 
 
 def _ord_min_de(v):
@@ -9369,6 +9426,8 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             print("Atualização extensiva de todos os títulos (forçada).")
         fa = esc_a if esc_a is not None else univ
         fe = esc_e if esc_e is not None else univ
+        if servidor is None and ant:               # V257: os da folha Acrescentados que não estão nas folhas entram
+            fa, fe = _acr_em_falta(acrescentados, ant, so, fa, fe)
         dos_etfs = [tuple(x) for x in _ler_json(FICH_ACOES_ETF, [])]       # ações acrescentadas pelas composições
         if univ and dos_etfs:                    # ações dos ETFs que apagou da folha: não voltam a ser acrescentadas
             apag = [x for x in dos_etfs if x[0] not in univ and x[2].upper() not in univ]
