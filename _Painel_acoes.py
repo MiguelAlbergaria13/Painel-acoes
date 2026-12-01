@@ -767,7 +767,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V265", "01/12/2026"
+VERSAO, DATA_VERSAO = "V268", "01/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -14602,27 +14602,31 @@ FOLHA_OTIM = "Otimização Parâmetros"                 # V263
 FICH_OTIM = os.path.join(PASTA_AUX, BASE + "_otimizacao.json")
 OT_HOR = [("6 meses", 6), ("1 ano", 12), ("2 anos", 24), ("5 anos", 60), ("10 anos", 120)]
 OT_GRELHA = {"wg": [0.0, 0.25, 0.5, 0.75, 1.0], "fator": [0.75, 1.0, 1.25], "raiz_a": [1.0, 2.0, 3.0],
-             "raiz_e": [0.0, 1.0, 2.0], "desc_a": [0.0, 0.25, 0.5], "min_a": [4.0, 4.25, 4.5, 4.75], "min_e": [4.0, 4.25, 4.5, 4.75]}
+             "raiz_e": [0.0, 1.0, 2.0], "desc_a": [0.0, 0.25, 0.5], "min_a": [4.0, 4.5, 4.75, 5.0, 5.25], "min_e": [4.0, 4.5, 4.75, 5.0]}
 OT_ABORD = ["Mínimo · partes iguais", "Mínimo · às notas", "Mínimo · sem «esperar»", "10 melhores por mês",
             "20 melhores por mês"]
-OT_CAB = (["Nº", "Abordagem", "Moedas", "Peso da Nota pelos Ganhos", "Patamares das ações (× os atuais)", "Raiz ações", "Raiz ETFs (0 = 5)",
+OT_CAB = (["Nº", "Abordagem", "Moedas", "Entre", "Peso da Nota pelos Ganhos", "Patamares das ações (× os atuais)", "Raiz ações", "Raiz ETFs (0 = 5)",
            "Desconto Nota Global ações", "Nota mín. ações", "Nota mín. ETFs"]
           + [x for h, _ in OT_HOR for x in (f"{h}: TIR mediana", f"{h}: % positivas", f"{h}: vs S&P 500")]
+          + ["Último ano (compras de há 12 meses até hoje): TIR", "Último ano: vs S&P 500"]
           + ["Pontuação (média vs S&P 500)", "Confirmação: últimos 2 anos vs S&P 500",
-             "Robustez (o pior dos dois; ordena a tabela)", "Confirma?", "Explicação"])
+             "Robustez (o pior dos três; ordena a tabela)", "Confirma?", "Explicação"])
 
 
-def _ot_rob(sc, conf):
-    """V264: o pior entre a pontuação (passado) e a confirmação (últimos 2 anos) — só sobe quem ganha nos dois."""
-    v = [x for x in (sc, conf) if isinstance(x, (int, float))]
+def _ot_rob(sc, conf, ult=None):
+    """V264/V267: o pior entre a pontuação (passado), a confirmação (últimos 2 anos) e o último ano (vs S&P 500) — só
+    sobe quem ganha nos três."""
+    v = [x for x in (sc, conf, ult) if isinstance(x, (int, float))]
     return min(v) if v else None
 
 
-def _ot_marca(sc, conf):
+def _ot_marca(sc, conf, ult=None):
     if not isinstance(sc, (int, float)) or not isinstance(conf, (int, float)):
         return "sem dados"
     if sc > 0 and conf > 0:
-        return "✔ confirma"
+        if isinstance(ult, (int, float)) and ult <= 0:
+            return "⚠ confirma, mas perde no último ano"
+        return "✔ confirma (também no último ano)" if isinstance(ult, (int, float)) else "✔ confirma"
     if sc > 0:
         return "✘ não confirma"
     return "— abaixo do S&P" if conf <= 0 else "só nos últimos 2 anos"
@@ -14639,14 +14643,16 @@ def folha_otimizar(wb):
     ws.merge_cells("B3:D3")
     botao(ws, "B3", "▶ OTIMIZAR", f"{PROTOCOLO}://otimizar", "7F6000", "4D3A00", 12)
     ws.row_dimensions[3].height = 30
-    ws["F3"] = ("Testa " + str(len(_ot_combos())) + " combinações (5 abordagens de compra × 3 escolhas de moedas × peso "
+    ws["F3"] = ("Testa " + str(len(_ot_combos())) + " combinações (5 abordagens de compra × 3 escolhas de moedas × ações e ETFs / só ações / só ETFs × peso "
                 "dos ganhos, patamares e raízes da Nota pelos Ganhos, desconto na Nota Global das ações, notas mínimas) com compras de 100 € no início de "
                 "cada mês, só nos títulos com nota ≥ mínimo nesse mês (em partes iguais; sem vendas). Cada prazo (6 meses, "
                 "1, 2, 5 e 10 anos) é testado com todos os inícios possíveis (um por mês): TIR mediana, % de vezes com "
                 "lucro e diferença para o S&P 500 (SXR8) nos mesmos meses. Para não escolher por acaso, a pontuação usa só "
                 "os prazos que acabam até há 2 anos; a «Confirmação» testa-a nos últimos 2 anos (que não contaram). A tabela "
-                "está ordenada pela «Robustez» (o pior dos dois): no topo ficam as que ganham ao S&P 500 no passado E nos "
-                "últimos 2 anos (✔ confirma); as que só ganham no passado (✘ não confirma) descem. "
+                "está ordenada pela «Robustez» (o pior de três: pontuação, confirmação e último ano, todos vs S&P 500): no topo "
+                "ficam as que ganham ao S&P 500 no passado, nos últimos 2 anos E no último ano; as que só ganham numa parte "
+                "descem (✘ não confirma; ⚠ perde no último ano). As colunas «Último ano» mostram um só período (compras de há 12 meses até hoje, o mesmo do "
+                "Simulador a 1 ano): pode ser muito diferente da mediana, que junta todos os anos. "
                 "Notas de cada data: como no Simulador (só cotações e relatórios; acertadas pela nota de hoje). Os "
                 "títulos «Não comprar» ou escondidos (por outro motivo que não a moeda) ficam de fora. 1.ª vez: ~1 hora; depois muito "
                 "menos (as notas de cada data ficam guardadas).")
@@ -14714,14 +14720,24 @@ def _ot_combos():
     import itertools
     G = OT_GRELHA
     out = []
+    E0, EA, EE = SIM_ENTRE                            # V268: ações e ETFs / só ações / só ETFs (como o Simulador C7)
     for mo in MOEDA_OPC:                              # V263: também por moedas (todas / só euros / euros e dólares)
         for ab in OT_ABORD:
-            if "melhores" in ab:                      # os N melhores: as notas mínimas não contam
-                out += [(ab, mo) + c + (None, None) for c in itertools.product(
+            m_ = "melhores" in ab                     # os N melhores: as notas mínimas não contam
+            if m_:
+                out += [(ab, mo, E0) + c + (None, None) for c in itertools.product(
                     G["wg"], G["fator"], G["raiz_a"], G["raiz_e"], G["desc_a"])]
+                out += [(ab, mo, EA) + c[:3] + (0.0,) + c[3:] + (None, None) for c in itertools.product(
+                    G["wg"], G["fator"], G["raiz_a"], G["desc_a"])]
+                out += [(ab, mo, EE, w, 1.0, 1.0, r, 0.0, None, None) for w, r in itertools.product(
+                    G["wg"], G["raiz_e"])]
             else:
-                out += [(ab, mo) + c for c in itertools.product(G["wg"], G["fator"], G["raiz_a"], G["raiz_e"],
-                                                                G["desc_a"], G["min_a"], G["min_e"])]
+                out += [(ab, mo, E0) + c for c in itertools.product(G["wg"], G["fator"], G["raiz_a"], G["raiz_e"],
+                                                                    G["desc_a"], G["min_a"], G["min_e"])]
+                out += [(ab, mo, EA, w, f, r, 0.0, d, n, None) for w, f, r, d, n in itertools.product(
+                    G["wg"], G["fator"], G["raiz_a"], G["desc_a"], G["min_a"])]
+                out += [(ab, mo, EE, w, 1.0, 1.0, r, 0.0, None, n) for w, r, n in itertools.product(
+                    G["wg"], G["raiz_e"], G["min_e"])]
     return out
 
 
@@ -14729,10 +14745,15 @@ def _ot_explica(c, res, sc, conf):
     """V263: a linha em palavras."""
     if c is None:
         return ""
-    ab, mo, wg, fat, ra, re_, dsc, mna, mne = c
-    t = [f"{ab} · {mo.lower()}: compra em cada mês "]
+    ab, mo, en, wg, fat, ra, re_, dsc, mna, mne = c
+    so_a, so_e = en == SIM_ENTRE[1], en == SIM_ENTRE[2]
+    t = [f"{ab} · {mo.lower()} · {en.lower()}: compra em cada mês "]
     if "melhores" in ab:
-        t.append(f"os {ab.split()[0]} títulos com melhor Nota Global")
+        t.append(f"os {ab.split()[0]} {'ETFs' if so_e else 'títulos'} com melhor Nota Global")
+    elif so_a:
+        t.append(f"todas as ações com Nota Global ≥ {mna:g}")
+    elif so_e:
+        t.append(f"todos os ETFs com Nota Global ≥ {mne:g}")
     else:
         t.append(f"todos os títulos com Nota Global ≥ {mna:g} (ações) / ≥ {mne:g} (ETFs)")
         t.append(", em partes proporcionais à nota" if "às notas" in ab else
@@ -14741,11 +14762,17 @@ def _ot_explica(c, res, sc, conf):
     t.append(f". Nota Global = {1 - wg:.0%} Negócio/Preço + {wg:.0%} Ganhos")
     if dsc:
         t.append(f", menos {dsc:.2f} nas ações")
-    t.append(f"; patamares dos ganhos das ações {'iguais aos atuais' if fat == 1 else f'× {fat:g} (mais exigentes)' if fat > 1 else f'× {fat:g} (menos exigentes)'}"
-             f", raiz {ra:g}; ETFs {'até 5' if not re_ else f'com raiz {re_:g} acima de 5'}. ")
+    if so_e:
+        t.append(f"; ETFs {'até 5' if not re_ else f'com raiz {re_:g} acima de 5'}. ")
+    else:
+        t.append(f"; patamares dos ganhos das ações {'iguais aos atuais' if fat == 1 else f'× {fat:g} (mais exigentes)' if fat > 1 else f'× {fat:g} (menos exigentes)'}"
+                 f", raiz {ra:g}" + (". " if so_a else f"; ETFs {'até 5' if not re_ else f'com raiz {re_:g} acima de 5'}. "))
     bits = [f"{h}: {res[3 * i]:+.1%}/ano ({res[3 * i + 1]:.0%} com lucro; {res[3 * i + 2]:+.1%} vs S&P)"
             for i, (h, _) in enumerate(OT_HOR) if res[3 * i] is not None]
     t.append("TIR mediana — " + "; ".join(bits) + ".")
+    if len(res) > 3 * len(OT_HOR) and isinstance(res[3 * len(OT_HOR)], (int, float)):
+        t.append(f" Só o último ano (compras de há 12 meses até hoje): {res[3 * len(OT_HOR)]:+.1%}/ano "
+                 f"({res[3 * len(OT_HOR) + 1]:+.1%} vs S&P).")
     if sc is not None:
         t.append(f" Pontuação {sc:+.1%}/ano vs S&P 500")
     if conf is not None:
@@ -14953,16 +14980,24 @@ def otimizar():
                 sc.append(float(np.median(exc[dentro])))
             if H <= 24 and (~dentro).any():
                 conf.append(float(np.median(exc[~dentro])))
+        if 12 in vals and 12 in tb:                   # V266: o último ano (um só período, o mesmo do Simulador)
+            t_u = float(_ot_tir(vals[12][0][-1:], 12)[0])
+            res += [t_u, t_u - float(tb[12][-1])]
+        else:
+            res += [None, None]
         return res, (float(np.mean(sc)) if sc else None), (float(np.mean(conf)) if conf else None)
     MM = tab.reindex(columns=cols).rolling(200, min_periods=150).mean()
     ESP = (tab.reindex(columns=cols) < MM * (1 - MARGEM_M200)).reindex(dias_c).fillna(False).values
 
     MO = {mo: np.array([moeda_ok({"moeda": moedas.get(t)}, mo) for t in cols]) for mo in MOEDA_OPC}
 
-    def avaliar(ab, mo, wg, fator, ra, re_, dsc, mna, mne):
+    EN = {SIM_ENTRE[0]: np.ones(N, bool), SIM_ENTRE[1]: ~etf_m, SIM_ENTRE[2]: etf_m}
+
+    def avaliar(ab, mo, en, wg, fator, ra, re_, dsc, mna, mne):
         S, NG = selec(wg, fator, ra, re_, dsc, mna if mna is not None else 0, mne if mne is not None else 0)
-        S = S & MO[mo][None, :]
-        NG = np.where(MO[mo][None, :], NG, np.nan)
+        msk_ = (MO[mo] & EN[en])[None, :]
+        S = S & msk_
+        NG = np.where(msk_, NG, np.nan)
         if "melhores" in ab:
             n_ = int(ab.split()[0])
             NGm = np.where(ok_p, np.nan_to_num(NG, nan=-9), -9)
@@ -14996,14 +15031,14 @@ def otimizar():
     combos = _ot_combos()
     for i_, cmb in enumerate(combos, 1):
         res, sc, conf = metricas(avaliar(*cmb))
-        rb = _ot_rob(sc, conf)
+        rb = _ot_rob(sc, conf, res[-1])
         tab_res.append((rb if rb is not None else -9, list(cmb), res, sc, conf))
         if i_ % 300 == 0:
             print(f"   {i_}/{len(combos)} ({time.time() - t0:.0f} s)")
     tab_res.sort(key=lambda x: -x[0])
     # referências: os parâmetros atuais, o S&P 500 e comprar todos em partes iguais
     cp_ = _ler_json(FICH_COMPRA, {})
-    atual = [OT_ABORD[0], m_["a"], float(PESOS.get("w_gan", 0.5)) / max(1e-9, float(PESOS.get("w_neg", 0.5)) + float(PESOS.get("w_gan", 0.5))),
+    atual = [OT_ABORD[0], m_["a"], SIM_ENTRE[0], float(PESOS.get("w_gan", 0.5)) / max(1e-9, float(PESOS.get("w_neg", 0.5)) + float(PESOS.get("w_gan", 0.5))),
              1.0, float(PESOS.get("g5_raiz", 1.0)), float(PESOS.get("g5e_raiz", 0.0) or 0.0),
              float(PESOS.get("ng_desc_a", 0.0) or 0.0) - float(PESOS.get("ng_desc_e", 0.0) or 0.0),
              float(cp_.get("min_a") or 3.5), float(cp_.get("min_e") or 3.5)]
@@ -15016,34 +15051,46 @@ def otimizar():
             rb_ += [float(np.median(tb[H])), float((V > 100.0 * H).mean()), 0.0]
         else:
             rb_ += [None, None, None]
+    rb_ += [float(tb[12][-1]), 0.0] if 12 in tb else [None, None]
     linhas = []
-    for n_, (_, cmb, res, sc, conf) in enumerate(tab_res[:100], 1):
-        linhas.append([n_] + cmb + res + [sc, conf, _ot_rob(sc, conf), _ot_marca(sc, conf),
+    vistos_, top_ = set(), []                          # V268: resultados iguais (parâmetros que não mexem) só uma vez
+    for x_ in tab_res:
+        k_ = tuple(None if v is None else round(v, 5) for v in x_[2]) + (x_[1][0], x_[1][2])
+        if k_ not in vistos_:
+            vistos_.add(k_)
+            top_.append(x_)
+            if len(top_) >= 100:
+                break
+    for n_, (_, cmb, res, sc, conf) in enumerate(top_, 1):
+        linhas.append([n_] + cmb + res + [sc, conf, _ot_rob(sc, conf, res[-1]), _ot_marca(sc, conf, res[-1]),
                                           _ot_explica(tuple(cmb), res, sc, conf)])
     # a melhor de cada abordagem (se não estiver já entre as 40)
-    for pos_, val_ in [(0, ab) for ab in OT_ABORD] + [(1, mo) for mo in MOEDA_OPC]:
+    for pos_, val_ in [(0, ab) for ab in OT_ABORD] + [(1, mo) for mo in MOEDA_OPC] + [(2, e) for e in SIM_ENTRE]:
         if not any(l_[pos_ + 1] == val_ for l_ in linhas):
             x_ = next((x for x in tab_res if x[1][pos_] == val_), None)
             if x_:
-                linhas.append([f"Melhor «{val_}»"] + x_[1] + x_[2] + [x_[3], x_[4], _ot_rob(x_[3], x_[4]),
-                                                                      _ot_marca(x_[3], x_[4]), _ot_explica(tuple(x_[1]), x_[2], x_[3], x_[4])])
-    linhas.append(["Atuais"] + atual + ra_ + [sa_, ca_, _ot_rob(sa_, ca_), _ot_marca(sa_, ca_), "Os teus parâmetros de hoje. " + _ot_explica(tuple(atual), ra_, sa_, ca_)])
-    linhas.append(["Todos iguais", "Todos os títulos", MOEDA_OPC[0]] + [None] * 7 + rt_ + [st_, ct_, _ot_rob(st_, ct_), _ot_marca(st_, ct_),
+                linhas.append([f"Melhor «{val_}»"] + x_[1] + x_[2] + [x_[3], x_[4], _ot_rob(x_[3], x_[4], x_[2][-1]),
+                                                                      _ot_marca(x_[3], x_[4], x_[2][-1]), _ot_explica(tuple(x_[1]), x_[2], x_[3], x_[4])])
+    linhas.append(["Atuais"] + atual + ra_ + [sa_, ca_, _ot_rob(sa_, ca_, ra_[-1]), _ot_marca(sa_, ca_, ra_[-1]), "Os teus parâmetros de hoje. " + _ot_explica(tuple(atual), ra_, sa_, ca_)])
+    linhas.append(["Todos iguais", "Todos os títulos", MOEDA_OPC[0], SIM_ENTRE[0]] + [None] * 7 + rt_ + [st_, ct_, _ot_rob(st_, ct_, rt_[-1]), _ot_marca(st_, ct_, rt_[-1]),
                    "Compra todos os títulos do universo em partes iguais todos os meses (sem notas): mostra se as notas "
                    "acrescentam alguma coisa."])
-    linhas.append(["S&P 500", "SXR8.DE", "EUR"] + [None] * 7 + rb_ + [0.0, 0.0, 0.0, "referência",
+    linhas.append(["S&P 500", "SXR8.DE", "EUR", "—"] + [None] * 7 + rb_ + [0.0, 0.0, 0.0, "referência",
                    "100 € por mês no S&P 500 (SXR8, em euros): a referência de todas as diferenças."])
-    i_sc = OT_CAB.index("Robustez (o pior dos dois; ordena a tabela)")   # V264: da mais robusta para a menos
+    i_sc = OT_CAB.index("Robustez (o pior dos três; ordena a tabela)")   # V264: da mais robusta para a menos
     linhas.sort(key=lambda l_: -(l_[i_sc] if isinstance(l_[i_sc], (int, float)) else -9))
-    b = tab_res[0][1][2:]
+    b = tab_res[0][1][3:]
+    en0 = tab_res[0][1][2]
     melhor = (f"Ponderações: E74 (Negócio/Preço) = {1 - b[0]:.0%} e E75 (Ganhos) = {b[0]:.0%}; patamares das ações "
               f"E83:E87 = " + " / ".join(f"{x * b[1]:.1%}" for x in xa) + f"; E88 (raiz ações) = {b[2]:g}; E95 (raiz "
               f"ETFs) = {b[3]:g}; E99 (desconto ações) = {b[4]:.2f} (E100 = 0). "
-              + (f"Compra: D4 (nota mín. ações) = {b[5]:g}; D5 (ETFs) = {b[6]:g}" if b[5] is not None else
+              + ("Simulador: F6 / J6 (notas mínimas) = " + " / ".join("—" if x is None else f"{x:g}" for x in b[5:7])
+                 if (b[5] is not None or b[6] is not None) else
                  f"Compra: os {tab_res[0][1][0].split()[0]} melhores (H4 / H5) em vez das notas mínimas")
               + f"; abordagem «{tab_res[0][1][0]}»; moedas: {tab_res[0][1][1].lower()} (A7 das folhas Ações / "
-              "ETFs). " + ("Ganha ao S&P 500 no passado e nos últimos 2 anos." if (tab_res[0][3] or 0) > 0 and (tab_res[0][4] or 0) > 0
-                       else "Atenção: nem esta ganha ao S&P 500 no passado e nos últimos 2 anos ao mesmo tempo."))
+              f"ETFs); entre: «{en0}» (Simulador C7). " + ("Ganha ao S&P 500 no passado, nos últimos 2 anos e no último ano." if (tab_res[0][0] or 0) > 0
+                       else "Atenção: nem esta ganha ao S&P 500 no passado, nos últimos 2 anos e no último ano ao mesmo "
+                            "tempo (o S&P 500 sozinho teria sido mais seguro)."))
     try:                                               # V265: o último ano (o mesmo período que o Simulador a 1 ano)
         v12_ = avaliar(*tab_res[0][1]).get(12)
         if v12_ is not None and 12 in vb:
@@ -15072,7 +15119,7 @@ def otimizar():
     print(f"\nOtimização feita ({time.time() - t0:.0f} s). A melhor: {melhor}")
     s0 = tab_res[0]
     print(f"   pontuação {s0[3]:+.1%}/ano vs S&P 500; confirmação {s0[4]:+.1%}/ano" if s0[4] is not None else "")
-    print(f"   combinações que se confirmam (ganham nos dois): {sum(1 for x in tab_res if (x[3] or 0) > 0 and (x[4] or 0) > 0)}"
+    print(f"   combinações que ganham nos três (passado, últimos 2 anos e último ano): {sum(1 for x in tab_res if x[0] > 0)}"
           f" de {len(tab_res)}")
     time.sleep(3)
 
