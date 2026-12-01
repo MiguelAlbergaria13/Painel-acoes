@@ -765,7 +765,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V259", "01/12/2026"
+VERSAO, DATA_VERSAO = "V260", "01/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -6734,7 +6734,7 @@ def ler_estado():
                     criterios[idx] = ORD_PADRAO[idx]
         if recente:
             for pf in (FOLHA_PROC, FOLHA_PROC_ETF):
-                cels = (P_TXT, P_CRIT, P_REG, P_N)
+                cels = (P_TXT, P_CRIT, P_REG, P_N, "C7")            # V260: C7 = moedas
                 r = tentar([{"op": "ler", "folha": pf, "rng": f"J{L_TAB}"}] +
                            [{"op": "ler", "folha": pf, "rng": c} for c in cels])
                 if r and txt(r[0][0][0]) == CAB_P[-1]:
@@ -8393,8 +8393,9 @@ def folha_procurar(wb, pf):
                 "Procurar ações no Yahoo Finance (qualquer bolsa) e acrescentá-las ao painel")
     ws["A1"].font = Font(size=14, bold=True)
     campos = ((3, "Procurar (nome ou ticker):"), (4, "Ou os mais significativos:"), (5, "Categoria:"),
-              (6, "Quantos:")) if etf else (
-        (3, "Procurar (nome ou ticker):"), (4, "Ou as mais significativas:"), (5, "Região:"), (6, "Quantas:"))
+              (6, "Quantos:"), (7, MOEDA_TXT + ":")) if etf else (
+        (3, "Procurar (nome ou ticker):"), (4, "Ou as mais significativas:"), (5, "Região:"), (6, "Quantas:"),
+        (7, MOEDA_TXT + ":"))                         # V260: filtro de moedas (C7)
     for linha, t in campos:
         c = ws.cell(linha, 2, t)
         c.font = Font(bold=True)
@@ -8408,6 +8409,10 @@ def folha_procurar(wb, pf):
         crits, regs = (CRIT_LISTA_ETF, CATEGORIAS_ETF) if etf else (CRIT_LISTA, list(REGIOES))
         ws[P_CRIT], ws[P_REG], ws[P_N] = crits[0], ("Todas" if etf else "EUA + Europa"), (30 if etf else 100)
         ws[P_N].alignment = Alignment(horizontal="left")
+        ws["C7"] = MOEDA_OPC[0]
+        dv7 = DataValidation(type="list", formula1='"' + ",".join(MOEDA_OPC) + '"', allow_blank=False)
+        ws.add_data_validation(dv7)
+        dv7.add("C7")
         def lista(itens, col):                  # lista longa (> 255 caracteres): numa coluna escondida da folha
             if len(",".join(itens)) < 250:
                 return '"' + ",".join(itens) + '"'
@@ -8808,8 +8813,9 @@ def _recomendadas(yf, cand, n, ja, nomes):
 def mais_significativas():
     ex = Excel(FICHEIRO)
     _procurar_formato_ok(ex, FOLHA_PROC)
-    r = ex.ops([{"op": "ler", "folha": FOLHA_PROC, "rng": c} for c in (P_CRIT, P_REG, P_N)])
+    r = ex.ops([{"op": "ler", "folha": FOLHA_PROC, "rng": c} for c in (P_CRIT, P_REG, P_N, "B7:C7")])
     crit, reg, n = txt(r[0][0][0]) or CRITERIOS[0], txt(r[1][0][0]) or "EUA + Europa", txt(r[2][0][0]) or "100"
+    moedas = moeda_opc(r[3][0][1]) if txt(r[3][0][0]).startswith(MOEDA_TXT) else MOEDA_OPC[0]   # V260
     try:
         n = max(1, min(MAXP, int(float(n))))
     except ValueError:
@@ -8897,6 +8903,10 @@ def mais_significativas():
         cand = novo
         print(f"   {len(val)} com história suficiente")
     cand.sort(key=lambda c: (c[0] is None, -(c[0] or 0)))
+    if moedas != MOEDA_OPC[0]:                        # V260: só em euros (ou euros e dólares)
+        n0_ = len(cand)
+        cand = [c for c in cand if moeda_ok({"moeda": c[2].get("currency")}, moedas)]
+        print(f"   {moedas}: {len(cand)} de {n0_}")
     if qualidade:
         cand = _por_qualidade(yf, cand, n, so_potencial=crit == CRITERIOS[3])
     ja, nomes = _ja_no_painel(ex)
@@ -8931,8 +8941,9 @@ def etfs_significativos():
     ex = Excel(FICHEIRO)
     pf = FOLHA_PROC_ETF
     _procurar_formato_ok(ex, pf)
-    r = ex.ops([{"op": "ler", "folha": pf, "rng": c} for c in (P_CRIT, P_REG, P_N)])
+    r = ex.ops([{"op": "ler", "folha": pf, "rng": c} for c in (P_CRIT, P_REG, P_N, "B7:C7")])
     crit, cat, n = txt(r[0][0][0]) or CRITERIOS_ETF[0], txt(r[1][0][0]) or "Todas", txt(r[2][0][0]) or "30"
+    moedas = moeda_opc(r[3][0][1]) if txt(r[3][0][0]).startswith(MOEDA_TXT) else MOEDA_OPC[0]   # V260
     try:
         n = max(1, min(MAXP, int(float(n))))
     except ValueError:
@@ -9004,6 +9015,8 @@ def etfs_significativos():
             chave = neg if crit == CRITERIOS_ETF[1] else aum_usd
         linhas_c.append((chave, aum_usd, t, inf))
     linhas_c.sort(key=lambda x: (x[0] is None, -(x[0] or 0)))
+    if moedas != MOEDA_OPC[0]:                        # V260
+        linhas_c = [x for x in linhas_c if moeda_ok({"moeda": x[3].get("currency")}, moedas)]
     ja, nomes = _ja_no_painel(ex)
     grupos = {}
     for chave, aum_usd, t, inf in linhas_c:                # o mesmo fundo em várias bolsas: fica o primeiro (o maior)
@@ -9998,8 +10011,44 @@ def calcular_evolucao():
 # ================================================================================================ Simulador
 FOLHA_COMPRA = "Compra"
 FICH_COMPRA = os.path.join(PASTA_AUX, BASE + "_compra.json")
+MOEDA_OPC = ["Todas as moedas", "Só em euros", "Só em euros ou dólares"]   # V260
+MOEDA_TXT = "Moedas dos títulos"
+
+
+def moeda_ok(d, opc):
+    """V260: o título passa o filtro de moedas? (moeda da cotação: EUR, USD, ...)"""
+    if not opc or opc == MOEDA_OPC[0]:
+        return True
+    m = txt(d.get("moeda")).upper()
+    return m == "EUR" if opc == MOEDA_OPC[1] else m in ("EUR", "USD")
+
+
+PRECO_OPC = ["Qualquer preço", "Barato ou muito barato (nível ≥ 3,5)", "Só muito barato (nível > 4,25)"]   # V260
+PRECO_TXT = "Ações: preço"
+
+
+def preco_ok(nivel, opc):
+    """V260: o nível de preço (5 muito barata … 1 muito cara) passa o filtro? Sem nível: só com «Qualquer preço»."""
+    if not opc or opc == PRECO_OPC[0]:
+        return True
+    if not isinstance(nivel, (int, float)):
+        return False
+    return nivel >= 3.5 if opc == PRECO_OPC[1] else nivel > 4.25
+
+
+def preco_opc(v):
+    v = txt(v).strip().lower()
+    return next((o for o in PRECO_OPC if o.lower() == v), PRECO_OPC[0])
+
+
+def moeda_opc(v):
+    v = txt(v).strip().lower()
+    return next((o for o in MOEDA_OPC if o.lower() == v), MOEDA_OPC[0])
+
+
 COMPRA_PADRAO = {"min_a": 3.5, "min_e": 3.5, "total": 1000.0, "pct_a": 0.6, "so_compra": "x", "detidos": "x", "esperar": "x",
-                 "dist": "Às notas", "n_a": None, "n_e": None}        # V254: só as N melhores (vazio = todas)
+                 "dist": "Às notas", "n_a": None, "n_e": None, "moedas": MOEDA_OPC[0],
+                 "preco": "Qualquer preço"}        # V254: só as N melhores (vazio = todas)
 CMP_N_TXT = ("Ações: só as N melhores (vazio = todas)", "ETFs: só os N melhores (vazio = todos)")
 DIST_OPC = ["De forma igual", "Às notas"]        # V236: distribuição proporcional (Compra H7, Simulador J7)
 CMP_IGUAL = 'LEFT(UPPER(TRIM($H$7)),2)="DE"'       # V236: «De forma igual»
@@ -10074,6 +10123,21 @@ def folha_compra(wb):
         ws[cv].font = Font(bold=True, size=12)
         ws[cv].alignment = Alignment(horizontal="center")
     ws["E4"] = ws["E5"] = None                     # V204: a nota pelos ganhos (0-5) não tem os escalões da decisão
+    ws["G6"] = MOEDA_TXT                                   # V260: filtro de moedas
+    ws["G6"].font, ws["G6"].alignment = Font(bold=True), Alignment(horizontal="right")
+    ws["H6"] = moeda_opc(p.get("moedas"))
+    ws["H6"].fill, ws["H6"].border, ws["H6"].font = amarelo, borda, Font(bold=True)
+    from openpyxl.worksheet.datavalidation import DataValidation as _DV
+    dv_m = _DV(type="list", formula1='"' + ",".join(MOEDA_OPC) + '"', allow_blank=False)
+    ws.add_data_validation(dv_m)
+    dv_m.add("H6")
+    ws["G3"] = PRECO_TXT                                   # V260: só ações baratas / muito baratas
+    ws["G3"].font, ws["G3"].alignment = Font(bold=True), Alignment(horizontal="right")
+    ws["H3"] = preco_opc(p.get("preco"))
+    ws["H3"].fill, ws["H3"].border, ws["H3"].font = amarelo, borda, Font(bold=True)
+    dv_p = _DV(type="list", formula1='"' + ",".join(PRECO_OPC) + '"', allow_blank=False)
+    ws.add_data_validation(dv_p)
+    dv_p.add("H3")
     for r_, k_, t_ in ((4, "n_a", CMP_N_TXT[0]), (5, "n_e", CMP_N_TXT[1])):   # V254: N máximo de cada tipo
         ws[f"G{r_}"] = t_
         ws[f"G{r_}"].font, ws[f"G{r_}"].alignment = Font(bold=True), Alignment(horizontal="right")
@@ -10320,6 +10384,15 @@ def calcular_compra():
                 p[k_] = int(round(x_)) if x_ is not None and x_ >= 1 else None
     except Exception:
         pass
+    try:                                          # V260: moedas
+        rm_ = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "G6:H6"}])[0][0]
+        if txt(rm_[0]) == MOEDA_TXT:
+            p["moedas"] = moeda_opc(rm_[1])
+        rp_ = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "G3:H3"}])[0][0]
+        if txt(rp_[0]) == PRECO_TXT:
+            p["preco"] = preco_opc(rp_[1])
+    except Exception:
+        pass
     p["so_compra"] = "x" if txt(vals[4]).lower() == "x" else ""
     p["detidos"] = "x" if txt(vals[5]).lower() == "x" else ""
     p["esperar"] = ("x" if txt(vals[6]).lower() == "x" else "") if nova_esp and len(vals) > 6 else "x"
@@ -10382,6 +10455,18 @@ def calcular_compra():
         acoes = [d for d in acoes if txt(d.get("ticker")).upper() not in ocultos]
         etfs = [d for d in etfs if txt(d.get("ticker")).upper() not in ocultos]
         print(f"   {len(ocultos)} título(s) escondidos pelos filtros das folhas Ações / ETFs ficam de fora da compra.")
+    fx_ = [f for f in (p.get("fixos_a") or []) + (p.get("fixos_e") or [])]   # V260: os fixos entram sempre
+    fix_ = lambda d: txt(d.get("ticker")).upper() in {txt(f[0]).upper() for f in fx_ if f and f[0]} or \
+        _nome_de(d.get("nome")).strip().lower() in {txt(f[2]).strip().lower() for f in fx_ if len(f) > 2 and f[2]}
+    if p.get("moedas") and p["moedas"] != MOEDA_OPC[0]:     # V260: só títulos em euros (ou euros e dólares)
+        n0_ = len(acoes) + len(etfs)
+        acoes = [d for d in acoes if moeda_ok(d, p["moedas"]) or fix_(d)]
+        etfs = [d for d in etfs if moeda_ok(d, p["moedas"]) or fix_(d)]
+        print(f"   {p['moedas']}: ficam de fora {n0_ - len(acoes) - len(etfs)} título(s) noutras moedas.")
+    if p.get("preco") and p["preco"] != PRECO_OPC[0]:       # V260: só ações baratas / muito baratas
+        n0_ = len(acoes)
+        acoes = [d for d in acoes if preco_ok(d.get("nivel_preco"), p["preco"]) or fix_(d)]
+        print(f"   Ações, {p['preco'].lower()}: ficam {len(acoes)} de {n0_}.")
     linhas, avisos, espera_l = [], [], []
     L1_, LN_ = CMP_L0, CMP_L0 + CMP_MAX - 1
     R = lambda c, fim=LN_: f"${c}${L1_}:${c}${fim}"
@@ -10950,7 +11035,7 @@ SIM_ESPERA = ["Comprar todas", "Só as que não dizem «esperar»"]   # V209
 SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 200, "comprar": SIM_COMPRAR[1],
               "infl": "Portugal",
               "n": 10, "entre": SIM_ENTRE[0], "d_ini": "01/01/2016", "d_fim": "", "bench": "IWDA.AS",
-              "carteira": [], "rodar": SIM_RODAR[0], "lucro_rodar": 0.2, "dist": "De forma igual", "nota_min_e": None, "nota_usada": SIM_NOTA[0], "n_a": 5, "v_a": 150, "n_e": 3, "v_e": 100,
+              "carteira": [], "moedas": "Todas as moedas", "preco": "Qualquer preço", "rodar": SIM_RODAR[0], "lucro_rodar": 0.2, "dist": "De forma igual", "nota_min_e": None, "nota_usada": SIM_NOTA[0], "n_a": 5, "v_a": 150, "n_e": 3, "v_e": 100,
               "nota_min": 4}
 SIM_LIN_CART, SIM_MAX_CART = 16, 30          # carteira escolhida: B16:C45
 SIM_LIN_TIT, SIM_MAX_TIT = 16, 1000          # resultado por título: N16:T1015 (V250: eram 60; V258: 300)
@@ -11013,7 +11098,9 @@ def ler_simulador(ex):
     """Escolhas da folha Simulador (como estão agora no Excel)."""
     r = ex.ops([{"op": "ler", "folha": FOLHA_SIM, "rng": "C4:F13"},
                 {"op": "ler", "folha": FOLHA_SIM, "rng": f"B{SIM_LIN_CART}:C{SIM_LIN_CART + SIM_MAX_CART - 1}"},
-                {"op": "ler", "folha": FOLHA_SIM, "rng": "H6:J7"}])
+                {"op": "ler", "folha": FOLHA_SIM, "rng": "H6:J7"},
+                {"op": "ler", "folha": FOLHA_SIM, "rng": "H12:J12"},
+                {"op": "ler", "folha": FOLHA_SIM, "rng": "H3:J3"}])
     v, cart = r[0], r[1]
     lin6 = (r[2] or [[None] * 3, [None] * 3])[0] if len(r) > 2 else [None] * 3
     lin7 = (r[2] or [[None] * 3, [None] * 3])[-1] if len(r) > 2 else [None] * 3
@@ -11036,6 +11123,16 @@ def ler_simulador(ex):
         p[k] = d.strftime("%d/%m/%Y") if d else ""
     p["comprar"] = SIM_COMPRAR[_sim_cod(p["comprar"]) - 1]
     p["nota_min_e"] = nme_                                # V241
+    try:
+        lm_ = r[3][0] if len(r) > 3 else []
+        p["moedas"] = moeda_opc(lm_[2]) if txt(sem_esp(lm_[0])) == MOEDA_TXT else MOEDA_OPC[0]   # V260
+    except Exception:
+        p["moedas"] = MOEDA_OPC[0]
+    try:
+        lp_ = r[4][0] if len(r) > 4 else []
+        p["preco"] = preco_opc(lp_[2]) if txt(sem_esp(lp_[0])) == PRECO_TXT else PRECO_OPC[0]   # V260
+    except Exception:
+        p["preco"] = PRECO_OPC[0]
     p["dist"] = DIST_OPC[1] if dist_.strip().lower().startswith("às") or dist_.strip().lower().startswith("as ") \
         else DIST_OPC[0]                                  # V236
     if isinstance(p.get("lucro_rodar"), (int, float)) and p["lucro_rodar"] > 1:   # 20 = 20%
@@ -11123,6 +11220,16 @@ def folha_simulador(wb):
                 ("ETFs: N primeiros", "C12", p.get("n_e"), None, "€ em ETFs por reforço", "F12", p.get("v_e")),
                 ("Nota mínima (5, 8-12)", "C13", p.get("nota_min"), None, "Lucro mínimo para rodar (C10)", "F13",
                  p.get("lucro_rodar", 0.2))]
+    ws.merge_cells("H12:I12")                             # V260: filtro de moedas
+    ws["H12"] = MOEDA_TXT
+    ws["H12"].font, ws["H12"].alignment = Font(bold=True), Alignment(horizontal="right")
+    entrada("J12", moeda_opc(p.get("moedas")))
+    lista("J12", MOEDA_OPC)
+    ws.merge_cells("H3:I3")                               # V260: só ações baratas / muito baratas (em cada data)
+    ws["H3"] = PRECO_TXT
+    ws["H3"].font, ws["H3"].alignment = Font(bold=True), Alignment(horizontal="right")
+    entrada("J3", preco_opc(p.get("preco")))
+    lista("J3", PRECO_OPC)
     for rot, cel, v, itens, rot2, cel2, v2 in linhas_e:
         r = int(cel[1:])
         ws[f"B{r}"] = rot
@@ -14439,6 +14546,18 @@ def simular():
     r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for idx in (1, 2)])
     acoes, etfs = (linhas_por_cabecalho(tab, i) for i, tab in zip((1, 2), r))
     acoes, etfs = list(acoes), list(etfs)
+    try:                                                  # V260: como na Compra: sem os escondidos pelos filtros
+        ro_ = ex.ops([op_ocultos(1), op_ocultos(2)])
+        ocu_ = {txt(t).upper() for t in (ro_[0] or []) + (ro_[1] or [])}
+    except BaseException:
+        ocu_ = set()
+    n0_ = len(acoes) + len(etfs)
+    acoes = [d for d in acoes if txt(d.get("ticker")).upper() not in ocu_ and moeda_ok(d, p.get("moedas"))]
+    etfs = [d for d in etfs if txt(d.get("ticker")).upper() not in ocu_ and moeda_ok(d, p.get("moedas"))]
+    if n0_ > len(acoes) + len(etfs):
+        print(f"   ficam de fora {n0_ - len(acoes) - len(etfs)} título(s)"
+              + (f" ({len(ocu_)} escondidos pelos filtros)" if ocu_ else "")
+              + (f"; {p['moedas'].lower()}" if p.get("moedas") not in (None, MOEDA_OPC[0]) else "") + ".")
     nota_u = p.get("nota_usada") or SIM_NOTA[0]          # V221: F10 (Nota Global / pelos Ganhos / pelo Negócio/Preço)
     usa_g, usa_n = nota_u != SIM_NOTA[2], nota_u != SIM_NOTA[1]          # precisa da de ganhos / da de negócio
     for d in acoes + etfs:
@@ -14454,6 +14573,12 @@ def simular():
     escolha = p["comprar"]
     cod = _sim_cod(escolha)
     dinamico = cod in (5, 6, 8, 10, 12)
+    preco_f = p.get("preco") if p.get("preco") not in (None, PRECO_OPC[0]) else None     # V260
+    if preco_f and not dinamico:                          # escolhas pela situação de hoje: o nível de hoje
+        n0_ = len(acoes)
+        fora_ = {txt(d.get("ticker")).upper() for d in acoes if not preco_ok(d.get("nivel_preco"), preco_f)}
+        univ = [d for d in univ if txt(d.get("ticker")).upper() not in fora_]
+        print(f"   ações, {preco_f.lower()} (hoje): ficam {n0_ - len(fora_)} de {n0_}.")
     duplo = cod in (7, 8)
     grupos = None
     nmin = p.get("nota_min") if cod in (5, 8, 9, 10, 11, 12) else None   # V209: na 6 o mínimo é a F6
@@ -14616,13 +14741,13 @@ def simular():
         cols_h = [t for t in extra_h if loc is not None and t in loc.columns]
         sec = {}
         try:                                              # EUA: qualidade, saúde e preço pelos relatórios da SEC
-            if cod in (10, 12) or usa_n:                  # V209: nível de preço (10 e 12); V221: nota de negócio
+            if cod in (10, 12) or usa_n or preco_f:       # V209: nível de preço (10 e 12); V221: nota de negócio
                 sec = sec_preparar([d for d in acoes if txt(d.get("ticker")).upper() in cols + cols_h], ini, fim)
         except Exception as e:
             print(f"   SEC: {e}")
         niveis_p = pd.DataFrame(index=pd.DatetimeIndex(dias_c), columns=cols, dtype=float)
         notas_neg = None
-        if cod in (10, 12) or usa_n:                      # nota pelo negócio/preço e nível de preço em cada data
+        if cod in (10, 12) or usa_n or preco_f:           # nota pelo negócio/preço e nível de preço em cada data
             print(f"   a calcular a nota pelo negócio/preço de {len(cols)} títulos em {len(dias_c)} datas ...")
             notas_neg = _sim_notas_painel_g(loc[cols + cols_h], tipos, dias_c, sec, niveis_p, hold)[cols]   # V258
         niveis_p = niveis_p.reindex(tab.index)
@@ -14683,6 +14808,12 @@ def simular():
         notas_p = notas_p.reindex(tab.index)
         if esp_df is not None:                            # V209: «esperar» = preço abaixo da média de 200 dias −5%
             notas_p = notas_p.mask(esp_df.reindex(columns=notas_p.columns).fillna(False).astype(bool))
+        if preco_f and niveis_p is not None:              # V260: ações só com o preço barato nessa data
+            for t_ in notas_p.columns:
+                if tipos.get(t_) != "ETF" and t_ in niveis_p.columns:
+                    ok_ = niveis_p[t_].apply(lambda v: preco_ok(v if pd.notna(v) else None, preco_f))
+                    notas_p[t_] = notas_p[t_].where(ok_.reindex(notas_p.index).fillna(False).astype(bool))
+            print(f"   ações: só com {preco_f.lower().replace('só ', '')} em cada data")
     modo = "n" if cod in (5, 10) else "nota"              # 6 e 12: todos os que passam o limite
     limite = (p["n"] or 10) if modo == "n" else (p["n"] if p["n"] is not None else 3.5)
     if nme is not None and dinamico:                      # V241: os ETFs com a sua nota mínima
