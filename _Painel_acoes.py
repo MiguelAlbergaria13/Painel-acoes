@@ -765,7 +765,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V258", "01/12/2026"
+VERSAO, DATA_VERSAO = "V259", "01/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3499,7 +3499,8 @@ PESOS_PROPOSTOS = {"pont": 0.30, "qual": 0.30, "saude": 0.20, "tend": 0.20,
                    "rec_jan": 45, "rec_jan_etf": 60, "usar_analistas": 1, "w_neg": 0.5, "w_gan": 0.5, "lim_fa": 4.0, "lim_fe": 4.0,
                     "g5a0": 0.0, "g5a1": 0.08, "g5a2": 0.12, "g5a3": 0.16, "g5a4": 0.20, "g5_raiz": 1.0,   # V237
                     "g5e0": 0.0, "g5e1": 0.05, "g5e2": 0.10, "g5e3": 0.135, "g5e4": 0.185,
-                    "ext_dias": 2.0}                                   # V249: atualização extensiva de 2 em 2 dias
+                    "ext_dias": 2.0, "ng_desc_a": 0.0, "ng_desc_e": 0.0}   # V259: a retirar à Nota Global
+NG_DESC_TXT = ("Retirar à Nota Global: ações", "Retirar à Nota Global: ETFs")                                   # V249: atualização extensiva de 2 em 2 dias
 EXT_TXT = "Atualização extensiva dos dados de cada título"
 EXT_OPC = [("Sempre", 0), ("Uma vez por dia", 1), ("De dois em dois dias", 2), ("Semanal", 7), ("Quinzenal", 15)]
 EXT_DIAS = dict(EXT_OPC)
@@ -3615,7 +3616,8 @@ def carregar_pesos(ex=None):
                         {"op": "ler", "folha": FOLHA_PESOS, "rng": "B74:E75"},
                         {"op": "ler", "folha": FOLHA_PESOS, "rng": "B78:E79"},
                         {"op": "ler", "folha": FOLHA_PESOS, "rng": "B83:E94"},
-                        {"op": "ler", "folha": FOLHA_PESOS, "rng": "B97:E97"}])
+                        {"op": "ler", "folha": FOLHA_PESOS, "rng": "B97:E97"},
+                        {"op": "ler", "folha": FOLHA_PESOS, "rng": "B99:E100"}])
             antiga = not txt(r[3][0][0]).startswith("ETFs: tendência")   # folha da V039: sem os quadros novos
             if antiga:
                 r[1][2][0], r[2][0][0], r[2][1][0] = 0, 0, 0
@@ -3668,6 +3670,11 @@ def carregar_pesos(ex=None):
                         pass
             mapa_g5 = {**{t_: f"g5a{i_}" for i_, t_ in enumerate(G5_TXT_A)},
                        **{t_: f"g5e{i_}" for i_, t_ in enumerate(G5_TXT_E)}, G5_RAIZ_TXT: "g5_raiz"}
+            for lin in (r[20] if len(r) > 20 else []):                 # V259: a retirar à Nota Global
+                k_ = {NG_DESC_TXT[0]: "ng_desc_a", NG_DESC_TXT[1]: "ng_desc_e"}.get(txt(lin[0]))
+                v_ = _num_ou(lin[3])
+                if k_ and v_ is not None:
+                    lidos[k_] = float(v_)
             if len(r) > 19 and txt(r[19][0][0]) == EXT_TXT:            # V249: periodicidade da atualização extensiva
                 v_ = txt(r[19][0][3]).strip()
                 if v_ in EXT_DIAS:
@@ -4549,6 +4556,18 @@ def folha_pesos(wb):
     dv_ext = DataValidation(type="list", formula1='"' + ",".join(k for k, _ in EXT_OPC) + '"', allow_blank=False)
     ws.add_data_validation(dv_ext)
     dv_ext.add("E97")
+    for r_, (t_, k_) in enumerate(zip(NG_DESC_TXT, ("ng_desc_a", "ng_desc_e")), 99):   # V259
+        ws.cell(r_, 2, t_).font = Font(bold=True)
+        ws.cell(r_, 3, "Valor a tirar à Nota Global (Negócio/Preço + Ganhos) depois de a calcular (0 = nada; "
+                       "p. ex. 0,25 baixa todas as notas 0,25). Conta na decisão integrada, na Compra e no Simulador."
+                       if r_ == 99 else "Idem, para os ETFs.").font = Font(size=9)
+        ws.cell(r_, 3).alignment = Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[r_].height = 40 if r_ == 99 else 18
+        ws.cell(r_, 4, PESOS_PROPOSTOS[k_]).font = Font(color="808080")
+        e_ = ws.cell(r_, 5, float(PESOS.get(k_, 0.0) or 0.0))
+        e_.fill, e_.border, e_.font, e_.number_format = amarelo, borda, Font(bold=True, size=11), "0.00"
+        ws.cell(r_, 4).number_format = "0.00"
+        ws.cell(r_, 4).alignment = e_.alignment = Alignment(horizontal="center", vertical="center")
     ws.merge_cells("G97:I97")
     botao(ws, "G97", "▶ ATUALIZAR TUDO (FORÇAR)", f"{PROTOCOLO}://atualizar/forcar", "7F6000", "4D3A00", 11)
     ws["G97"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
@@ -9876,7 +9895,7 @@ def calcular_evolucao():
         if not (isinstance(ng, (int, float)) and isinstance(nv, (int, float))):
             ng = notas.at[dia, t] if dia in notas.index and t in notas.columns else None
             ng = float(ng) if isinstance(ng, (int, float)) and pd.notna(ng) else None
-        v = nota_glob({"nota_geral": ng, "g_n5": gn.get((dia, t))})
+        v = nota_glob({"nota_geral": ng, "g_n5": gn.get((dia, t)), "tipo": por_t[t].get("tipo")})
         return float(v) if isinstance(v, (int, float)) else 0.0
 
     nome = lambda t: txt(por_t[t].get("codigo")) or t
@@ -10831,7 +10850,7 @@ def calcular_historico():
                 (notas_h.at[dia, t] if notas_h is not None and dia in notas_h.index and t in notas_h.columns else None)
             ng_ = float(ng_) if isinstance(ng_, (int, float)) and not pd.isna(ng_) else None
             gv_ = g5.get((dia, t))
-            gl_ = nota_glob({"nota_geral": ng_, "g_n5": gv_})                     # V221: a Nota Global dessa data
+            gl_ = nota_glob({"nota_geral": ng_, "g_n5": gv_, "tipo": (todas.get(t) or {}).get("tipo")})   # V221
             if dia == dias[-1] and isinstance(todas.get(t, {}).get("nota_glob"), (int, float)):
                 gl_ = todas[t]["nota_glob"]
             d_neg = dt_neg.get(t, dcs[0]) if dia == dias[-1] else dcs[0]
@@ -12974,8 +12993,13 @@ def nota_glob(d):
     gan = d.get("g_n5") if isinstance(d.get("g_n5"), (int, float)) else None
     wn, wg = float(PESOS.get("w_neg", 0.5) or 0), float(PESOS.get("w_gan", 0.5) or 0)
     if neg is not None and gan is not None and wn + wg > 0:
-        return round((wn * neg + wg * gan) / (wn + wg), 2)
-    return neg if neg is not None else gan
+        v = (wn * neg + wg * gan) / (wn + wg)
+    else:
+        v = neg if neg is not None else gan
+    if v is None:
+        return None
+    desc = float(PESOS.get("ng_desc_e" if txt(d.get("tipo")) == "ETF" else "ng_desc_a", 0.0) or 0.0)   # V259
+    return round(max(0.0, v - desc), 2)
 
 
 def nglob_todos(*listas):
@@ -14652,6 +14676,10 @@ def simular():
             nn_ = notas_neg.reindex(gnot.index).astype(float)
             notas_p = ((nn_ * wn + gnot * wg) / (wn + wg)) if wn + wg > 0 else nn_
             notas_p = notas_p.where(nn_.notna() & gnot.notna(), nn_.fillna(gnot))
+            for t_ in notas_p.columns:                     # V259: o valor a retirar à Nota Global (Ponderações)
+                dsc_ = float(PESOS.get("ng_desc_e" if tipos.get(t_) == "ETF" else "ng_desc_a", 0.0) or 0.0)
+                if dsc_:
+                    notas_p[t_] = (notas_p[t_] - dsc_).clip(lower=0)
         notas_p = notas_p.reindex(tab.index)
         if esp_df is not None:                            # V209: «esperar» = preço abaixo da média de 200 dias −5%
             notas_p = notas_p.mask(esp_df.reindex(columns=notas_p.columns).fillna(False).astype(bool))
