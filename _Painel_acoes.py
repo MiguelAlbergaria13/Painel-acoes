@@ -767,7 +767,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V264", "01/12/2026"
+VERSAO, DATA_VERSAO = "V265", "01/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -15044,6 +15044,16 @@ def otimizar():
               + f"; abordagem «{tab_res[0][1][0]}»; moedas: {tab_res[0][1][1].lower()} (A7 das folhas Ações / "
               "ETFs). " + ("Ganha ao S&P 500 no passado e nos últimos 2 anos." if (tab_res[0][3] or 0) > 0 and (tab_res[0][4] or 0) > 0
                        else "Atenção: nem esta ganha ao S&P 500 no passado e nos últimos 2 anos ao mesmo tempo."))
+    try:                                               # V265: o último ano (o mesmo período que o Simulador a 1 ano)
+        v12_ = avaliar(*tab_res[0][1]).get(12)
+        if v12_ is not None and 12 in vb:
+            V_, e_ = v12_
+            t_u, t_b = float(_ot_tir(V_[-1:], 12)[0]), float(tb[12][-1])
+            melhor += (f" No último ano (compras de {dias_c[e_[-1] - 12]:%d/%m/%Y} até hoje, 1.º dia de bolsa de cada "
+                       f"mês): {100 * 12:.0f} € → {V_[-1]:.0f} € (TIR {t_u:+.1%}/ano; S&P 500 {t_b:+.1%}/ano) — é este o "
+                       "número a comparar com o Simulador a 1 ano.")
+    except Exception as e:
+        print("   (último ano:", e, ")")
     melhor = re.sub(r"(\d)\.(\d)", r"\1,\2", melhor).replace(",0%", "%")
     estado = (f"{dt_.now():%d/%m/%Y %H:%M} · {len(cols)} títulos · {len(dias_c)} meses · {len(combos)} combinações · "
               f"{time.time() - t0:.0f} s")
@@ -15105,11 +15115,20 @@ def simular():
               f"(ações: {m_['a'].lower()}; ETFs: {m_['e'].lower()}).")
     nota_u = p.get("nota_usada") or SIM_NOTA[0]          # V221: F10 (Nota Global / pelos Ganhos / pelo Negócio/Preço)
     usa_g, usa_n = nota_u != SIM_NOTA[2], nota_u != SIM_NOTA[1]          # precisa da de ganhos / da de negócio
+    ids_e = {id(d) for d in etfs}
     for d in acoes + etfs:
         neg_ = d.get("nota_geral") if isinstance(d.get("nota_geral"), (int, float)) else d.get("nota")
+        # V265: a Nota pelos Ganhos de hoje recalculada com os parâmetros ATUAIS da folha Ponderações (a da folha pode
+        # ser de antes de os mudar, se ainda não se recalculou), como na Otimização Parâmetros
+        aj_ = _sim_num(d.get("g_ajust"))
+        if isinstance(aj_, (int, float)):
+            n5_ = g5_nota(float(aj_), id(d) in ids_e)
+            if isinstance(n5_, (int, float)):
+                d["g_n5"] = n5_
+        if id(d) in ids_e:
+            d["tipo"] = "ETF"
         d["_neg_hoje"], d["_gan_hoje"] = neg_, d.get("g_n5")          # V230: para acertar as notas de cada data
-        d["nota"] = (d.get("g_n5") if nota_u == SIM_NOTA[1] else neg_ if nota_u == SIM_NOTA[2] else
-                     (d.get("nota_glob") if isinstance(d.get("nota_glob"), (int, float)) else nota_glob(d)))
+        d["nota"] = (d.get("g_n5") if nota_u == SIM_NOTA[1] else neg_ if nota_u == SIM_NOTA[2] else nota_glob(d))
         if not isinstance(d["nota"], (int, float)):
             d["nota"] = None
     univ = {"Só ações": acoes, "Só ETFs": etfs}.get(p["entre"], acoes + etfs)
