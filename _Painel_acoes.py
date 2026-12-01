@@ -765,7 +765,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V257", "01/12/2026"
+VERSAO, DATA_VERSAO = "V258", "01/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1074,7 +1074,7 @@ FOLHA_MOV = "Posição"                             # V237: compras e vendas (da
 FICH_MOV = os.path.join(PASTA_AUX, BASE + "_movimentos.json")
 MOV_CAB = ["Plataforma", "Operação", "Título", "Tipo", "Ticker", "Data", "Quantidade", "Valor (€)", "Preço por ação (€)",
            "Despesas (€)"]                        # V256: comissões, taxas de câmbio, impostos (descontam no lucro)
-MOV_L0, MOV_MAX = 6, 400                          # cabeçalho na linha 5 (colunas B a K)
+MOV_L0, MOV_MAX = 6, 1000                         # cabeçalho na linha 5 (colunas B a K)
 PLATAFORMAS = ["TRD212", "IBKR"]
 OPERACOES = ["Compra", "Venda"]
 
@@ -9990,7 +9990,7 @@ CMP_L0 = 21                     # primeira linha da tabela de resultados da folh
 CMP_NFIX = 5                    # V163: títulos fixos por grupo (ticker + % do grupo); V166: 3 -> 5
 CMP_FIX_L = 13                  # 1.ª linha dos fixos (ações: C nome, D ticker, E %; ETFs: G nome, H ticker, I %)
 CMP_FIX_TK = "Ticker (automático)"   # V164: o nome escolhe-se numa lista; o ticker vem sozinho
-CMP_MAX = 150
+CMP_MAX = 600                   # V258: eram 150
 CMP_CAB = ("Não quero (x)", "Não disponível (x)", "Título", "Ticker", "Tipo", "Nota Global", "Decisão", "Preço de Mercado",
            "Compra máxima (ordem limite)", "Compra máxima / atual (%)", "Peso no grupo (%)", "Valor a investir (€)",
            "Nº de ações (aprox.)", "Tenho", "Câmbio para €", "Moeda", "Escala", "Visível", "Fixo", "Fixo: % do grupo")
@@ -10934,7 +10934,7 @@ SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 20
               "carteira": [], "rodar": SIM_RODAR[0], "lucro_rodar": 0.2, "dist": "De forma igual", "nota_min_e": None, "nota_usada": SIM_NOTA[0], "n_a": 5, "v_a": 150, "n_e": 3, "v_e": 100,
               "nota_min": 4}
 SIM_LIN_CART, SIM_MAX_CART = 16, 30          # carteira escolhida: B16:C45
-SIM_LIN_TIT, SIM_MAX_TIT = 16, 300           # resultado por título: N16:T315 (V250: eram só 60)
+SIM_LIN_TIT, SIM_MAX_TIT = 16, 1000          # resultado por título: N16:T1015 (V250: eram 60; V258: 300)
 SIM_R0 = 15                                  # resumo do resultado: E15:F25
 SIM_LIN_SER, SIM_MAX_SER = 14, 150           # série para o gráfico (colunas U:X; sempre 150 pontos)
 SIM = {}
@@ -12535,7 +12535,7 @@ def folha_comp_rent(wb):
     ws.merge_cells("B2:K2")
     ws.row_dimensions[2].height = 118
     nomes = _nomes_das_folhas(wb)
-    for i, (n_, t_) in enumerate(nomes[:600], 1):
+    for i, (n_, t_) in enumerate(nomes[:3000], 1):
         ws.cell(i, CRT_CN, n_)
     ws.column_dimensions[get_column_letter(CRT_CN)].hidden = True
     lista = f"=${get_column_letter(CRT_CN)}$1:${get_column_letter(CRT_CN)}${max(1, len(nomes))}"
@@ -13116,7 +13116,7 @@ def g_topo(wb, ws, etf):
         ws.row_dimensions[r_].height = max(ws.row_dimensions[r_].height or 0, 20) if r_ <= 5 else 15
     nomes_ = _nomes_das_folhas(wb)                      # lista de nomes para a referência (coluna escondida)
     cl_n = len(COLS) + 12
-    for i_, (n_, t_) in enumerate(nomes_[:600], 1):
+    for i_, (n_, t_) in enumerate(nomes_[:3000], 1):
         ws.cell(i_, cl_n, n_)
     ws.column_dimensions[let(cl_n)].hidden = True
     rr_, cr_ = _alt_cel("ref")
@@ -13626,21 +13626,116 @@ def g_calcular(acoes, todos_nm, p, etf_, pre=None, gravar=True):
     return res, gerado
 
 
+SIM_CACHE_V = 1          # V258: subir quando mudarem as fórmulas das notas (apaga as notas guardadas do simulador)
+FICH_SIM_CACHE = os.path.join(PASTA_AUX, BASE + "_simulador_notas.pkl")
+
+
+def _sim_cache():
+    try:
+        import pickle
+        with open(FICH_SIM_CACHE, "rb") as f_:
+            c = pickle.load(f_)
+        return c if isinstance(c, dict) and c.get("v") == SIM_CACHE_V else {"v": SIM_CACHE_V, "k": {}}
+    except Exception:
+        return {"v": SIM_CACHE_V, "k": {}}
+
+
+def _sim_cache_gravar(c):
+    try:
+        import pickle
+        k_ = c.get("k", {})
+        if len(k_) > 8:                                   # só as 8 combinações de parâmetros mais recentes
+            for x in sorted(k_, key=lambda x: k_[x].get("_usado", ""))[:len(k_) - 8]:
+                k_.pop(x, None)
+        with open(FICH_SIM_CACHE, "wb") as f_:
+            pickle.dump(c, f_)
+    except Exception as e:
+        print("   aviso: notas do simulador não guardadas:", e)
+
+
+def _sim_chave(*partes):
+    import hashlib
+    return hashlib.sha1(json.dumps(partes, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def g_notas_datas(grupo, todos_nm, etf_, dias, pre=None):
     """V206: nota pelos ganhos (0-5) de cada título do grupo em cada data passada (só com as cotações até essa data; o
-    preço pela distância à tendência, como na «Data de cálculo»), com os parâmetros da folha. {dia: {ticker: nota}}."""
+    preço pela distância à tendência, como na «Data de cálculo»), com os parâmetros da folha. {dia: {ticker: nota}}.
+    V258: as notas das datas passadas ficam guardadas (por parâmetros): só se calculam os títulos e as datas novos."""
     import pandas as pd
     p0 = g_params(etf_)
-    out = {}
+    cache = _sim_cache()
+    chave = _sim_chave("g", etf_, {k: v for k, v in p0.items() if k != "grupo"},
+                       {k: v for k, v in PESOS.items() if k.startswith("g5")})
+    C = cache["k"].setdefault(chave, {})
+    C["_usado"] = datetime.now().isoformat()
+    hoje = pd.Timestamp(datetime.now().date())
+    out, n_calc, n_cache = {}, 0, 0
     for dia in sorted(dias):
-        try:
-            res, _ = g_calcular(grupo, todos_nm, dict(p0, data=pd.Timestamp(dia).to_pydatetime()), etf_,
-                                pre=pre, gravar=False)
-        except BaseException as e:
-            print(f"   nota pelos ganhos em {pd.Timestamp(dia):%d/%m/%Y} não calculada: {e}")
-            continue
-        pre = pre or dict(G_PRE)
-        out[dia] = {t: v.get("g_n5") for t, v in res.items()}
+        k_ = pd.Timestamp(dia).date().isoformat()
+        guard = dict(C.get(k_) or {}) if pd.Timestamp(dia) < hoje else {}
+        faltam = [d for d in grupo if txt(d.get("ticker")).upper() not in guard]
+        if faltam:
+            try:
+                res, _ = g_calcular(faltam, todos_nm, dict(p0, data=pd.Timestamp(dia).to_pydatetime()), etf_,
+                                    pre=pre, gravar=False)
+            except BaseException as e:
+                print(f"   nota pelos ganhos em {pd.Timestamp(dia):%d/%m/%Y} não calculada: {e}")
+                continue
+            pre = pre or dict(G_PRE)
+            for d in faltam:
+                t = txt(d.get("ticker")).upper()
+                guard[t] = (res.get(t) or {}).get("g_n5")
+            n_calc += 1
+            if pd.Timestamp(dia) < hoje:
+                C[k_] = guard
+        else:
+            n_cache += 1
+        out[dia] = guard
+    if n_cache:
+        print(f"   ({n_cache} datas com as notas guardadas; {n_calc} calculadas)")
+    _sim_cache_gravar(cache)
+    return out
+
+
+def _sim_notas_painel_g(P, tipos, dias, sec, niveis, etf_hold):
+    """V258: _sim_notas_painel com as datas passadas guardadas (por títulos e ponderações): só as datas novas."""
+    import pandas as pd
+    cache = _sim_cache()
+    chave = _sim_chave("n", sorted(P.columns), {t: tipos.get(t) for t in P.columns}, PESOS, etf_hold,
+                       sorted((sec or {}).keys()) if isinstance(sec, dict) else None)
+    C = cache["k"].setdefault(chave, {})
+    C["_usado"] = datetime.now().isoformat()
+    hoje = pd.Timestamp(datetime.now().date())
+    dias_ = [d for d in dias if d in P.index]
+    faltam = [d for d in dias_ if not (pd.Timestamp(d) < hoje and pd.Timestamp(d).date().isoformat() in C)]
+    if len(faltam) < len(dias_):
+        print(f"   ({len(dias_) - len(faltam)} datas com as notas guardadas; {len(faltam)} calculadas)")
+    novo = None
+    niv_ = pd.DataFrame(index=pd.DatetimeIndex(faltam), columns=niveis.columns, dtype=float) if niveis is not None else None
+    if faltam:
+        novo = _sim_notas_painel(P, tipos, faltam, sec, niv_, None, etf_hold)
+        for d in faltam:
+            if pd.Timestamp(d) < hoje:
+                C[pd.Timestamp(d).date().isoformat()] = {
+                    "n": {t: (None if pd.isna(v) else float(v)) for t, v in novo.loc[d].items()} if d in novo.index else {},
+                    "v": ({t: (None if pd.isna(v) else float(v)) for t, v in niv_.loc[d].items()} if niv_ is not None else {})}
+    out = pd.DataFrame(index=pd.DatetimeIndex(sorted(set(dias_))), columns=P.columns, dtype=float)
+    for d in out.index:
+        if novo is not None and d in novo.index:
+            out.loc[d] = novo.loc[d]
+            if niveis is not None and d in niveis.index:
+                niveis.loc[d] = niv_.loc[d].reindex(niveis.columns)
+        else:
+            g_ = C.get(pd.Timestamp(d).date().isoformat()) or {}
+            for t, v in (g_.get("n") or {}).items():
+                if t in out.columns and v is not None:
+                    out.at[d, t] = v
+            if niveis is not None and d in niveis.index:
+                for t, v in (g_.get("v") or {}).items():
+                    if t in niveis.columns and v is not None:
+                        niveis.at[d, t] = v
+    _sim_cache_gravar(cache)
     return out
 
 
@@ -14505,7 +14600,7 @@ def simular():
         notas_neg = None
         if cod in (10, 12) or usa_n:                      # nota pelo negócio/preço e nível de preço em cada data
             print(f"   a calcular a nota pelo negócio/preço de {len(cols)} títulos em {len(dias_c)} datas ...")
-            notas_neg = _sim_notas_painel(loc[cols + cols_h], tipos, dias_c, sec, niveis_p, None, hold)[cols]
+            notas_neg = _sim_notas_painel_g(loc[cols + cols_h], tipos, dias_c, sec, niveis_p, hold)[cols]   # V258
         niveis_p = niveis_p.reindex(tab.index)
         # V208: a nota de cada data é a nota pelos ganhos (com os parâmetros das folhas Ações / ETFs, só com as cotações
         # até essa data); V212: calculada em todas as datas de compra
