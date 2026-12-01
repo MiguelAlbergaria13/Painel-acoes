@@ -767,7 +767,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V268", "01/12/2026"
+VERSAO, DATA_VERSAO = "V269", "01/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -14603,8 +14603,12 @@ FICH_OTIM = os.path.join(PASTA_AUX, BASE + "_otimizacao.json")
 OT_HOR = [("6 meses", 6), ("1 ano", 12), ("2 anos", 24), ("5 anos", 60), ("10 anos", 120)]
 OT_GRELHA = {"wg": [0.0, 0.25, 0.5, 0.75, 1.0], "fator": [0.75, 1.0, 1.25], "raiz_a": [1.0, 2.0, 3.0],
              "raiz_e": [0.0, 1.0, 2.0], "desc_a": [0.0, 0.25, 0.5], "min_a": [4.0, 4.5, 4.75, 5.0, 5.25], "min_e": [4.0, 4.5, 4.75, 5.0]}
-OT_ABORD = ["Mínimo · partes iguais", "Mínimo · às notas", "Mínimo · sem «esperar»", "10 melhores por mês",
-            "20 melhores por mês"]
+if os.environ.get("PAINEL_OT_RAPIDO"):              # só para testes: grelha pequena
+    OT_GRELHA = {k: v[:2] for k, v in OT_GRELHA.items()}
+OT_ABORD = ["Mínimo · partes iguais", "Mínimo · às notas", "Mínimo · sem «esperar»",
+            "5 melhores por mês", "7 melhores por mês", "10 melhores por mês", "15 melhores por mês",
+            "20 melhores por mês", "3+3 melhores por mês", "5+5 melhores por mês", "7+7 melhores por mês",
+            "10+10 melhores por mês"]                  # V269: N melhores no total, ou N ações + N ETFs
 OT_CAB = (["Nº", "Abordagem", "Moedas", "Entre", "Peso da Nota pelos Ganhos", "Patamares das ações (× os atuais)", "Raiz ações", "Raiz ETFs (0 = 5)",
            "Desconto Nota Global ações", "Nota mín. ações", "Nota mín. ETFs"]
           + [x for h, _ in OT_HOR for x in (f"{h}: TIR mediana", f"{h}: % positivas", f"{h}: vs S&P 500")]
@@ -14643,7 +14647,7 @@ def folha_otimizar(wb):
     ws.merge_cells("B3:D3")
     botao(ws, "B3", "▶ OTIMIZAR", f"{PROTOCOLO}://otimizar", "7F6000", "4D3A00", 12)
     ws.row_dimensions[3].height = 30
-    ws["F3"] = ("Testa " + str(len(_ot_combos())) + " combinações (5 abordagens de compra × 3 escolhas de moedas × ações e ETFs / só ações / só ETFs × peso "
+    ws["F3"] = ("Testa " + str(len(_ot_combos())) + " combinações (12 abordagens de compra × 3 escolhas de moedas × (ações e ETFs juntos) × peso "
                 "dos ganhos, patamares e raízes da Nota pelos Ganhos, desconto na Nota Global das ações, notas mínimas) com compras de 100 € no início de "
                 "cada mês, só nos títulos com nota ≥ mínimo nesse mês (em partes iguais; sem vendas). Cada prazo (6 meses, "
                 "1, 2, 5 e 10 anos) é testado com todos os inícios possíveis (um por mês): TIR mediana, % de vezes com "
@@ -14720,24 +14724,19 @@ def _ot_combos():
     import itertools
     G = OT_GRELHA
     out = []
-    E0, EA, EE = SIM_ENTRE                            # V268: ações e ETFs / só ações / só ETFs (como o Simulador C7)
+    E0, EA, EE = SIM_ENTRE                            # V269: só ações e ETFs juntos (a pedido)
     for mo in MOEDA_OPC:                              # V263: também por moedas (todas / só euros / euros e dólares)
         for ab in OT_ABORD:
             m_ = "melhores" in ab                     # os N melhores: as notas mínimas não contam
-            if m_:
+            if m_ and "+" in ab:                      # V269: N ações + N ETFs (só faz sentido com os dois)
                 out += [(ab, mo, E0) + c + (None, None) for c in itertools.product(
                     G["wg"], G["fator"], G["raiz_a"], G["raiz_e"], G["desc_a"])]
-                out += [(ab, mo, EA) + c[:3] + (0.0,) + c[3:] + (None, None) for c in itertools.product(
-                    G["wg"], G["fator"], G["raiz_a"], G["desc_a"])]
-                out += [(ab, mo, EE, w, 1.0, 1.0, r, 0.0, None, None) for w, r in itertools.product(
-                    G["wg"], G["raiz_e"])]
+            elif m_:
+                out += [(ab, mo, E0) + c + (None, None) for c in itertools.product(
+                    G["wg"], G["fator"], G["raiz_a"], G["raiz_e"], G["desc_a"])]
             else:
                 out += [(ab, mo, E0) + c for c in itertools.product(G["wg"], G["fator"], G["raiz_a"], G["raiz_e"],
                                                                     G["desc_a"], G["min_a"], G["min_e"])]
-                out += [(ab, mo, EA, w, f, r, 0.0, d, n, None) for w, f, r, d, n in itertools.product(
-                    G["wg"], G["fator"], G["raiz_a"], G["desc_a"], G["min_a"])]
-                out += [(ab, mo, EE, w, 1.0, 1.0, r, 0.0, None, n) for w, r, n in itertools.product(
-                    G["wg"], G["raiz_e"], G["min_e"])]
     return out
 
 
@@ -14749,7 +14748,12 @@ def _ot_explica(c, res, sc, conf):
     so_a, so_e = en == SIM_ENTRE[1], en == SIM_ENTRE[2]
     t = [f"{ab} · {mo.lower()} · {en.lower()}: compra em cada mês "]
     if "melhores" in ab:
-        t.append(f"os {ab.split()[0]} {'ETFs' if so_e else 'títulos'} com melhor Nota Global")
+        if "+" in ab:
+            n_ = ab.split("+")[0]
+            t.append(f"as {n_} ações e os {n_} ETFs com melhor Nota Global")
+        else:
+            t.append(f"os {ab.split()[0]} {'ETFs' if so_e else 'ações' if so_a else 'títulos'} com melhor nota calibrada "
+                     "(cada um comparado com os do seu tipo: o melhor das ações vale o mesmo que o melhor dos ETFs)")
     elif so_a:
         t.append(f"todas as ações com Nota Global ≥ {mna:g}")
     elif so_e:
@@ -14999,12 +15003,31 @@ def otimizar():
         S = S & msk_
         NG = np.where(msk_, NG, np.nan)
         if "melhores" in ab:
-            n_ = int(ab.split()[0])
             NGm = np.where(ok_p, np.nan_to_num(NG, nan=-9), -9)
-            k_ = np.argsort(-NGm, axis=1)[:, :n_]
             S = np.zeros_like(S)
-            np.put_along_axis(S, k_, True, axis=1)
-            S &= NGm > -9
+            if "+" in ab:                             # V269: as N melhores ações + os N melhores ETFs
+                n_ = int(ab.split("+")[0])
+                for m2_ in (~etf_m, etf_m):
+                    NG2 = np.where(m2_[None, :], NGm, -9)
+                    k_ = np.argsort(-NG2, axis=1)[:, :n_]
+                    S2 = np.zeros_like(S)
+                    np.put_along_axis(S2, k_, True, axis=1)
+                    S |= S2 & (NG2 > -9)
+            else:                                     # os N melhores no total (ações e ETFs juntos)
+                # V269: notas CALIBRADAS — cada título comparado com os do seu tipo nesse mês (posição relativa de 0
+                # a 1: 1 = o melhor das ações / o melhor dos ETFs), para o máximo das ações valer o mesmo que o dos ETFs
+                n_ = int(ab.split()[0])
+                P_ = np.full(NGm.shape, -9.0)
+                for m2_ in (~etf_m, etf_m):
+                    sub_ = NGm[:, m2_]
+                    if not sub_.size:
+                        continue
+                    ord_ = np.argsort(np.argsort(-sub_, axis=1), axis=1)      # 0 = o melhor desse tipo
+                    cnt_ = (sub_ > -9).sum(axis=1, keepdims=True)
+                    P_[:, m2_] = np.where(sub_ > -9, 1.0 - ord_ / np.maximum(cnt_, 1), -9.0)
+                k_ = np.argsort(-(P_ + 1e-6 * NGm), axis=1)[:, :n_]
+                np.put_along_axis(S, k_, True, axis=1)
+                S &= P_ > -9
             return valores(S)
         if "esperar" in ab:
             return valores(S & ~ESP)
@@ -15086,7 +15109,10 @@ def otimizar():
               f"ETFs) = {b[3]:g}; E99 (desconto ações) = {b[4]:.2f} (E100 = 0). "
               + ("Simulador: F6 / J6 (notas mínimas) = " + " / ".join("—" if x is None else f"{x:g}" for x in b[5:7])
                  if (b[5] is not None or b[6] is not None) else
-                 f"Compra: os {tab_res[0][1][0].split()[0]} melhores (H4 / H5) em vez das notas mínimas")
+                 (f"Compra/Simulador: as {tab_res[0][1][0].split('+')[0]} melhores ações + os {tab_res[0][1][0].split('+')[0]} melhores ETFs"
+                  if "+" in tab_res[0][1][0] else
+                  f"os {tab_res[0][1][0].split()[0]} melhores no total, com notas calibradas entre ações e ETFs (ainda não há "
+                  "esta opção na Compra/Simulador)"))
               + f"; abordagem «{tab_res[0][1][0]}»; moedas: {tab_res[0][1][1].lower()} (A7 das folhas Ações / "
               f"ETFs); entre: «{en0}» (Simulador C7). " + ("Ganha ao S&P 500 no passado, nos últimos 2 anos e no último ano." if (tab_res[0][0] or 0) > 0
                        else "Atenção: nem esta ganha ao S&P 500 no passado, nos últimos 2 anos e no último ano ao mesmo "
