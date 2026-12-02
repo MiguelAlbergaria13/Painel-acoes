@@ -767,7 +767,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V270", "01/12/2026"
+VERSAO, DATA_VERSAO = "V273", "02/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3510,8 +3510,9 @@ PESOS_PROPOSTOS = {"pont": 0.30, "qual": 0.30, "saude": 0.20, "tend": 0.20,
                    "rec_jan": 45, "rec_jan_etf": 60, "usar_analistas": 1, "w_neg": 0.5, "w_gan": 0.5, "lim_fa": 4.0, "lim_fe": 4.0,
                     "g5a0": 0.0, "g5a1": 0.08, "g5a2": 0.12, "g5a3": 0.16, "g5a4": 0.20, "g5_raiz": 1.0, "g5e_raiz": 0.0,   # V237; V263 ETFs
                     "g5e0": 0.0, "g5e1": 0.05, "g5e2": 0.10, "g5e3": 0.135, "g5e4": 0.185,
-                    "ext_dias": 2.0, "ng_desc_a": 0.0, "ng_desc_e": 0.0}   # V259: a retirar à Nota Global
-NG_DESC_TXT = ("Retirar à Nota Global: ações", "Retirar à Nota Global: ETFs")                                   # V249: atualização extensiva de 2 em 2 dias
+                    "ext_dias": 2.0, "ng_desc_a": 0.0, "ng_desc_e": 0.0, "neg_min": 0.0}   # V259: a retirar à Nota Global
+NG_DESC_TXT = ("Retirar à Nota Global: ações", "Retirar à Nota Global: ETFs")
+NEG_MIN_TXT = "Comprar só com Nota pelo Negócio/Preço igual ou maior a"                             # V272                                   # V249: atualização extensiva de 2 em 2 dias
 EXT_TXT = "Atualização extensiva dos dados de cada título"
 EXT_OPC = [("Sempre", 0), ("Uma vez por dia", 1), ("De dois em dois dias", 2), ("Semanal", 7), ("Quinzenal", 15)]
 EXT_DIAS = dict(EXT_OPC)
@@ -3628,7 +3629,7 @@ def carregar_pesos(ex=None):
                         {"op": "ler", "folha": FOLHA_PESOS, "rng": "B78:E79"},
                         {"op": "ler", "folha": FOLHA_PESOS, "rng": "B83:E95"},
                         {"op": "ler", "folha": FOLHA_PESOS, "rng": "B97:E97"},
-                        {"op": "ler", "folha": FOLHA_PESOS, "rng": "B99:E100"}])
+                        {"op": "ler", "folha": FOLHA_PESOS, "rng": "B99:E101"}])
             antiga = not txt(r[3][0][0]).startswith("ETFs: tendência")   # folha da V039: sem os quadros novos
             if antiga:
                 r[1][2][0], r[2][0][0], r[2][1][0] = 0, 0, 0
@@ -3683,7 +3684,7 @@ def carregar_pesos(ex=None):
                        **{t_: f"g5e{i_}" for i_, t_ in enumerate(G5_TXT_E)}, G5_RAIZ_TXT: "g5_raiz",
                        G5_RAIZ_E_TXT: "g5e_raiz"}
             for lin in (r[20] if len(r) > 20 else []):                 # V259: a retirar à Nota Global
-                k_ = {NG_DESC_TXT[0]: "ng_desc_a", NG_DESC_TXT[1]: "ng_desc_e"}.get(txt(lin[0]))
+                k_ = {NG_DESC_TXT[0]: "ng_desc_a", NG_DESC_TXT[1]: "ng_desc_e", NEG_MIN_TXT: "neg_min"}.get(txt(lin[0]))
                 v_ = _num_ou(lin[3])
                 if k_ and v_ is not None:
                     lidos[k_] = float(v_)
@@ -4584,6 +4585,17 @@ def folha_pesos(wb):
         e_.fill, e_.border, e_.font, e_.number_format = amarelo, borda, Font(bold=True, size=11), "0.00"
         ws.cell(r_, 4).number_format = "0.00"
         ws.cell(r_, 4).alignment = e_.alignment = Alignment(horizontal="center", vertical="center")
+    ws.cell(101, 2, NEG_MIN_TXT).font = Font(bold=True)                       # V272
+    ws.cell(101, 3, "Ações e ETFs: só se compram (Compra, Simulador e Otimização) os títulos com a Nota pelo Negócio/Preço "
+                    "(negócio, saúde financeira, qualidade, analistas, preço) igual ou maior a este valor, seja qual for "
+                    "o peso dos ganhos. 0 = sem mínimo.").font = Font(size=9)
+    ws.cell(101, 3).alignment = Alignment(wrap_text=True, vertical="top")
+    ws.row_dimensions[101].height = 40
+    ws.cell(101, 4, PESOS_PROPOSTOS["neg_min"]).font = Font(color="808080")
+    e_ = ws.cell(101, 5, float(PESOS.get("neg_min", 0.0) or 0.0))
+    e_.fill, e_.border, e_.font, e_.number_format = amarelo, borda, Font(bold=True, size=11), "0.00"
+    ws.cell(101, 4).number_format = "0.00"
+    ws.cell(101, 4).alignment = e_.alignment = Alignment(horizontal="center", vertical="center")
     ws.merge_cells("G97:I97")
     botao(ws, "G97", "▶ ATUALIZAR TUDO (FORÇAR)", f"{PROTOCOLO}://atualizar/forcar", "7F6000", "4D3A00", 11)
     ws["G97"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
@@ -10580,6 +10592,9 @@ def calcular_compra():
             dc_ = txt(d.get("decisao"))
             if not isinstance(ng, (int, float)) or round(ng, 2) < mn - 1e-9:
                 continue
+            nm_ = float(PESOS.get("neg_min", 0.0) or 0.0)                   # V272: Negócio/Preço mínimo
+            if nm_ > 0 and isinstance(d.get("nota_geral"), (int, float)) and d["nota_geral"] < nm_ - 1e-9:
+                continue
             if p["so_compra"] and not dc_.startswith("Compra"):
                 continue
             tem = e_detido(d.get("det")) or bool(d.get("qtd"))
@@ -14601,8 +14616,9 @@ def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, 
 FOLHA_OTIM = "Otimização Parâmetros"                 # V263
 FICH_OTIM = os.path.join(PASTA_AUX, BASE + "_otimizacao.json")
 OT_HOR = [("6 meses", 6), ("1 ano", 12), ("2 anos", 24), ("5 anos", 60), ("10 anos", 120)]
-OT_GRELHA = {"wg": [0.0, 0.25, 0.5, 0.75, 1.0], "fator": [0.75, 1.0, 1.25], "raiz_a": [1.0, 2.0, 3.0],
-             "raiz_e": [1.0, 2.0, 3.0], "desc_a": [-0.5, -0.25, 0.0, 0.25, 0.5], "min_a": [4.0, 4.25, 4.5, 4.75, 5.0], "min_e": [4.0, 4.25, 4.5, 4.75, 5.0]}
+OT_GRELHA = {"wg": [0.0, 0.25, 0.5, 0.75, 1.0], "fator": [0.75, 1.0, 1.25], "raiz_a": [1.0, 3.0],
+             "raiz_e": [1.0, 3.0], "desc_a": [-0.5, -0.25, 0.0, 0.25, 0.5], "min_a": [4.0, 4.25, 4.5, 4.75, 5.0], "min_e": [4.0, 4.25, 4.5, 4.75, 5.0],
+             "neg_min": [0.0, 2.5, 3.0, 3.5]}                 # V273: Nota pelo Negócio/Preço mínima (E101)
 # V270: nas abordagens «Mínimo» a nota mínima é UMA SÓ (igual para ações e ETFs), sobre notas equilibradas pelo desconto
 if os.environ.get("PAINEL_OT_RAPIDO"):              # só para testes: grelha pequena
     OT_GRELHA = {k: v[:2] for k, v in OT_GRELHA.items()}
@@ -14611,7 +14627,7 @@ OT_ABORD = (["Mínimo · partes iguais", "Mínimo · às notas", "Mínimo · sem
             + [f"{n} melhores por mês (com desconto)" for n in (5, 7, 10, 15, 20)]
             + [f"{n}+{n} melhores por mês" for n in (3, 5, 7, 10)])     # V270                  # V269: N melhores no total, ou N ações + N ETFs
 OT_CAB = (["Nº", "Abordagem", "Moedas", "Entre", "Peso da Nota pelos Ganhos", "Patamares das ações (× os atuais)", "Raiz ações", "Raiz ETFs (0 = 5)",
-           "Desconto na Nota Global: ações − ETFs (+ tira às ações; − tira aos ETFs)", "Nota mín. ações", "Nota mín. ETFs"]
+           "Desconto na Nota Global: ações − ETFs (+ tira às ações; − tira aos ETFs)", "Nota mín. ações", "Nota mín. ETFs", "Nota Negócio/Preço mín. (E101)"]
           + [x for h, _ in OT_HOR for x in (f"{h}: TIR mediana", f"{h}: % positivas", f"{h}: vs S&P 500")]
           + ["Último ano (compras de há 12 meses até hoje): TIR", "Último ano: vs S&P 500"]
           + ["Pontuação (média vs S&P 500)", "Confirmação: últimos 2 anos vs S&P 500",
@@ -14680,35 +14696,39 @@ def folha_otimizar(wb):
     ws.column_dimensions["B"].width = 16
     ws.column_dimensions["C"].width = 10
     ws.column_dimensions[get_column_letter(len(OT_CAB))].width = 110      # Explicação
-    for i in range(L + 1, L + 1 + len(g.get("linhas") or [])):
-        ws.row_dimensions[i].height = 48
-    for i, lin in enumerate(g.get("linhas") or [], L + 1):
-        for j, v in enumerate(lin, 1):
+    # V271: formata SEMPRE 150 linhas (a otimização escreve depois os valores por cima, sem voltar a formatar)
+    NL = 150
+    lins = g.get("linhas") or []
+    for i in range(L + 1, L + 1 + NL):
+        ws.row_dimensions[i].height = 48 if i - L <= len(lins) else 15
+        lin = lins[i - L - 1] if i - L <= len(lins) else [None] * len(OT_CAB)
+        for j, cab in enumerate(OT_CAB, 1):
+            v = lin[j - 1] if j - 1 < len(lin) else None
             c = ws.cell(i, j, v)
-            c.font = Font(size=9, bold=isinstance(lin[0], str))
+            c.font = Font(size=9)
             c.alignment = Alignment(horizontal="center")
-            cab = OT_CAB[j - 1]
             if "TIR" in cab or "vs S&P" in cab or "Pontuação" in cab or "Confirmação" in cab or "Robustez" in cab:
                 c.number_format = "+0.0%;-0.0%;0.0%"
-            elif "% positivas" in cab:
+            elif "% positivas" in cab or "Peso" in cab:
                 c.number_format = "0%"
-            elif "Peso" in cab:
-                c.number_format = "0%"
-            elif isinstance(v, float):
+            elif j > 4:
                 c.number_format = "0.00"
-            if isinstance(lin[0], str):
-                c.fill = PatternFill("solid", fgColor="FFF2CC")
             if cab == "Explicação":
                 c.alignment = Alignment(wrap_text=True, vertical="top", horizontal="left")
-    n_ = len(g.get("linhas") or [])
-    if n_:
-        from openpyxl.formatting.rule import ColorScaleRule
-        for j, cab in enumerate(OT_CAB, 1):
-            if "vs S&P" in cab or "Pontuação" in cab or "Confirmação" in cab or "TIR" in cab or "Robustez" in cab:
-                cl = get_column_letter(j)
-                ws.conditional_formatting.add(f"{cl}{L + 1}:{cl}{L + n_}", ColorScaleRule(
-                    start_type="min", start_color="F8696B", mid_type="num", mid_value=0, mid_color="FFFFFF",
-                    end_type="max", end_color="63BE7B"))
+    from openpyxl.formatting.rule import ColorScaleRule, FormulaRule
+    rng_ = f"A{L + 1}:{get_column_letter(len(OT_CAB))}{L + NL}"
+    ws.conditional_formatting.add(rng_, FormulaRule(formula=[f"ISTEXT($A{L + 1})"], stopIfTrue=False,
+                                                    fill=PatternFill("solid", fgColor="FFF2CC"), font=Font(bold=True)))
+    for j, cab in enumerate(OT_CAB, 1):
+        cl = get_column_letter(j)
+        if "vs S&P" in cab or "Pontuação" in cab or "Confirmação" in cab or "TIR" in cab or "Robustez" in cab:
+            ws.conditional_formatting.add(f"{cl}{L + 1}:{cl}{L + NL}", ColorScaleRule(
+                start_type="min", start_color="F8696B", mid_type="num", mid_value=0, mid_color="FFFFFF",
+                end_type="max", end_color="63BE7B"))
+        elif "% positivas" in cab:
+            ws.conditional_formatting.add(f"{cl}{L + 1}:{cl}{L + NL}", ColorScaleRule(
+                start_type="min", start_color="FFFFFF", end_type="max", end_color="63BE7B"))
+    n_ = NL
     if g.get("melhor"):
         r_ = L + n_ + 2
         ws.cell(r_, 2, "Para usar a 1.ª combinação:").font = Font(bold=True)
@@ -14738,14 +14758,15 @@ def _ot_combos():
             else:
                 out += [(ab, mo, E0, w, f, r, e, d, mn, mn) for w, f, r, e, d, mn in itertools.product(
                     G["wg"], G["fator"], G["raiz_a"], G["raiz_e"], ds_, G["min_a"])]
-    return out
+    return [c + (n,) for c in out for n in G["neg_min"]]             # V273: + Negócio/Preço mínimo
 
 
 def _ot_explica(c, res, sc, conf):
     """V263: a linha em palavras."""
     if c is None:
         return ""
-    ab, mo, en, wg, fat, ra, re_, dsc, mna, mne = c
+    ab, mo, en, wg, fat, ra, re_, dsc, mna, mne = c[:10]
+    nmn = c[10] if len(c) > 10 else 0
     so_a, so_e = en == SIM_ENTRE[1], en == SIM_ENTRE[2]
     t = [f"{ab} · {mo.lower()} · {en.lower()}: compra em cada mês "]
     if "melhores" in ab:
@@ -14773,6 +14794,8 @@ def _ot_explica(c, res, sc, conf):
     t.append(f". Nota Global = {1 - wg:.0%} Negócio/Preço + {wg:.0%} Ganhos")
     if dsc:
         t.append(f", menos {abs(dsc):.2f} {'nas ações' if dsc > 0 else 'nos ETFs'}")
+    if nmn:
+        t.append(f"; só títulos com Nota pelo Negócio/Preço ≥ {nmn:g}")
     if so_e:
         t.append(f"; ETFs {'até 5' if not re_ else f'com raiz {re_:g} acima de 5'}. ")
     else:
@@ -15004,9 +15027,11 @@ def otimizar():
 
     EN = {SIM_ENTRE[0]: np.ones(N, bool), SIM_ENTRE[1]: ~etf_m, SIM_ENTRE[2]: etf_m}
 
-    def avaliar(ab, mo, en, wg, fator, ra, re_, dsc, mna, mne):
+    def avaliar(ab, mo, en, wg, fator, ra, re_, dsc, mna, mne, nmn=0.0):
         S, NG = selec(wg, fator, ra, re_, dsc, mna if mna is not None else 0, mne if mne is not None else 0)
         msk_ = (MO[mo] & EN[en])[None, :]
+        if nmn:                                       # V273: só com Nota pelo Negócio/Preço ≥ mínimo (nessa data)
+            msk_ = msk_ & (np.nan_to_num(NEGa, nan=-9) >= nmn - 1e-9)
         S = S & msk_
         NG = np.where(msk_, NG, np.nan)
         if "melhores" in ab:
@@ -15076,7 +15101,7 @@ def otimizar():
     atual = [OT_ABORD[0], m_["a"], SIM_ENTRE[0], float(PESOS.get("w_gan", 0.5)) / max(1e-9, float(PESOS.get("w_neg", 0.5)) + float(PESOS.get("w_gan", 0.5))),
              1.0, float(PESOS.get("g5_raiz", 1.0)), float(PESOS.get("g5e_raiz", 0.0) or 0.0),
              float(PESOS.get("ng_desc_a", 0.0) or 0.0) - float(PESOS.get("ng_desc_e", 0.0) or 0.0),
-             float(cp_.get("min_a") or 3.5), float(cp_.get("min_e") or 3.5)]
+             float(cp_.get("min_a") or 3.5), float(cp_.get("min_e") or 3.5), float(PESOS.get("neg_min", 0.0) or 0.0)]
     ra_, sa_, ca_ = metricas(avaliar(*atual))
     rt_, st_, ct_ = metricas(valores(np.ones((D, N), bool)))
     rb_ = []
@@ -15100,17 +15125,19 @@ def otimizar():
         linhas.append([n_] + cmb + res + [sc, conf, _ot_rob(sc, conf, res[-1]), _ot_marca(sc, conf, res[-1]),
                                           _ot_explica(tuple(cmb), res, sc, conf)])
     # a melhor de cada abordagem (se não estiver já entre as 40)
-    for pos_, val_ in [(0, ab) for ab in OT_ABORD] + [(1, mo) for mo in MOEDA_OPC] + [(2, e) for e in SIM_ENTRE]:
+    for pos_, val_ in ([(0, ab) for ab in OT_ABORD] + [(1, mo) for mo in MOEDA_OPC] + [(2, e) for e in SIM_ENTRE]
+                       + [(3, w) for w in OT_GRELHA["wg"]]):          # V272: também a melhor de cada peso dos ganhos
         if not any(l_[pos_ + 1] == val_ for l_ in linhas):
             x_ = next((x for x in tab_res if x[1][pos_] == val_), None)
             if x_:
-                linhas.append([f"Melhor «{val_}»"] + x_[1] + x_[2] + [x_[3], x_[4], _ot_rob(x_[3], x_[4], x_[2][-1]),
+                rot_ = f"{val_:.0%} ganhos" if pos_ == 3 else val_
+                linhas.append([f"Melhor «{rot_}»"] + x_[1] + x_[2] + [x_[3], x_[4], _ot_rob(x_[3], x_[4], x_[2][-1]),
                                                                       _ot_marca(x_[3], x_[4], x_[2][-1]), _ot_explica(tuple(x_[1]), x_[2], x_[3], x_[4])])
     linhas.append(["Atuais"] + atual + ra_ + [sa_, ca_, _ot_rob(sa_, ca_, ra_[-1]), _ot_marca(sa_, ca_, ra_[-1]), "Os teus parâmetros de hoje. " + _ot_explica(tuple(atual), ra_, sa_, ca_)])
-    linhas.append(["Todos iguais", "Todos os títulos", MOEDA_OPC[0], SIM_ENTRE[0]] + [None] * 7 + rt_ + [st_, ct_, _ot_rob(st_, ct_, rt_[-1]), _ot_marca(st_, ct_, rt_[-1]),
+    linhas.append(["Todos iguais", "Todos os títulos", MOEDA_OPC[0], SIM_ENTRE[0]] + [None] * 8 + rt_ + [st_, ct_, _ot_rob(st_, ct_, rt_[-1]), _ot_marca(st_, ct_, rt_[-1]),
                    "Compra todos os títulos do universo em partes iguais todos os meses (sem notas): mostra se as notas "
                    "acrescentam alguma coisa."])
-    linhas.append(["S&P 500", "SXR8.DE", "EUR", "—"] + [None] * 7 + rb_ + [0.0, 0.0, 0.0, "referência",
+    linhas.append(["S&P 500", "SXR8.DE", "EUR", "—"] + [None] * 8 + rb_ + [0.0, 0.0, 0.0, "referência",
                    "100 € por mês no S&P 500 (SXR8, em euros): a referência de todas as diferenças."])
     i_sc = OT_CAB.index("Robustez (o pior dos três; ordena a tabela)")   # V264: da mais robusta para a menos
     linhas.sort(key=lambda l_: -(l_[i_sc] if isinstance(l_[i_sc], (int, float)) else -9))
@@ -15118,7 +15145,7 @@ def otimizar():
     en0 = tab_res[0][1][2]
     melhor = (f"Ponderações: E74 (Negócio/Preço) = {1 - b[0]:.0%} e E75 (Ganhos) = {b[0]:.0%}; patamares das ações "
               f"E83:E87 = " + " / ".join(f"{x * b[1]:.1%}" for x in xa) + f"; E88 (raiz ações) = {b[2]:g}; E95 (raiz "
-              f"ETFs) = {b[3]:g}; E99 (desconto ações) = {max(0.0, b[4]):.2f}; E100 (desconto ETFs) = {max(0.0, -b[4]):.2f}. "
+              f"ETFs) = {b[3]:g}; E99 (desconto ações) = {max(0.0, b[4]):.2f}; E100 (desconto ETFs) = {max(0.0, -b[4]):.2f}; E101 (Negócio/Preço mínimo) = {(b[7] if len(b) > 7 else 0):g}. "
               + ("Compra D4 / D5 e Simulador F6 / J6 (notas mínimas) = " + " / ".join("—" if x is None else f"{x:g}" for x in b[5:7])
                  if (b[5] is not None or b[6] is not None) else
                  (f"Compra/Simulador: as {tab_res[0][1][0].split('+')[0]} melhores ações + os {tab_res[0][1][0].split('+')[0]} melhores ETFs"
@@ -15392,7 +15419,7 @@ def simular():
             print(f"   SEC: {e}")
         niveis_p = pd.DataFrame(index=pd.DatetimeIndex(dias_c), columns=cols, dtype=float)
         notas_neg = None
-        if cod in (10, 12) or usa_n:                      # nota pelo negócio/preço e nível de preço em cada data
+        if cod in (10, 12) or usa_n or float(PESOS.get("neg_min", 0.0) or 0.0) > 0:   # V272: também p/ o mínimo
             print(f"   a calcular a nota pelo negócio/preço de {len(cols)} títulos em {len(dias_c)} datas ...")
             notas_neg = _sim_notas_painel_g(loc[cols + cols_h], tipos, dias_c, sec, niveis_p, hold)[cols]   # V258
         niveis_p = niveis_p.reindex(tab.index)
@@ -15453,6 +15480,11 @@ def simular():
         notas_p = notas_p.reindex(tab.index)
         if esp_df is not None:                            # V209: «esperar» = preço abaixo da média de 200 dias −5%
             notas_p = notas_p.mask(esp_df.reindex(columns=notas_p.columns).fillna(False).astype(bool))
+        nm_ = float(PESOS.get("neg_min", 0.0) or 0.0)    # V272: só com Nota pelo Negócio/Preço ≥ mínimo (nessa data)
+        if nm_ > 0 and notas_neg is not None:
+            nq_ = notas_neg.reindex(index=notas_p.index, columns=notas_p.columns).astype(float)
+            notas_p = notas_p.mask(nq_ < nm_ - 1e-9)
+            print(f"   só com Nota pelo Negócio/Preço ≥ {nm_:g} (Ponderações E101)")
     modo = "n" if cod in (5, 10) else "nota"              # 6 e 12: todos os que passam o limite
     limite = (p["n"] or 10) if modo == "n" else (p["n"] if p["n"] is not None else 3.5)
     if nme is not None and dinamico:                      # V241: os ETFs com a sua nota mínima
