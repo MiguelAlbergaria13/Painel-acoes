@@ -767,7 +767,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V274", "02/12/2026"
+VERSAO, DATA_VERSAO = "V275", "02/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -10147,8 +10147,9 @@ def moedas_da_folha(ex, folha):
 
 
 COMPRA_PADRAO = {"min_a": 3.5, "min_e": 3.5, "total": 1000.0, "pct_a": 0.6, "so_compra": "x", "detidos": "x", "esperar": "x",
-                 "dist": "Às notas", "n_a": None, "n_e": None}        # V254: só as N melhores (vazio = todas)
+                 "dist": "Às notas", "n_a": None, "n_e": None, "rodar": ""}        # V254: só as N melhores (vazio = todas)
 CMP_N_TXT = ("Ações: só as N melhores (vazio = todas)", "ETFs: só os N melhores (vazio = todos)")
+CMP_ROD_TXT = "Rodar (x): os N que tenho menos (não os N melhores)"                                 # V275
 DIST_OPC = ["De forma igual", "Às notas"]        # V236: distribuição proporcional (Compra H7, Simulador J7)
 CMP_IGUAL = 'LEFT(UPPER(TRIM($H$7)),2)="DE"'       # V236: «De forma igual»
 CMP_ESP_TXT = "Contar com os «esperar» (x)"     # V226: D10
@@ -10239,6 +10240,11 @@ def folha_compra(wb):
         ws[f"H{r_}"] = p.get(k_) if isinstance(p.get(k_), (int, float)) and p.get(k_) > 0 else None
         ws[f"H{r_}"].fill, ws[f"H{r_}"].border, ws[f"H{r_}"].number_format = amarelo, borda, "0"
         ws[f"H{r_}"].font, ws[f"H{r_}"].alignment = Font(bold=True, size=12), Alignment(horizontal="center")
+    ws["G6"] = CMP_ROD_TXT                                                  # V275
+    ws["G6"].font, ws["G6"].alignment = Font(bold=True, size=9), Alignment(horizontal="right", wrap_text=True)
+    ws["H6"] = p.get("rodar") or None
+    ws["H6"].fill, ws["H6"].border = amarelo, borda
+    ws["H6"].font, ws["H6"].alignment = Font(bold=True, size=12), Alignment(horizontal="center")
     ws["E6"] = ('=IF(ISNUMBER(D6),IF(ISNUMBER(D7),"Ações: "&FIXED(D6*D7,2)&" € · ETFs: "&FIXED(D6*(1-D7),2)&" €",'
                 '"Ações e ETFs juntos: "&FIXED(D6,2)&" €"),"")')
     ws["E7"] = '=IF(ISNUMBER(D7),"ETFs: "&TEXT(1-D7,"0%"),"sem divisão")'
@@ -10479,6 +10485,11 @@ def calcular_compra():
                 p[k_] = int(round(x_)) if x_ is not None and x_ >= 1 else None
     except Exception:
         pass
+    try:                                          # V275: rodar (G6 / H6)
+        r6_ = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "G6:H6"}])[0][0]
+        p["rodar"] = "x" if txt(r6_[0]) == CMP_ROD_TXT and txt(r6_[1]).lower() == "x" else ""
+    except Exception:
+        pass
     p["so_compra"] = "x" if txt(vals[4]).lower() == "x" else ""
     p["detidos"] = "x" if txt(vals[5]).lower() == "x" else ""
     p["esperar"] = ("x" if txt(vals[6]).lower() == "x" else "") if nova_esp and len(vals) > 6 else "x"
@@ -10603,6 +10614,8 @@ def calcular_compra():
             esc.append((ng, d, tem))
         esc.sort(key=lambda x: -x[0])
         n_max = p.get("n_a" if nome_g == "Ações" else "n_e")
+        if n_max and p.get("rodar"):              # V275: rodar — primeiro os que não tenho / tenho menos (€)
+            esc.sort(key=lambda x: (float(x[1].get("valor_eur") or 0) if x[2] else 0.0, -x[0]))
         if n_max:                                 # V254: só as N melhores (os com x e os «esperar» fora não contam)
             fica, conta = [], 0
             for e_ in esc:
@@ -10614,7 +10627,8 @@ def calcular_compra():
                 fica.append(e_)
                 conta += not fora_
             if len(fica) < len(esc):
-                print(f"   {nome_g}: só {'as' if nome_g == 'Ações' else 'os'} {n_max} melhores (de {len(esc)} que cumprem os critérios).")
+                print(f"   {nome_g}: só {n_max} (de {len(esc)} que cumprem os critérios)"
+                      + (", os que tens menos (rodar)." if p.get("rodar") else ", os melhores."))
             esc = fica
         tipo = "Ação" if nome_g == "Ações" else "ETF"
         val_g = "IF(ISNUMBER($D$7),$D$6*$D$7,$D$6)" if nome_g == "Ações" else "IF(ISNUMBER($D$7),$D$6*(1-$D$7),$D$6)"
@@ -11187,7 +11201,8 @@ def ler_simulador(ex):
     """Escolhas da folha Simulador (como estão agora no Excel)."""
     r = ex.ops([{"op": "ler", "folha": FOLHA_SIM, "rng": "C4:F13"},
                 {"op": "ler", "folha": FOLHA_SIM, "rng": f"B{SIM_LIN_CART}:C{SIM_LIN_CART + SIM_MAX_CART - 1}"},
-                {"op": "ler", "folha": FOLHA_SIM, "rng": "H6:J7"}])
+                {"op": "ler", "folha": FOLHA_SIM, "rng": "H6:J7"},
+                {"op": "ler", "folha": FOLHA_SIM, "rng": "H12:J12"}])
     v, cart = r[0], r[1]
     lin6 = (r[2] or [[None] * 3, [None] * 3])[0] if len(r) > 2 else [None] * 3
     lin7 = (r[2] or [[None] * 3, [None] * 3])[-1] if len(r) > 2 else [None] * 3
@@ -11210,6 +11225,11 @@ def ler_simulador(ex):
         p[k] = d.strftime("%d/%m/%Y") if d else ""
     p["comprar"] = SIM_COMPRAR[_sim_cod(p["comprar"]) - 1]
     p["nota_min_e"] = nme_                                # V241
+    try:                                                  # V275: rodar (H12 / J12)
+        l12_ = r[3][0] if len(r) > 3 and r[3] else [None] * 3
+        p["rodar_n"] = "x" if txt(sem_esp(l12_[0])).startswith("Rodar") and txt(sem_esp(l12_[2])).lower() == "x" else ""
+    except Exception:
+        p["rodar_n"] = ""
     p["dist"] = DIST_OPC[1] if dist_.strip().lower().startswith("às") or dist_.strip().lower().startswith("as ") \
         else DIST_OPC[0]                                  # V236
     if isinstance(p.get("lucro_rodar"), (int, float)) and p["lucro_rodar"] > 1:   # 20 = 20%
@@ -11304,6 +11324,9 @@ def folha_simulador(wb):
         entrada(cel_v, m_[k_m])
         lista(cel_v, MOEDA_OPC)
     botao(ws, "J3", "✓ MOEDAS", f"{PROTOCOLO}://moedas/sim", "7F6000", "4D3A00", 9)
+    ws["H12"] = "Rodar (x): só C11 ações + C12 ETFs por compra"           # V275
+    ws["H12"].font, ws["H12"].alignment = Font(bold=True, size=9), Alignment(horizontal="right", wrap_text=True)
+    entrada("J12", p.get("rodar_n") or None)
     for rot, cel, v, itens, rot2, cel2, v2 in linhas_e:
         r = int(cel[1:])
         ws[f"B{r}"] = rot
@@ -14534,7 +14557,7 @@ def _sim_notas_precos(tab):
 
 
 def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, ordem=None, verificar=None, lucro=None,
-                         as_notas=False):
+                         as_notas=False, rodar_n=None):
     """Em cada compra escolhe pela nota de preços desse dia (N primeiros ou nota ≥); só compras ou rodar a carteira
     (vende o que saiu e reparte tudo em partes iguais pelos escolhidos)."""
     import pandas as pd
@@ -14567,6 +14590,16 @@ def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, 
                 nt = ov
             esc = list(nt.sort_values(ascending=False).index[:int(limite)]) if modo == "n" else \
                 list(nt[nt >= (limite.reindex(nt.index) if hasattr(limite, "reindex") else limite)].index)
+            if rodar_n and esc:                         # V275: rodar — só N ações + N ETFs, os menos comprados primeiro
+                n_a_, n_e_, etfs_ = rodar_n
+                fica_ = []
+                for e_, n_ in ((False, n_a_), (True, n_e_)):
+                    grp_ = [t for t in esc if (t in etfs_) == e_]
+                    if n_ and len(grp_) > n_:
+                        grp_.sort(key=lambda t: (inv_t.get(t, 0.0), -float(nt.get(t, 0) or 0)))
+                        grp_ = grp_[:int(n_)]
+                    fica_ += grp_
+                esc = fica_
             for t in esc:
                 vezes[t] = vezes.get(t, 0) + 1
             if not esc and entra:
@@ -15264,6 +15297,11 @@ def simular():
     nota_de = {txt(d.get("ticker")).upper(): _sim_num(d.get("nota")) for d in acoes + etfs if txt(d.get("ticker"))}
     nme = p.get("nota_min_e") if isinstance(p.get("nota_min_e"), (int, float)) else None   # V241: mínimo dos ETFs
     etf_tk = {txt(d.get("ticker")).upper() for d in etfs if txt(d.get("ticker"))}
+    rodar_n_ = None                                       # V275: rodar entre os que passam (C11 ações / C12 ETFs)
+    if txt(p.get("rodar_n")).lower() == "x" and cod not in (5, 10) and (p.get("n_a") or p.get("n_e")):
+        rodar_n_ = (int(p.get("n_a") or 0), int(p.get("n_e") or 0), etf_tk)
+        print(f"   rodar: em cada compra só {rodar_n_[0] or 'todas as'} ações + {rodar_n_[1] or 'todos os'} ETFs "
+              "dos que passam, os menos comprados primeiro")
     lim_tk = lambda t, base: nme if (nme is not None and base is not None and t in etf_tk) else base
     passa = lambda d: (lim_tk(txt(d.get("ticker")).upper(), nmin) is None or (_sim_num(d.get("nota")) is not None and
                        _sim_num(d["nota"]) >= lim_tk(txt(d.get("ticker")).upper(), nmin)))
@@ -15517,7 +15555,8 @@ def simular():
                                                                      niveis_p.reindex(columns=tk) if cod in (10, 12)
                                                                      else None, verificar=dias_v,
                                                                      lucro=p.get("lucro_rodar"),
-                                                                     as_notas=p.get("dist") == DIST_OPC[1])
+                                                                     as_notas=p.get("dist") == DIST_OPC[1],
+                                                                     rodar_n=rodar_n_)
                 vezes.update(vz)
                 vendido.update(vd_)
             else:
@@ -15538,7 +15577,7 @@ def simular():
             tab[list(pesos_ok)], notas_p.reindex(columns=list(pesos_ok)), compras, modo, limite,
             _sim_rodar_cod(p.get("rodar")), nmin,
             niveis_p.reindex(columns=list(pesos_ok)) if cod in (10, 12) else None, dias_v, lucro=p.get("lucro_rodar"),
-            as_notas=p.get("dist") == DIST_OPC[1])
+            as_notas=p.get("dist") == DIST_OPC[1], rodar_n=rodar_n_)
         pesos_ok = {t: 1.0 for t in inv_t}
         unid = {t: unid.get(t, 0.0) for t in pesos_ok}
     else:
