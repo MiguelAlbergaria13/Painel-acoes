@@ -767,7 +767,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V273", "02/12/2026"
+VERSAO, DATA_VERSAO = "V274", "02/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -15254,6 +15254,7 @@ def simular():
     duplo = cod in (7, 8)
     grupos = None
     nmin = p.get("nota_min") if cod in (5, 8, 9, 10, 11, 12) else None   # V209: na 6 o mínimo é a F6
+    nmin_txt = nmin                                       # V274: o número (nmin pode passar a ser uma série)
     so_sem_esp = p.get("esp") == SIM_ESPERA[1]           # V209/V216: «esperar» (também nas opções 1 e 4)
     pa = p.get("pa")
     if isinstance(pa, (int, float)):
@@ -15568,9 +15569,10 @@ def simular():
     if dinamico and esp_cx > 0.01:
         notas.append(f"ATENÇÃO: € {esp_cx:,.2f} ficaram por investir até ao fim (nenhum título voltou a cumprir os "
                      "critérios) — experimenta baixar a nota mínima (C13) ou o nível mínimo (F6)".replace(",", " "))
-    if nmin is not None:
-        notas.append(f"só se compram títulos com nota ≥ {nmin:g} na data da compra" if dinamico else
-                     f"só entram títulos com nota pelos ganhos de hoje ≥ {nmin:g}")
+    if nmin_txt is not None:
+        nt_ = f"{nmin_txt:g}" + (f" (ETFs: {nme:g})" if dinamico and nme is not None and nme != nmin_txt else "")
+        notas.append(f"só se compram títulos com nota ≥ {nt_} na data da compra" if dinamico else
+                     f"só entram títulos com nota pelos ganhos de hoje ≥ {nt_}")
     if ini_ef > ini + pd.Timedelta(days=7):
         notas.append(f"sem cotações antes de {ini_ef:%d/%m/%Y}: a simulação começa aí")
     if dividir and duplo and cod not in (7, 8):
