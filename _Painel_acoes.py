@@ -415,7 +415,7 @@ COLS = _cols + [("moeda_alt", "Moeda alternativa", 6, "txt", "ind"),
                 ("desat", "Não atualizado na última atualização parcial (1)", 5, "geral", "ind"),
                 ("dt_ext", "Atualização extensiva dos dados (data; apagar = atualizar no próximo ▶ ATUALIZAR)", 11, "txt", "ind"),
                 ("dt_res", "Próximos resultados (data)", 11, "txt", "ind")]          # V249
-OCULTAS = ("moeda_alt", "fx_alt", "desat", "lp10", "lp5", "val_sempre", "val10", "val5", "val3", "val1", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "vol1a", "rec_media", "fator_tend", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
+OCULTAS = ("moeda_alt", "fx_alt", "desat", "lp10", "lp5", "val3", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "vol1a", "rec_media", "fator_tend", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
            "compra", "compra_alt", "compra_pct")     # compra razoável (trigger): já não se usa; fica só a compra máxima   # corr: corretora (escondida por agora; os valores ficam)
 # larguras mais estreitas e letra 9 em algumas colunas
 _LARG = {"decisao": 30, "preco_hora": 10, "pont": 7, "etf_acoes": 7, "etf_desc": 24, "etf_comp": 30, "qual": 6, "saude_n": 6,
@@ -473,6 +473,14 @@ _i = [c[0] for c in COLS].index("preco_alt") + 1
 # V221: a seguir ao preço: Nota Global, decisão, Nota pelos Ganhos, rent. ajustada, Nota pelo Negócio/Preço; o resto
 COLS = [c for c in COLS[:_i] if c[0] != "nota_geral"] + [_nglob, _dec] + G_COLS + [_ngc] + G_COLS2 + \
     [c for c in COLS[_i:] if c[0] not in ("decisao", "nota_geral")]
+# V276 (nova abordagem): Rentabilidade (ordena) + «cumpre os mínimos» + as subidas e o fator de tendência à vista
+R_COLS = [("rentab", "Rentabilidade (%/ano: média dos rendimentos mensais ponderada pela meia-vida; ordena)", 10, "pct", "rent"),
+          ("entra", "Cumpre os mínimos (folha Parâmetros)", 7, "txt", "rent")]
+_mov = ["val1", "val5", "val10", "val_sempre", "fator_tend"]
+_movc = [next(c for c in COLS if c[0] == k_) for k_ in _mov]
+_movc = [(k_, h_, 8, f_, "rent") for k_, h_, w_, f_, g_ in _movc]
+_i = [c[0] for c in COLS].index("nota_glob")
+COLS = [c for c in COLS[:_i] if c[0] not in _mov] + R_COLS + _movc + [c for c in COLS[_i:] if c[0] not in _mov]
 G_KEYS = [c[0] for c in G_COLS + G_COLS2]
 CORRETORAS = ["T212", "TRep", "T212+TRep", "TRD212", "IBKR", "TRD212+IBKR"]   # V237: + as da folha Posição
 FONTE9 = {"corr", "qtd", "pcompra", "valor_eur", "lp_eur", "lp_pct", "preco_hora", "sinal", "saude", "lp_txt"}
@@ -548,6 +556,7 @@ AC_L0 = 5   # linha do cabeçalho da folha Acrescentados
 # "Ordenar por" (lista na linha 3 de cada folha): (texto, chave, maior primeiro?)
 REC_ORDEM = {"strong_buy": 0, "buy": 1, "hold": 2, "underperform": 3, "sell": 4, "strong_sell": 5}
 CRITERIOS_ORD = [                                          # V221: Nota Global, Ganhos, Negócio/Preço
+    ("Rentabilidade (maior primeiro; os que cumprem os mínimos)", "rentab", True),   # V276: a nova ordenação
     ("Nota Global (5 → 0)", "nota_glob", True),
     ("Melhor Nota Global com nível de preço igual ou maior a (valor ao lado)", "ngl_npmin", True),
     ("Nota pelos Ganhos (5 → 0)", "g_n5", True),
@@ -581,6 +590,7 @@ CRITERIOS_ORD = [                                          # V221: Nota Global, 
     ("Mais abaixo do máx. da semana", "dist0", False),
 ]
 ORD_ANTIGOS = {"Melhor preço com nota ≥ (valor ao lado)": "Melhor preço com nota igual ou maior a (valor ao lado)",
+               "Nota Global (5 → 0)": "Rentabilidade (maior primeiro; os que cumprem os mínimos)",   # V276
                "Nota por ganhos (maior primeiro)": "Nota Global (5 → 0)",       # nomes antigos da lista «Ordenar por»
                "Nota por ganhos (5 → 0)": "Nota Global (5 → 0)",                  # V221: a ordenação passa à Nota Global
                "Nota global (5 → 0)": "Nota pelo Negócio/Preço (5 → 0)",
@@ -700,6 +710,8 @@ def chave_ordem(criterio):
             if isinstance(nv, (int, float)) and round(nv, 2) >= ORD_MIN["v"] - 1e-9:
                 return (0, -nt, -nv, -p) + desempate(d)
             return (1, -nt, -p) + desempate(d)
+        if k == "rentab":               # V276: primeiro os que cumprem os mínimos, pela Rentabilidade
+            return (txt(d.get("entra")) != "✔", not isinstance(v, (int, float)), -(v if isinstance(v, (int, float)) else 0))
         if k == "det":                  # detidos primeiro; dentro de cada grupo, pela nota geral e pelo desempate
             return (not e_detido(v), -nt, -p) + desempate(d)
         if k in ("det_lp_desc", "det_lp_asc"):   # detidos primeiro, pelo lucro / prejuízo (€); depois os outros
@@ -733,6 +745,8 @@ def cor_cabecalho(grupo):
         return "4B2070"
     if grupo == "ganhos":
         return "375623"
+    if grupo == "rent":                 # V276: Rentabilidade e mínimos
+        return "1F4E78"
     if grupo == "conselho":
         return "C55A11"
     if grupo.startswith("osc"):   # verdes, alternando o tom de período para período
@@ -767,7 +781,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V275", "02/12/2026"
+VERSAO, DATA_VERSAO = "V276", "02/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1745,6 +1759,12 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         folha_otimizar(wb)                            # V263
     except Exception as e:
         print("   aviso: folha Otimização Parâmetros não criada:", e)
+    try:
+        folha_parametros(wb)                          # V276
+        if FOLHA_COMPRA in wb.sheetnames:             # logo a seguir à Compra
+            wb.move_sheet(FOLHA_PAR, offset=wb.sheetnames.index(FOLHA_COMPRA) + 1 - wb.sheetnames.index(FOLHA_PAR))
+    except Exception as e:
+        print("   aviso: folha Parâmetros não criada:", e)
     for nome in ("Acrescentados", FOLHA_OTIM, FOLHA_PESOS):   # no fim (pouco usadas); a otimização em penúltimo
         if nome in wb.sheetnames:
             wb.move_sheet(nome, offset=len(wb.sheetnames) - 1 - wb.sheetnames.index(nome))
@@ -2275,6 +2295,16 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
             ws.column_dimensions[let(j)].hidden = True
     ws.freeze_panes = None                         # V190: sem painéis fixos
     ws.auto_filter.ref = f"A{L0}:{let(len(COLS))}{n}"
+    try:                                           # V276: só os que cumprem os mínimos (e as moedas escolhidas)
+        mo_ = moedas_atuais()["e" if idx == 2 else "a"]
+        ws.auto_filter.add_filter_column(COL["entra"] - 1, ["✔"])
+        if mo_ != MOEDA_OPC[0]:
+            ws.auto_filter.add_filter_column(COL["moeda"] - 1, ["EUR"] if mo_ == MOEDA_OPC[1] else ["EUR", "USD"])
+        for i_, d_ in enumerate(linhas):
+            if txt(d_.get("entra")) != "✔" or not moeda_ok(d_, mo_):
+                ws.row_dimensions[L0 + 1 + i_].hidden = True
+    except Exception as e_:
+        print("   aviso: filtro «Cumpre os mínimos»:", e_)
     ws[f"B{n+2}"] = ("Fonte: Yahoo Finance. Cada título na sua moeda (Londres em pence). "
                      "Preço atual = o mais recente no momento do ▶ ATUALIZAR (fica fixo até à atualização seguinte), "
                      "incluindo a pré-abertura e o pós-fecho dos EUA; a coluna antes dele diz de que sessão e de que hora é. "
@@ -3611,6 +3641,10 @@ def usar_pesos(p, origem=""):
 
 def carregar_pesos(ex=None):
     """Lê as ponderações da folha Ponderações (o que lá estiver é o que conta). Total diferente de 100% -> erro."""
+    try:
+        carregar_par(ex)                              # V276: e os mínimos da folha Parâmetros
+    except BaseException as e_:
+        print("   aviso: folha Parâmetros:", e_)
     lidos = None
     if ex is not None:
         try:
@@ -10127,6 +10161,8 @@ def aplicar_moedas(ex, novo=None):
         vals = None if m[k] == MOEDA_OPC[0] else (["EUR"] if m[k] == MOEDA_OPC[1] else ["EUR", "USD"])
         ops.append({"op": "filtrar_coluna", "folha": idx, "cab": "Moeda", "valores": vals,
                     "r": L0, "nr": MAX_LINHAS + 1, "nc": len(COLS)})
+        ops.append({"op": "filtrar_coluna", "folha": idx, "cab": next(h for k_, h, *_ in COLS if k_ == "entra"),
+                    "valores": ["✔"], "r": L0, "nr": MAX_LINHAS + 1, "nc": len(COLS)})   # V276: só os que cumprem
     try:
         ex.ops(ops)
     except BaseException as e:
@@ -10146,7 +10182,7 @@ def moedas_da_folha(ex, folha):
         return {}
 
 
-COMPRA_PADRAO = {"min_a": 3.5, "min_e": 3.5, "total": 1000.0, "pct_a": 0.6, "so_compra": "x", "detidos": "x", "esperar": "x",
+COMPRA_PADRAO = {"min_a": None, "min_e": None, "total": 1000.0, "pct_a": 0.6, "so_compra": "x", "detidos": "x", "esperar": "x",
                  "dist": "Às notas", "n_a": None, "n_e": None, "rodar": ""}        # V254: só as N melhores (vazio = todas)
 CMP_N_TXT = ("Ações: só as N melhores (vazio = todas)", "ETFs: só os N melhores (vazio = todos)")
 CMP_ROD_TXT = "Rodar (x): os N que tenho menos (não os N melhores)"                                 # V275
@@ -10159,7 +10195,7 @@ CMP_NFIX = 5                    # V163: títulos fixos por grupo (ticker + % do 
 CMP_FIX_L = 13                  # 1.ª linha dos fixos (ações: C nome, D ticker, E %; ETFs: G nome, H ticker, I %)
 CMP_FIX_TK = "Ticker (automático)"   # V164: o nome escolhe-se numa lista; o ticker vem sozinho
 CMP_MAX = 600                   # V258: eram 150
-CMP_CAB = ("Não quero (x)", "Não disponível (x)", "Título", "Ticker", "Tipo", "Nota Global", "Decisão", "Preço de Mercado",
+CMP_CAB = ("Não quero (x)", "Não disponível (x)", "Título", "Ticker", "Tipo", "Rentabilidade (%/ano)", "Decisão", "Preço de Mercado",
            "Compra máxima (ordem limite)", "Compra máxima / atual (%)", "Peso no grupo (%)", "Valor a investir (€)",
            "Nº de ações (aprox.)", "Tenho", "Câmbio para €", "Moeda", "Escala", "Visível", "Fixo", "Fixo: % do grupo")
 # colunas da tabela (letras)
@@ -10185,9 +10221,10 @@ def folha_compra(wb):
     ws["A1"] = "Compra: quanto investir em cada título"
     ws["A1"].font = Font(size=14, bold=True)
     ws["C2"] = ("Escolhe a amarelo e carrega em ▶ CALCULAR COMPRA (só lê as folhas Ações e ETFs, não as muda). Entram "
-                "os títulos com Nota Global (Negócio/Preço + Ganhos) igual ou maior ao mínimo de cada grupo (e, com x, "
-                "só os que têm decisão de compra: o sinal ≥ 3). O valor de cada grupo divide-se pelos títulos em proporção "
-                "da Nota Global (nota 4 recebe o dobro de nota 2). \"Compra máxima\" é o preço até onde vale a pena comprar (ordem limite), "
+                "os títulos que cumprem os mínimos da folha Parâmetros (1, 5 e 10 anos, desde sempre, fator de tendência), "
+                "com Rentabilidade positiva e igual ou maior à de D4 / D5 (vazio = sem mínimo) (e, com x, "
+                "só os que têm decisão de compra: o sinal ≥ 3). O valor de cada grupo divide-se pelos títulos em partes "
+                "iguais ou em proporção da Rentabilidade (H7: 20%/ano recebe o dobro de 10%/ano). \"Compra máxima\" é o preço até onde vale a pena comprar (ordem limite), "
                 "das folhas Ações/ETFs; os preços estão na moeda de cada título. Nº de ações = valor ÷ preço atual em "
                 "euros (aproximado). Para tirar um título, põe x na coluna A («Não quero») ou B («Não disponível», p. "
                 "ex. a corretora não o tem): fica riscado, com 0 €, e os valores dos outros do mesmo grupo recalculam-se "
@@ -10199,7 +10236,7 @@ def folha_compra(wb):
                 "FIXOS (linhas 13-17): até 5 ações e 5 ETFs que entram sempre (mesmo sem cumprir os critérios), com a % "
                 "escrita do valor do seu grupo (ex.: 60% dos ETFs no S&P 500); o resto do grupo divide-se pela Nota Global "
                 "pelos outros. Escolhe o nome na lista (pela ordem das folhas Ações / ETFs): o ticker aparece sozinho. "
-                "H4 / H5: só as N ações / os N ETFs com melhor Nota Global entre os que cumprem a nota mínima (vazio = "
+                "H4 / H5: só as N ações / os N ETFs com melhor Rentabilidade entre os que cumprem os mínimos (vazio = "
                 "todos; os com x e os «esperar» que ficam de fora não contam para o N; os fixos são à parte).")
     ws["C2"].alignment = Alignment(wrap_text=True, vertical="top")
     ws["C2"].font = Font(italic=True, size=9, color="595959")
@@ -10207,8 +10244,9 @@ def folha_compra(wb):
     ws.row_dimensions[2].height = 100
     amarelo = PatternFill("solid", fgColor="FFF2CC")
     borda = Border(*(Side(style="thin", color="BFBFBF"),) * 4)
-    entradas = (("C4", "Ações: Nota Global igual ou maior a", "D4", p["min_a"], "0.00"),
-                ("C5", "ETFs: Nota Global igual ou maior a", "D5", p["min_e"], "0.00"),
+    _pc = lambda v: (v / 100 if isinstance(v, (int, float)) and abs(v) > 1.5 else v)   # V276: em %
+    entradas = (("C4", "Ações: Rentabilidade igual ou maior a (%/ano)", "D4", _pc(p["min_a"]), "0.0%"),
+                ("C5", "ETFs: Rentabilidade igual ou maior a (%/ano)", "D5", _pc(p["min_e"]), "0.0%"),
                 ("C6", "Valor total a investir (€)", "D6", p["total"], '#,##0.00 "€"'),
                 ("C7", "Distribuição por % (em ações)", "D7", p["pct_a"], "0%"),
                 ("C8", "Só com decisão de compra (sinal ≥ 3) (x)", "D8", p["so_compra"], "@"),
@@ -10347,7 +10385,7 @@ def folha_compra(wb):
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
         c.alignment, c.border = Alignment(horizontal="center", vertical="center", wrap_text=True), borda
     ws.row_dimensions[CMP_L0 - 1].height = 60
-    fmts = {CNT: "0.00", CPR: "#,##0.00", CMX: "#,##0.00", CMXP: "0.0%", CPS: "0.0%", CVL: '#,##0.00 "€"', CNA: "#,##0.00"}
+    fmts = {CNT: "0.0%", CPR: "#,##0.00", CMX: "#,##0.00", CMXP: "0.0%", CPS: "0.0%", CVL: '#,##0.00 "€"', CNA: "#,##0.00"}
     for r in range(CMP_L0, CMP_L0 + CMP_MAX):
         for col, fm in fmts.items():
             ws[f"{col}{r}"].number_format = fm
@@ -10380,13 +10418,16 @@ def folha_compra(wb):
         stopIfTrue=True))
     for col_, cond_ in ((CNT, f'AND(ISNUMBER(${CNT}{a0}),${CNT}{a0}>={{lim}})'),
                         (CDC, f'AND(${CDC}{a0}<>"",ISNUMBER(${CNT}{a0}),${CNT}{a0}>={{lim}})')):
-        if col_ == CDC:
+        if col_ == CDC or col_ == CNT:                # V276: a Rentabilidade tem uma escala de cor (abaixo)
             continue                                  # a decisão tem as suas regras mais abaixo
         for i_, cor in enumerate(("63BE7B", "A9D18E", "E2EFDA", "F4B183", "FFEB9C", "F8696B")):
             la_, le_ = (lims_ger(False) + (2.25, 1.5, -99))[i_], (lims_ger(True) + (2.25, 1.5, -99))[i_]
             lim = f'IF(${CTP}{a0}="ETF",{le_},{la_})' if la_ != le_ else la_   # V226: verde-escuro por tipo
             ws.conditional_formatting.add(f"{col_}{a0}:{col_}{an}", FR(
                 formula=[cond_.format(lim=lim)], fill=PatternFill("solid", bgColor=cor), stopIfTrue=True))
+    from openpyxl.formatting.rule import ColorScaleRule as CSR_
+    ws.conditional_formatting.add(f"{CNT}{a0}:{CNT}{an}", CSR_(start_type="num", start_value=0, start_color="FFFFFF",
+                                                               end_type="max", end_color="63BE7B"))   # V276
     ws.conditional_formatting.add(f"{CT}{a0}:{CTEM}{an}", FR(
         formula=[f'AND(${CTK}{a0}="",OR(${CT}{a0}="Total ações",${CT}{a0}="Total ETFs",LEFT(${CT}{a0},15)="Lista de espera"))'],
         font=Font(bold=True),                         # V253: só as linhas de total (a TotalEnergies ficava como um total)
@@ -10467,8 +10508,8 @@ def calcular_compra():
     for k, v in zip(("min_a", "min_e", "total", "pct_a"), vals[:4]):
         x = _num_ou(v)
         if x is not None:
-            p[k] = x
-        elif k == "pct_a":                         # V236: vazio = sem divisão
+            p[k] = x / 100 if k in ("min_a", "min_e") and abs(x) > 1.5 else x   # V276: Rentabilidade em %
+        elif k in ("pct_a", "min_a", "min_e"):     # V236: vazio = sem divisão; V276: sem mínimo
             p[k] = None
     if isinstance(p["pct_a"], (int, float)) and p["pct_a"] > 1:
         p["pct_a"] /= 100
@@ -10599,12 +10640,11 @@ def calcular_compra():
         for d in grupo:
             if txt(d.get("ticker")).upper() in tk_fix:
                 continue
-            ng = d.get("nota_glob") if isinstance(d.get("nota_glob"), (int, float)) else nota_glob(d)   # V221
+            rentab_calc(d)                                     # V276: Rentabilidade e mínimos (folha Parâmetros)
+            ng = d.get("rentab")
             dc_ = txt(d.get("decisao"))
-            if not isinstance(ng, (int, float)) or round(ng, 2) < mn - 1e-9:
-                continue
-            nm_ = float(PESOS.get("neg_min", 0.0) or 0.0)                   # V272: Negócio/Preço mínimo
-            if nm_ > 0 and isinstance(d.get("nota_geral"), (int, float)) and d["nota_geral"] < nm_ - 1e-9:
+            if txt(d.get("entra")) != "✔" or not isinstance(ng, (int, float)) or ng <= 0 or \
+                    (mn is not None and ng < mn - 1e-12):
                 continue
             if p["so_compra"] and not dc_.startswith("Compra"):
                 continue
@@ -10634,12 +10674,13 @@ def calcular_compra():
         val_g = "IF(ISNUMBER($D$7),$D$6*$D$7,$D$6)" if nome_g == "Ações" else "IF(ISNUMBER($D$7),$D$6*(1-$D$7),$D$6)"
         if not esc and not fixos:
             avisos.append(f"{nome_g}: nenhum título cumpre os critérios; os € {valor:,.2f} ficam por investir "
-                          "(baixa a nota mínima ou tira o x de «só com decisão de compra».)".replace(",", " "))
+                          "(baixa os mínimos da folha Parâmetros / D4-D5 ou tira o x de «só com decisão de compra».)"
+                          .replace(",", " "))
             continue
         soma_fx = f'IF(ISNUMBER($D$7),SUMIFS({R(CFIXP)},{R(CTP)},"{tipo}"),SUM({R(CFIXP)}))'   # V236: sem % = todos
         for d, lin_pct in fixos:                  # V163: fixos primeiro (a % da folha, em proporção se passar de 100%)
             r_ = CMP_L0 + len(linhas)
-            ng = d.get("nota_glob") if isinstance(d.get("nota_glob"), (int, float)) else nota_glob(d)   # V221
+            ng = rentab_calc(d).get("rentab")                  # V276
             pr = d.get("preco")
             fx = 1.0 if txt(d.get("moeda")) == "EUR" else (d.get("fx_alt") if txt(d.get("moeda_alt")) == "EUR" else None)
             tk = txt(d.get("ticker"))
@@ -10647,7 +10688,7 @@ def calcular_compra():
             tem = e_detido(d.get("det")) or bool(d.get("qtd"))
             linhas.append(["x" if tk.upper() in excluir else "", "x" if tk.upper() in indisp else "",
                            f"📌 {txt(d.get('nome')) or tk} (fixo)", tk, tipo,
-                           round(ng, 2) if isinstance(ng, (int, float)) else None,
+                           round(ng, 4) if isinstance(ng, (int, float)) else None,
                            "Compra (fixo" + (f"; no painel: {txt(d.get('decisao')).replace(': esperar', ', esperar')})"
                                              if txt(d.get("decisao")) and not txt(d.get("decisao")).startswith("Compra")
                                              else ")"),   # V205: os fixos são sempre compra (ordem ao preço atual
@@ -10676,7 +10717,7 @@ def calcular_compra():
                     f'IF({CMP_IGUAL},{den_f("COUNTIFS", False)},{den_f("SUMIFS", False)}))')
             peso = (f'=IF(OR({fora},${CVIS}{r_}=0),0,IFERROR(IF({CMP_IGUAL},1,${CNT}{r_})/{den_},0)*MAX(0,1-{soma_fx}))')   # escondido = 0; V163: menos os fixos
             linhas.append(["x" if tk.upper() in excluir else "", "x" if tk.upper() in indisp else "",
-                           txt(d.get("nome")) or tk, tk, tipo, round(ng, 2), txt(d.get("decisao")), pr, d.get("teto"),
+                           txt(d.get("nome")) or tk, tk, tipo, round(ng, 4), txt(d.get("decisao")), pr, d.get("teto"),
                            d.get("teto_pct"), peso, f"={CPS}{r_}*{val_g}",
                            f'=IF(AND(ISNUMBER({CPR}{r_}),ISNUMBER({CFX}{r_}),{CPR}{r_}>0,{CVL}{r_}>0),'
                            f'{CVL}{r_}/({CPR}{r_}*{CFX}{r_}),"")',
@@ -13213,11 +13254,121 @@ def nota_glob(d):
 
 
 def nglob_todos(*listas):
-    """V221: calcula a Nota Global de todos os títulos (antes de ordenar / escrever); V223: e a decisão integrada."""
+    """V221: calcula a Nota Global de todos os títulos (antes de ordenar / escrever); V223: e a decisão integrada.
+    V276: e a Rentabilidade e o «cumpre os mínimos» (folha Parâmetros)."""
     for lst in listas:
         for d in lst or []:
             d["nota_glob"] = nota_glob(d)
             d["decisao"] = decisao_integrada(d)
+            rentab_calc(d)
+
+
+# ---------------------------------------------------------------- V276: nova abordagem (Rentabilidade + mínimos)
+FOLHA_PAR = "Parâmetros"
+FICH_PAR = os.path.join(PASTA_AUX, BASE + "_parametros.json")
+PAR_LINHAS = [("m1", "val1", "Subida em 1 ano: mínimo (%)", True),
+              ("m5", "val5", "Subida média por ano em 5 anos: mínimo (%/ano)", True),
+              ("m10", "val10", "Subida média por ano em 10 anos: mínimo (%/ano)", True),
+              ("ms", "val_sempre", "Subida média por ano desde sempre: mínimo (%/ano)", True),
+              ("mt", "fator_tend", "Fator de tendência: mínimo (1 = neutro)", False)]
+PAR_PADRAO = {"a": {"m1": 0.0, "m5": 0.05, "m10": 0.05, "ms": 0.05, "mt": None},
+              "e": {"m1": 0.0, "m5": 0.04, "m10": 0.04, "ms": 0.04, "mt": None}, "x_tend": ""}
+PAR = json.loads(json.dumps(PAR_PADRAO))
+PAR_TEND_TXT = "Rentabilidade × fator de tendência (x)"
+
+
+def _par_carregar_json():
+    g = _ler_json(FICH_PAR, {})
+    for t in ("a", "e"):
+        PAR[t].update({k: v for k, v in (g.get(t) or {}).items() if k in PAR_PADRAO[t]})
+    if "x_tend" in g:
+        PAR["x_tend"] = g.get("x_tend") or ""
+
+
+def carregar_par(ex=None):
+    """V276: lê os mínimos da folha Parâmetros (vazio = sem mínimo) e guarda-os; sem a folha, ficam os guardados."""
+    _par_carregar_json()
+    if ex is None:
+        return
+    try:
+        r = ex.ops([{"op": "ler", "folha": FOLHA_PAR, "rng": "B5:D11"}])[0]
+    except BaseException:
+        return
+    lidos = False
+    for lin in r:
+        nome_ = txt(lin[0])
+        for k, _, rot, pct in PAR_LINHAS:
+            if nome_ == rot:
+                lidos = True
+                for t, v in (("a", lin[1]), ("e", lin[2])):
+                    x = _num_ou(v)
+                    if x is not None and pct and abs(x) > 1.5:      # escrito em % (10 = 10%)
+                        x /= 100
+                    PAR[t][k] = x
+        if nome_ == PAR_TEND_TXT:
+            PAR["x_tend"] = "x" if txt(lin[1]).lower() == "x" else ""
+    if lidos:
+        _gravar_json(FICH_PAR, PAR)
+
+
+def rentab_calc(d):
+    """V276: Rentabilidade = rent. ponderada mensal pela meia-vida (sem fatores) [× fator de tendência]; e «entra»."""
+    num = lambda k: d.get(k) if isinstance(d.get(k), (int, float)) else None
+    b, f = num("g_nota"), num("fator_tend")
+    if b is not None and PAR.get("x_tend") and f is not None and f > 0:
+        b = b * f if b >= 0 else b / f
+    d["rentab"] = b
+    t = "e" if txt(d.get("tipo")) == "ETF" else "a"
+    ok = b is not None
+    for k, campo, _, _ in PAR_LINHAS:
+        mn, v = PAR[t].get(k), num(campo)
+        if ok and mn is not None and v is not None and v < mn - 1e-12:
+            ok = False
+    d["entra"] = "✔" if ok else "✘"
+    return d
+
+
+def folha_parametros(wb):
+    """V276: folha Parâmetros (os mínimos para entrar e a Rentabilidade)."""
+    _par_carregar_json()
+    ws = wb[FOLHA_PAR] if FOLHA_PAR in wb.sheetnames else wb.create_sheet(FOLHA_PAR)
+    ws.sheet_properties.tabColor = "1F4E78"
+    ws["B2"] = "Parâmetros: que títulos entram e como se ordenam"
+    ws["B2"].font = Font(bold=True, size=14, color="1F4E78")
+    for c_, t_ in (("B4", "Critério"), ("C4", "Ações"), ("D4", "ETFs"), ("E4", "Explicação")):
+        ws[c_] = t_
+        ws[c_].font, ws[c_].fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E78")
+        ws[c_].alignment = Alignment(horizontal="center")
+    expl = {"m1": "Valorização do último ano (folhas Ações / ETFs, coluna «Valorização em 1 ano»).",
+            "m5": "Reta das cotações mensais dos últimos 5 anos (subida média por ano).",
+            "m10": "Reta dos últimos 10 anos. Sem 10 anos de histórico, este critério não conta.",
+            "ms": "Reta de todo o histórico (mín. 3 anos).",
+            "mt": "Inclinação e regularidade do último ano e dos 6 meses (acima de 1 = a subir bem; abaixo = a cair)."}
+    amarelo_ = PatternFill("solid", fgColor="FFF2CC")
+    for i, (k, _, rot, pct) in enumerate(PAR_LINHAS):
+        r_ = 5 + i
+        ws.cell(r_, 2, rot).font = Font(bold=True)
+        for j, t in ((3, "a"), (4, "e")):
+            c = ws.cell(r_, j, PAR[t].get(k))
+            c.fill, c.number_format = amarelo_, "0.0%" if pct else "0.00"
+            c.alignment = Alignment(horizontal="center")
+        ws.cell(r_, 5, expl[k]).font = Font(size=9, color="595959")
+    ws.cell(11, 2, PAR_TEND_TXT).font = Font(bold=True)
+    c = ws.cell(11, 3, PAR.get("x_tend") or None)
+    c.fill, c.alignment = amarelo_, Alignment(horizontal="center")
+    ws.cell(11, 5, "Com x, a Rentabilidade (que ordena) é multiplicada pelo fator de tendência. Vazio = só a "
+                   "rentabilidade.").font = Font(size=9, color="595959")
+    ws["B13"] = ("Vazio = sem mínimo. Um critério sem dados (p. ex. 10 anos num título com 6) não conta. Os títulos que "
+                 "não cumprem ficam escondidos nas folhas Ações / ETFs (filtro na coluna «Cumpre os mínimos») e nunca "
+                 "se compram. A RENTABILIDADE é a média dos rendimentos mensais, cada mês com metade do peso do mês "
+                 "«meia-vida» anos mais recente: a meia-vida e a extensão estão nos parâmetros dos Ganhos, no topo das "
+                 "folhas Ações / ETFs. Depois de mudar: ↻ RECALCULAR NOTAS DOS GANHOS (ou ▶ ATUALIZAR).")
+    ws["B13"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws["B13"].font = Font(size=9)
+    ws.merge_cells("B13:E16")
+    ws.column_dimensions["B"].width, ws.column_dimensions["C"].width = 52, 11
+    ws.column_dimensions["D"].width, ws.column_dimensions["E"].width = 11, 95
+    return ws
 
 
 MARCA_INT = " · integrada"
