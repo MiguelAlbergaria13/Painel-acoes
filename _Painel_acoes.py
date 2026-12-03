@@ -795,7 +795,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V289", "03/12/2026"
+VERSAO, DATA_VERSAO = "V291", "03/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2433,7 +2433,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L8", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L9", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -11166,8 +11166,9 @@ def calcular_historico():
     except Exception as e:
         print(f"   SEC: {e}")
     print(f"   a calcular a decisão do painel em {len(dias)} pontos (um a cada {passo} dias de bolsa) ({len(sec)} com relatórios da SEC / ESEF) ...")
-    dec = {}
-    notas_h = _sim_notas_painel(loc_todos, tipos, dias, sec, None, dec)
+    dec, met_h = {}, {}
+    notas_h = _sim_notas_painel(loc_todos, tipos, dias, sec, None, dec, None, met_h)   # V290: + métricas (critérios)
+    rn_h = {}                                      # V290: a Rentabilidade em cada ponto (critérios)
     g5 = {}                                        # V206: a nota pelos ganhos em cada ponto (numa grelha de até 40
     todos_nm = {}                                  # datas; entre elas fica a do ponto anterior)
     for d_ in todas.values():
@@ -11181,10 +11182,43 @@ def calcular_historico():
         grupo += [d for t, d in zip(tks, linhas) if t in meus and all(t != txt(x.get("ticker")).upper() for x in grupo)]
         print(f"   a calcular a nota pelos ganhos ({'ETFs' if etf_ else 'ações'}) em {len(grelha)} datas ...")
         gd = g_notas_datas(grupo, todos_nm, etf_, grelha)
+        print(f"   a calcular a Rentabilidade ({'ETFs' if etf_ else 'ações'}) em {len(grelha)} datas (critérios) ...")
+        gr_ = g_notas_datas(grupo, todos_nm, etf_, grelha, campo="g_nota")
         for i, dia in enumerate(dias):
             ant_ = [x for x in grelha if x <= dia and x in gd]
+            ar_ = [x for x in grelha if x <= dia and x in gr_]
             for t in meus:
                 g5[(dia, t)] = gd[ant_[-1]].get(t) if ant_ else None
+                rn_h[(dia, t)] = gr_[ar_[-1]].get(t) if ar_ else None
+    ims_h = {campo: SIM_MET.index(campo) for campo in SIM_MET}
+
+    def cumpre_h(dia, t, gl_):                     # V290: cumpria os critérios da folha Critérios nessa data?
+        if dia == dias[-1] and txt((todas.get(t) or {}).get("entra")):
+            return txt(todas[t]["entra"]).startswith("✔")          # hoje: o que está na folha
+        r_ = rn_h.get((dia, t))
+        if not isinstance(r_, (int, float)):
+            return True                            # sem dados: não conta (como nas folhas)
+        m_ = met_h.get((dia, t)) or []
+        ft_ = m_[ims_h["fator_tend"]] if len(m_) > ims_h["fator_tend"] else None
+        if PAR.get("x_tend") and isinstance(ft_, (int, float)) and ft_ > 0:
+            r_ = r_ * ft_ if r_ >= 0 else r_ / ft_
+        if r_ <= 0:
+            return False
+        tp_ = "e" if tipos.get(t) == "ETF" else "a"
+        for k_, campo, _, _ in PAR_LINHAS:
+            mn_ = PAR[tp_].get(k_)
+            cp_ = PAR_CAMPO_E.get(k_, campo) if tp_ == "e" else campo
+            if k_ == "mr":
+                v_ = r_
+            elif k_ == "mg":
+                v_ = gl_
+            else:
+                v_ = m_[ims_h[cp_]] if cp_ in ims_h and len(m_) > ims_h[cp_] else None
+            if mn_ is not None and isinstance(v_, (int, float)) and \
+                    ((v_ > mn_ + 1e-12) if k_ in PAR_MAX else (v_ < mn_ - 1e-12)):
+                return False
+        return True
+    n_nc = {}
     n_ac = _acertar_datas(dec, notas_h, g5, dias, {t: d for t, d in zip(tks, linhas) if t in cols})   # V231
     print(f"   notas de cada data acertadas pelas de hoje do painel ({n_ac} títulos)")
     for t, d in zip(tks, linhas):                  # último ponto: a nota pelos ganhos da tabela
@@ -11245,6 +11279,10 @@ def calcular_historico():
                 n_in = sobe.index(c_in) if c_in != "manter" else -1
                 if n_g5 > n_in:
                     c_in = sobe[n_in + 1]
+            if not cumpre_h(dia, t, gl_):              # V290: não cumpria os critérios: nunca «compra» (fica Manter)
+                n_nc[t] = n_nc.get(t, 0) + 1
+                c_in, c_gl, c_g5, c_ng = [("manter" if c_ in ("forte", "media", "compra", "esperar") else c_)
+                                          for c_ in (c_in, c_gl, c_g5, c_ng)]
             for la, (lado, _) in enumerate(HIS_LADOS):
                 c = (c_in if lado == "integrada" else c_gl if lado == "global" else c_g5 if lado == "ganhos" else c_ng)
                 if la == 0:
@@ -11274,7 +11312,7 @@ def calcular_historico():
         r_ = resumo.get(t, [])
         if len(r_) >= 8:
             print(f"   {t:10} esperar {r_[1]:3d} · forte {r_[2]:3d} · média {r_[3]:3d} · compra {r_[4]:3d} · "
-                  f"manter {r_[5]:3d} · venda {r_[6]:3d}")
+                  f"manter {r_[5]:3d} · venda {r_[6]:3d} · não cumpria os critérios em {n_nc.get(t, 0)} pontos (→ Manter)")
     if falta:
         print("   sem cotações:", ", ".join(falta))
 
@@ -11589,11 +11627,11 @@ def folha_simulador(wb):
     from openpyxl.styles.numbers import NumberFormat as NF_
     ws.conditional_formatting.add("F6", Rl_(type="expression", formula=[f"OR({cod_f}=3,{cod_f}=6,{cod_f}=11,{cod_f}=12)"],
                                             dxf=DS_(numFmt=NF_(numFmtId=290, formatCode="0.00"))))   # V228: nota / nível 2 casas
-    usa = {"F6": (2, 3, 5, 6, 9, 10, 11, 12), "C7:D7": (1, 2, 3, 5, 6, 9, 11), "C10:D10": (5, 6, 8, 10, 12),
-           "C11:D11": (7, 8), "F11": (7, 8), "C12:D12": (7, 8), "F12": (7, 8), "C13:D13": (5, 8, 9, 10, 11, 12),
-           "F7": (2, 3, 5, 6, 9, 11), "F9": (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12),
-           "F10": (2, 3, 5, 6, 7, 8, 9, 10, 11, 12), "F13": (5, 6, 8, 10, 12),
-           "F5": (1, 2, 3, 4, 5, 6, 9, 10, 11, 12),
+    usa = {"F6": (2, 3, 5, 6, 9, 10, 11, 12), "C7:D7": (0, 1, 2, 3, 5, 6, 9, 11), "C10:D10": (0, 5, 6, 8, 10, 12),
+           "C11:D11": (0, 7, 8), "F11": (0, 7, 8), "C12:D12": (0, 7, 8), "F12": (0, 7, 8), "C13:D13": (5, 8, 9, 10, 11, 12),
+           "F7": (0, 2, 3, 5, 6, 9, 11), "F9": (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12),
+           "F10": (2, 3, 5, 6, 7, 8, 9, 10, 11, 12), "F13": (0, 5, 6, 8, 10, 12),
+           "F5": (0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12),
            f"B{SIM_LIN_CART}:C{SIM_LIN_CART + SIM_MAX_CART - 1}": (4,)}
     for rng_, cods in usa.items():                       # não conta para a escolha feita em «Comprar» -> cinzento
         f_ = "NOT(OR(" + ",".join(f"{cod_f}={c}" for c in cods) + "))"
@@ -11606,7 +11644,8 @@ def folha_simulador(wb):
                  "disto na data da compra; opções 9 e 11: só entram os de nota de hoje ≥ isto; vazio = sem mínimo. Na 3 e "
                  "na 6 a nota mínima é a F6 · F13: lucro do título (valor / o que custou − 1) a partir do qual se roda)")
     ws["G13"].font = Font(italic=True, size=9, color="808080")
-    ws["G11"] = ("(só em «N primeiras ações + N primeiros ETFs»: cada reforço põe estes valores em cada parte, na "
+    ws["G11"] = ("(opção 0: N vazio = todos os que cumprem os critérios; F11/F12 vazios = o reforço F5 dividido pela "
+                 "F7 (ou a meio) · opções 0, 7, 8: cada reforço põe estes valores em cada parte, na "
                  "periodicidade escolhida; o investimento inicial reparte-se na mesma proporção)")
     ws["G11"].font = Font(italic=True, size=9, color="808080")
     ws["G9"].font = Font(italic=True, size=9, color="808080")
