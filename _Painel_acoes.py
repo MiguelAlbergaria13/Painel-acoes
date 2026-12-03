@@ -636,25 +636,29 @@ def ler_sel(v):
         return SELECOES[1]
     if t == SELECOES[2]:
         return t
-    m = re.search(r"(\d+[.,]?\d*)", t)
-    if m:                                  # "NG ≥ 2,5" de versões anteriores, ou só o número
-        return f"NG ≥ {float(m.group(1).replace(',', '.')):.2f}".rstrip("0").rstrip(".")
+    if t.lower().startswith("ng") or t == "NG ≥ (valor ao lado)":   # V287: a «NG ≥» antiga passa a «Tudo»
+        return SELECOES[0]
+    m = re.search(r"(-?\d+[.,]?\d*)", t)
+    if m and t.lower().startswith("rent"):  # V287: «Rent ≥ 0.15» (guardado)
+        return f"Rent ≥ {float(m.group(1).replace(',', '.')):.4f}".rstrip("0").rstrip(".")
     return None
 
 
 def ler_sel_valor(sel, valor):
-    """'NG ≥ (valor ao lado)' + o número em G3 -> 'NG ≥ 3.2' (None se faltar o número)."""
+    """V287: 'Rentabilidade ≥ (valor ao lado)' + o número em G3 (15 ou 15% = 0,15) -> 'Rent ≥ 0.15'."""
     if sel != SELECOES[2]:
         return sel
     try:
-        v = float(str(valor).replace(",", ".").strip())
+        v = float(str(valor).replace("%", "").replace(",", ".").strip())
     except (TypeError, ValueError):
-        print(f"Escolheste 'NG ≥' mas falta o valor em {C_SEL_V}: atualiza-se tudo.")
+        print(f"Escolheste 'Rentabilidade ≥' mas falta o valor em {C_SEL_V}: atualiza-se tudo.")
         return None
-    return f"NG ≥ {v:.2f}".rstrip("0").rstrip(".")
+    if abs(v) > 1.5:
+        v /= 100
+    return f"Rent ≥ {v:.4f}".rstrip("0").rstrip(".")
 
 
-SELECOES = ["Tudo", "Assinalados (coluna A)", "NG ≥ (valor ao lado)"]
+SELECOES = ["Tudo", "Assinalados (coluna A)", "Rentabilidade ≥ (valor ao lado)"]   # V287: era «NG ≥»
 C_SEL_V = "G3"        # valor da nota geral mínima (com "NG ≥")
 MARGEM_200 = 0.03     # regra da média de 200 dias: sai quando o fecho fica 3% abaixo dela; volta a entrar quando fecha acima
 
@@ -791,7 +795,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V286", "03/12/2026"
+VERSAO, DATA_VERSAO = "V287", "03/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1927,7 +1931,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws[C_UTIL].font = Font(bold=True, color="7030A0")
     ws[C_UTIL].alignment = Alignment(vertical="center")
     ws["E2"] = ("Coluna A: x nos títulos a atualizar (com \"Assinalados\" na lista ao lado do ▶ ATUALIZAR, "
-                "ou \"NG ≥\" com a nota mínima escrita ao lado; as linhas não atualizadas ficam a rosa até serem atualizadas ou até um \"Tudo\"). Coluna B: x nos títulos que "
+                "ou \"Rentabilidade ≥\" com o mínimo em % escrito ao lado; as linhas não atualizadas ficam a rosa até serem atualizadas ou até um \"Tudo\"). Coluna B: x nos títulos que "
                 "tens; colunas C e D: nº de ações e preço médio de compra por ação (na moeda da cotação) -> valor detido e "
                 "lucro/prejuízo, também na página do telemóvel e na folha Carteira. \"Situação em\": cada folha tem a sua data "
                 "(Atual ou uma data passada, escrita em qualquer formato). Só são atualizados os títulos que estão nas linhas "
@@ -1955,8 +1959,10 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
           f"{PROTOCOLO}://atualizar/{'acoes' if ranking else 'etfs'}", "00A050", "006E37", 11)
     sel0 = (estado or {}).get("sel" + ("" if ranking else "_e")) or SELECOES[0]
     val0 = None
-    if sel0.startswith("NG ≥ ") and sel0 != SELECOES[2]:
+    if sel0.startswith("Rent ≥ "):                      # V287
         val0, sel0 = float(sel0.split("≥")[1]), SELECOES[2]
+    elif sel0 not in SELECOES:                          # «NG ≥ x» das versões anteriores
+        sel0 = SELECOES[0]
     campo("E3:F3", sel0)
     lista_val(C_SEL, SELECOES)
     lc = get_column_letter(COL["corr"])                 # corretora: lista (em branco / T212 / TRep / T212+TRep)
@@ -1968,10 +1974,10 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws[C_SEL_V] = val0
     ws[C_SEL_V].fill, ws[C_SEL_V].border = amarelo, borda
     ws[C_SEL_V].font = Font(bold=True, size=9)
-    ws[C_SEL_V].number_format = "0.0#"
+    ws[C_SEL_V].number_format = "0.0%"
     ws[C_SEL_V].alignment = Alignment(horizontal="center", vertical="center")
-    dvn = DataValidation(type="decimal", operator="between", formula1="0", formula2="5", allow_blank=True)
-    dvn.error, dvn.errorTitle = "Nota geral de 0 a 5 (ex.: 3,2).", "Valor inválido"
+    dvn = DataValidation(type="decimal", operator="between", formula1="-1", formula2="100", allow_blank=True)
+    dvn.error, dvn.errorTitle = "Rentabilidade mínima em % (ex.: 15%).", "Valor inválido"
     ws.add_data_validation(dvn)
     dvn.add(C_SEL_V)
     ws["H3"] = "Ordenar por:"
@@ -2032,7 +2038,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws[C_DATAREF].alignment = Alignment(horizontal="center", vertical="center")
     from openpyxl.formatting.rule import FormulaRule as _FR      # valores que só contam com uma escolha: cinzento
     _cz, _fz = PatternFill("solid", bgColor="808080"), Font(color="BFBFBF")
-    for cel_, f_ in ((C_SEL_V, f'LEFT(${C_SEL[0]}${C_SEL[1:]},2)<>"NG"'),
+    for cel_, f_ in ((C_SEL_V, f'LEFT(${C_SEL[0]}${C_SEL[1:]},4)<>"Rent"'),
                      (C_ORD_MIN, "AND(" + ",".join(f'${C_ORD[0]}${C_ORD[1:]}<>"{c_[0]}"' for c_ in CRITERIOS_ORD if c_[1] in ORD_COM_MIN) + ")"),
                      (C_DATAREF, f'${C_REF[0]}${C_REF[1:]}<>"Data (escrever ao lado)"'),
                      (C_LPMIN, f"LOWER(TRIM('{FOLHA_PESOS}'!$E$38))=\"x\"")):     # G4 não conta com o fator
@@ -9619,8 +9625,9 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                 if not ls:
                     print(f"{'Ações' if idx == 1 else 'ETFs'}: 'Assinalados' mas nenhum x na coluna A: não se atualiza nenhum título.")
             else:
-                lim = float(sel.split("≥")[1].strip().replace(",", "."))
-                ls = [d for d in ant[idx] if isinstance(d.get("nota"), (int, float)) and d["nota"] >= lim]
+                lim = float(sel.split("≥")[1].strip().replace(",", "."))      # V287: Rentabilidade ≥ x
+                ls = [d for d in ant[idx] if isinstance(rentab_calc(dict(d)).get("rentab"), (int, float))
+                      and rentab_calc(dict(d))["rentab"] >= lim - 1e-12]
             print(f"{'Ações' if idx == 1 else 'ETFs'}: atualização parcial ({sel}): {len(ls)} de {len(ant[idx])} títulos.")
             return {txt(d.get("nome")) for d in ls} | {txt(d.get("ticker")).upper() for d in ls}
         esc_a = escolhidos(1, estado.get("sel")) if so in (None, "acoes") and servidor is None else None
@@ -10689,6 +10696,22 @@ def calcular_compra():
     ultima = get_column_letter(len(COLS))
     r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for idx in (1, 2)])
     acoes, etfs = (list(linhas_por_cabecalho(tab, i)) for i, tab in zip((1, 2), r))
+    try:                                          # V287: os critérios ATUAIS da folha Critérios (faltava: ficavam os
+        carregar_par(ex)                          # de por omissão / os da última leitura)
+    except BaseException as e_:
+        print("   aviso: folha Critérios:", e_)
+    for d in etfs:                                # V287: os ETFs com os critérios dos ETFs
+        if not txt(d.get("tipo")):
+            d["tipo"] = "ETF"
+    for d in acoes:
+        if not txt(d.get("tipo")):
+            d["tipo"] = "Ação"
+    ok_par = [f"{nm_}: " + ", ".join(f"{rot.split(':')[0]} {'≤' if k in PAR_MAX else '≥'} "
+                                     f"{(f'{v:.0%}' if pct else f'{v:g}')}"
+                                     for k, _, rot, pct in PAR_LINHAS
+                                     for v in [PAR[t_].get(k)] if v is not None) or f"{nm_}: sem mínimos"
+              for nm_, t_ in (("Ações", "a"), ("ETFs", "e"))]
+    print("   critérios (folha Critérios): " + " · ".join(ok_par))
     m_ = aplicar_moedas(ex, moedas_da_folha(ex, "Compra"))   # V261: moedas (escreve nas outras folhas e filtra)
     ocultos = set()                               # linhas escondidas pelos filtros das folhas Ações / ETFs: ficam de fora
     try:                                          # (como na app: o que não se vê não entra na compra)
@@ -11244,7 +11267,8 @@ def calcular_historico():
 FOLHA_SIM = "Simulador"
 FICH_SIM = os.path.join(PASTA_AUX, "_Painel_acoes_simulador.json")   # escolhas e último resultado do simulador
 SIM_PERIODOS = ["Nenhum", "Semanal", "Mensal", "Trimestral", "Semestral", "Anual"]
-SIM_COMPRAR = ["1 · Os meus títulos (com x)",            # V221: «nota» = a escolhida em F10 (Nota Global por omissão)
+SIM_COMPRAR = ["0 · Respeitando os critérios de escolha",
+               "1 · Os meus títulos (com x)",            # V221: «nota» = a escolhida em F10 (Nota Global por omissão)
                "2 · Os N melhores pela nota de hoje",
                "3 · Nota de hoje ≥ valor",
                "4 · A carteira da tabela (tickers e pesos)",
@@ -11260,9 +11284,16 @@ SIM_NOTA = ["Rentabilidade (cumprem os critérios)", "Rentabilidade (não cumpre
             "Nota pelos Ganhos", "Nota pelo Negócio/Preço"]   # V284: as 2 primeiras = as 2 primeiras ordenações   # V221: F10; V276: Rentab.
 
 
+def _sim_txt_cod(c):
+    """V287: o texto da lista «Comprar» com o número c."""
+    return next((x for x in SIM_COMPRAR if _sim_cod(x) == c), SIM_COMPRAR[0])
+
+
 def _sim_cod(t):
-    """Número (1 a 8) da escolha «Comprar» (aceita também os textos das versões anteriores)."""
+    """Número (0 a 12) da escolha «Comprar» (aceita também os textos das versões anteriores)."""
     t = txt(t).strip()
+    if t.lower().startswith("respeitando"):
+        return 0
     m_ = re.match(r"(\d+)", t)
     if m_:
         return int(m_.group(1))
@@ -11287,7 +11318,7 @@ def _sim_rodar_cod(v):
         1 if t_.startswith("rodar a carteira") else 0
 SIM_ENTRE = ["Ações e ETFs", "Só ações", "Só ETFs"]
 SIM_ESPERA = ["Comprar todas", "Só as que não dizem «esperar»"]   # V209
-SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 200, "comprar": SIM_COMPRAR[1],
+SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 200, "comprar": SIM_COMPRAR[0],
               "infl": "Portugal",
               "n": 10, "entre": SIM_ENTRE[0], "d_ini": "01/01/2016", "d_fim": "", "bench": "IWDA.AS",
               "carteira": [], "rodar": SIM_RODAR[0], "lucro_rodar": 0.2, "dist": "De forma igual", "nota_min_e": None, "nota_usada": SIM_NOTA[0], "n_a": 5, "v_a": 150, "n_e": 3, "v_e": 100,
@@ -11376,7 +11407,7 @@ def ler_simulador(ex):
     for k in ("d_ini", "d_fim"):
         d = _sim_data(p[k])
         p[k] = d.strftime("%d/%m/%Y") if d else ""
-    p["comprar"] = SIM_COMPRAR[_sim_cod(p["comprar"]) - 1]
+    p["comprar"] = _sim_txt_cod(_sim_cod(p["comprar"]))
     p["nota_min_e"] = nme_                                # V241
     try:                                                  # V275: rodar (H12 / J12)
         l12_ = r[3][0] if len(r) > 3 and r[3] else [None] * 3
@@ -11426,7 +11457,7 @@ def folha_simulador(wb):
     from openpyxl.chart import LineChart, Reference
     g = _sim_guardados()
     p = {**SIM_PADRAO, **{k: v for k, v in {**(g.get("param") or {}), **SIM}.items() if v not in (None, "")}}
-    p["comprar"] = SIM_COMPRAR[_sim_cod(p["comprar"]) - 1]
+    p["comprar"] = _sim_txt_cod(_sim_cod(p["comprar"]))
     ws = wb.create_sheet(FOLHA_SIM)
     ws["A1"] = "Simulador: investimento inicial + reforços periódicos"
     ws["A1"].font = Font(size=14, bold=True)
@@ -11466,8 +11497,8 @@ def folha_simulador(wb):
                  p.get("esp") or SIM_ESPERA[0]),
                 ("Ao reclassificar (em cada data)", "C10", SIM_RODAR[_sim_rodar_cod(p.get("rodar"))], SIM_RODAR, "Nota usada", "F10",
                  p.get("nota_usada") or SIM_NOTA[0]),
-                ("Ações: N primeiras", "C11", p.get("n_a"), None, "€ em ações por reforço", "F11", p.get("v_a")),
-                ("ETFs: N primeiros", "C12", p.get("n_e"), None, "€ em ETFs por reforço", "F12", p.get("v_e")),
+                ("Ações: N primeiras (opção 0: vazio = todas as que cumprem)", "C11", p.get("n_a"), None, "€ em ações por reforço", "F11", p.get("v_a")),
+                ("ETFs: N primeiros (opção 0: vazio = todos os que cumprem)", "C12", p.get("n_e"), None, "€ em ETFs por reforço", "F12", p.get("v_e")),
                 ("Nota mínima (5, 8-12)", "C13", p.get("nota_min"), None, "Lucro mínimo para rodar (C10)", "F13",
                  p.get("lucro_rodar", 0.2))]
     m_ = moedas_atuais()                                  # V261: moedas (ações F3, ETFs H3)
@@ -15678,6 +15709,8 @@ def simular():
     nota_u = p.get("nota_usada") or SIM_NOTA[0]          # V221: F10 (Nota Global / pelos Ganhos / pelo Negócio/Preço)
     if nota_u not in SIM_NOTA:                           # V284: nomes antigos
         nota_u = SIM_NOTA[0]
+    if _sim_cod(p["comprar"]) == 0:                      # V287: «Respeitando os critérios»: a Rentabilidade dos que
+        nota_u = SIM_NOTA[0]                             # cumprem os critérios em cada data
     usa_nc = nota_u == SIM_NOTA[1]                       # V284: os que NÃO cumprem os critérios (para comparar)
     usa_r = nota_u in (SIM_NOTA[0], SIM_NOTA[1])        # V276: Rentabilidade + mínimos (folha Critérios)
     mg_on = any(PAR[t_].get("mg") is not None for t_ in ("a", "e"))   # V283: Nota Global mínima -> precisa das notas
@@ -15707,8 +15740,8 @@ def simular():
     nomes = {txt(d.get("ticker")).upper(): txt(d.get("nome")) for d in acoes + etfs if txt(d.get("ticker"))}
     escolha = p["comprar"]
     cod = _sim_cod(escolha)
-    dinamico = cod in (5, 6, 8, 10, 12)
-    duplo = cod in (7, 8)
+    dinamico = cod in (0, 5, 6, 8, 10, 12)
+    duplo = cod in (0, 7, 8)
     grupos = None
     nmin = p.get("nota_min") if cod in (5, 8, 9, 10, 11, 12) else None   # V209: na 6 o mínimo é a F6
     nmin_txt = nmin                                       # V274: o número (nmin pode passar a ser uma série)
@@ -15734,7 +15767,30 @@ def simular():
     else:
         acoes_c, etfs_c = acoes, etfs
     univ_c = {"Só ações": acoes_c, "Só ETFs": etfs_c}.get(p["entre"], acoes_c + etfs_c)
-    if duplo:                                             # duas partes: ações e ETFs, cada uma com o seu valor
+    if cod == 0:                                          # V287: critérios em cada data; N vazio = todos os que cumprem
+        n_a = int(p["n_a"]) if isinstance(p.get("n_a"), (int, float)) and p["n_a"] >= 1 else 10 ** 6
+        n_e = int(p["n_e"]) if isinstance(p.get("n_e"), (int, float)) and p["n_e"] >= 1 else 10 ** 6
+        if p["entre"] == SIM_ENTRE[1]:
+            n_e = 0
+        elif p["entre"] == SIM_ENTRE[2]:
+            n_a = 0
+        v_a, v_e = p.get("v_a"), p.get("v_e")
+        if not isinstance(v_a, (int, float)) and not isinstance(v_e, (int, float)):   # sem € por parte: o reforço
+            pa_ = pa if isinstance(pa, float) else 0.5                                # dividido pela % em ações
+            pv_ = float(p.get("per_val") or 0) if p["per"] != "Nenhum" else 0.0
+            v_a, v_e = pv_ * pa_, pv_ * (1 - pa_)
+        v_a, v_e = float(v_a or 0), float(v_e or 0)
+        if n_a and not n_e:
+            v_a, v_e = v_a + v_e, 0.0
+        elif n_e and not n_a:
+            v_a, v_e = 0.0, v_a + v_e
+        ga = [txt(d["ticker"]).upper() for d in acoes if txt(d.get("ticker"))] if n_a else []
+        ge = [txt(d["ticker"]).upper() for d in etfs if txt(d.get("ticker"))] if n_e else []
+        grupos = [g_ for g_ in [(ga, n_a, v_a), (ge, n_e, v_e)] if g_[0] and g_[1] > 0]
+        pesos = {t: 1.0 for g_ in grupos for t in g_[0]}
+        print(f"   respeitando os critérios em cada data: ações {'todas as que cumprem' if n_a >= 10 ** 6 else n_a} "
+              f"(€ {v_a:g} por reforço) + ETFs {'todos os que cumprem' if n_e >= 10 ** 6 else n_e} (€ {v_e:g})")
+    elif duplo:                                           # duas partes: ações e ETFs, cada uma com o seu valor
         for k in ("n_a", "v_a", "n_e", "v_e"):              # vazios (folha de uma versão anterior): os padrões
             if p.get(k) is None:
                 p[k] = SIM_PADRAO[k]
@@ -16048,7 +16104,7 @@ def simular():
             if not tk or not cg:
                 continue
             if dinamico:
-                md_, lm_ = ("n", n) if cod in (7, 8) else (modo, limite)
+                md_, lm_ = ("n", n) if cod in (0, 7, 8) else (modo, limite)
                 u_, i_, sv_, si_, f_, vz, vd_ = _sim_correr_dinamico(tab[tk], notas_p.reindex(columns=tk), cg, md_, lm_,
                                                                      _sim_rodar_cod(p.get("rodar")), nmin,
                                                                      niveis_p.reindex(columns=tk) if cod in (10, 12)
@@ -16113,7 +16169,7 @@ def simular():
                      f"só entram títulos com nota pelos ganhos de hoje ≥ {nt_}")
     if ini_ef > ini + pd.Timedelta(days=7):
         notas.append(f"sem cotações antes de {ini_ef:%d/%m/%Y}: a simulação começa aí")
-    if dividir and duplo and cod not in (7, 8):
+    if dividir and duplo and cod not in (0, 7, 8):
         notas.append(f"cada compra dividida: {pa:.0%} em ações, {1 - pa:.0%} em ETFs")
     if so_sem_esp:
         notas.append("«esperar» = preço abaixo da média de 200 dias −5%, em cada data: "
