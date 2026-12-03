@@ -795,7 +795,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V287", "03/12/2026"
+VERSAO, DATA_VERSAO = "V288", "03/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -10529,6 +10529,9 @@ def folha_compra(wb):
         formula=[f'OR(LOWER(TRIM(${CQ}{a0}))="x",LOWER(TRIM(${CND}{a0}))="x",'
                  f'AND(ISNUMBER(${CPS}{a0}),{CMP_ESP_FORA.format(c=CDC, r=a0)}))'], font=Font(color="A6A6A6", strike=True),
         stopIfTrue=True))
+    ws.conditional_formatting.add(f"{CT}{a0}:{CT}{an}", FR(          # V288: os títulos que tenho: nome a amarelo
+        formula=[f'AND(${CTK}{a0}<>"",TRIM(${CTEM}{a0})<>"")'], fill=PatternFill("solid", bgColor="FFE699"),
+        font=Font(bold=True)))
     for col_, cond_ in ((CNT, f'AND(ISNUMBER(${CNT}{a0}),${CNT}{a0}>={{lim}})'),
                         (CDC, f'AND(${CDC}{a0}<>"",ISNUMBER(${CNT}{a0}),${CNT}{a0}>={{lim}})')):
         if col_ == CDC or col_ == CNT:                # V276: a Rentabilidade tem uma escala de cor (abaixo)
@@ -10700,6 +10703,8 @@ def calcular_compra():
         carregar_par(ex)                          # de por omissão / os da última leitura)
     except BaseException as e_:
         print("   aviso: folha Critérios:", e_)
+    for d in acoes + etfs:                        # V288: o que a folha mostra (✔/✘ e à vista) também conta
+        d["_entra_f"], d["_vis_f"] = txt(d.get("entra")), txt(d.get("vis"))
     for d in etfs:                                # V287: os ETFs com os critérios dos ETFs
         if not txt(d.get("tipo")):
             d["tipo"] = "ETF"
@@ -10719,6 +10724,16 @@ def calcular_compra():
         ocultos = {txt(t).upper() for t in (ro[0] or []) + (ro[1] or [])}
     except BaseException:
         pass
+    def _cumpre_c(d_):
+        """V288: cumpre os critérios agora (folha Critérios) E na folha (✔) E não está escondido por um filtro teu."""
+        rentab_calc(d_)
+        if not txt(d_.get("entra")).startswith("✔"):
+            return False
+        if d_.get("_entra_f") and not d_["_entra_f"].startswith("✔"):
+            return False
+        if txt(d_.get("ticker")).upper() in ocultos and d_.get("_vis_f") == "sim":
+            return False
+        return True
     nc_ = {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ncomp")).lower() == "x"}   # V262
     if nc_:
         acoes = [d for d in acoes if txt(d.get("ticker")).upper() not in nc_]
@@ -10763,7 +10778,7 @@ def calcular_compra():
                 avisos.append(f"{nome_g}: o fixo {tk_} não está nas folhas Ações / ETFs (ou está escondido pelos filtros); "
                               "fica de fora.")
                 continue
-            if not txt(rentab_calc(d_).get("entra")).startswith("✔"):   # V284: nunca se compra o que não cumpre
+            if not _cumpre_c(d_):                                       # V284/V288: nunca se compra o que não cumpre
                 avisos.append(f"{nome_g}: o fixo {tk_} não cumpre os critérios (folha Critérios); fica de fora.")
                 continue
             if all(d_ is not f_[0] for f_ in fixos):
@@ -10776,7 +10791,7 @@ def calcular_compra():
             rentab_calc(d)                                     # V276: Rentabilidade e mínimos (folha Critérios)
             ng = d.get("rentab")
             dc_ = txt(d.get("decisao"))
-            if not txt(d.get("entra")).startswith("✔") or not isinstance(ng, (int, float)) or ng <= 0 or \
+            if not _cumpre_c(d) or not isinstance(ng, (int, float)) or ng <= 0 or \
                     (mn is not None and ng < mn - 1e-12):
                 continue
             if p["so_compra"] and not dc_.startswith("Compra"):
@@ -11267,7 +11282,7 @@ def calcular_historico():
 FOLHA_SIM = "Simulador"
 FICH_SIM = os.path.join(PASTA_AUX, "_Painel_acoes_simulador.json")   # escolhas e último resultado do simulador
 SIM_PERIODOS = ["Nenhum", "Semanal", "Mensal", "Trimestral", "Semestral", "Anual"]
-SIM_COMPRAR = ["0 · Respeitando os critérios de escolha",
+SIM_COMPRAR = ["0 · Respeitando os critérios de escolha e de compra",
                "1 · Os meus títulos (com x)",            # V221: «nota» = a escolhida em F10 (Nota Global por omissão)
                "2 · Os N melhores pela nota de hoje",
                "3 · Nota de hoje ≥ valor",
@@ -11475,8 +11490,19 @@ def folha_simulador(wb):
     fino = Side(style="thin", color="BFBFBF")
     borda = Border(left=fino, right=fino, top=fino, bottom=fino)
 
+    col_l = [100]                                   # V288: listas longas ou com vírgulas: numa coluna escondida
+
     def lista(cel, itens):
-        dv = DataValidation(type="list", formula1='"' + ",".join(itens) + '"', allow_blank=True)
+        if len(",".join(itens)) < 250 and not any("," in x for x in itens):
+            f1 = '"' + ",".join(itens) + '"'
+        else:
+            cl_ = get_column_letter(col_l[0])
+            col_l[0] += 1
+            for i_, v_ in enumerate(itens, 1):
+                ws[f"{cl_}{i_}"] = v_
+            ws.column_dimensions[cl_].hidden = True
+            f1 = f"${cl_}$1:${cl_}${len(itens)}"
+        dv = DataValidation(type="list", formula1=f1, allow_blank=True)
         ws.add_data_validation(dv)
         dv.add(cel)
 
@@ -16065,6 +16091,23 @@ def simular():
             else:                                         # V283: com as notas, também só os que cumprem os mínimos
                 notas_p = notas_p.where(notas_r.reindex(index=notas_p.index, columns=notas_p.columns).notna())
         notas_p = notas_p.reindex(tab.index)
+        if cod == 0:                                      # V288: e os critérios de compra (folha Compra: D4 / D5)
+            mn_c = {"a": None, "e": None}
+            try:
+                rc_ = Excel(FICHEIRO).ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "D4:D5"}])[0]
+                for k_, lin_ in zip(("a", "e"), rc_):
+                    x_ = _num_ou(lin_[0])
+                    if x_ is not None:
+                        mn_c[k_] = x_ / 100 if abs(x_) > 1.5 else x_
+            except BaseException as e_:
+                print("   aviso: não li os mínimos da folha Compra:", e_)
+            for t_ in notas_p.columns:
+                m_c = mn_c["e" if tipos.get(t_) == "ETF" else "a"]
+                notas_p[t_] = notas_p[t_].where(notas_p[t_] > 0)
+                if m_c is not None:
+                    notas_p[t_] = notas_p[t_].where(notas_p[t_] >= m_c - 1e-12)
+            print(f"   critérios de compra (folha Compra): Rentabilidade > 0"
+                  + "".join(f"; {nm_} ≥ {mn_c[k_]:.1%}" for nm_, k_ in (("ações", "a"), ("ETFs", "e")) if mn_c[k_] is not None))
         if esp_df is not None:                            # V209: «esperar» = preço abaixo da média de 200 dias −5%
             notas_p = notas_p.mask(esp_df.reindex(columns=notas_p.columns).fillna(False).astype(bool))
         nm_ = float(PESOS.get("neg_min", 0.0) or 0.0)    # V272: só com Nota pelo Negócio/Preço ≥ mínimo (nessa data)
