@@ -795,7 +795,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V291", "03/12/2026"
+VERSAO, DATA_VERSAO = "V295", "03/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2433,7 +2433,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L9", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L10", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -8357,7 +8357,7 @@ def pagina_html(linhas, etfs, texto):
                             "w": 0 if "esperar" in cp_ and not cp_.get("esperar") else 1,
                             "s": 1 if cp_.get("so_compra") else 0, "h": 1 if cp_.get("detidos") else 0,
                             "nq": cp_.get("excluir") or [], "nd": cp_.get("indisp") or [],
-                            "fa": cp_.get("fixos_a") or [], "fe": cp_.get("fixos_e") or [],
+                            "fa": [x for x in cp_.get("fixos_a") or [] if x[1]], "fe": [x for x in cp_.get("fixos_e") or [] if x[1]],
                             "ts": cp_.get("ts") or int(os.path.getmtime(FICH_COMPRA) * 1000)}
             dados["cmp"] = {k: v for k, v in dados["cmp"].items() if v is not None}
     except Exception:
@@ -10091,6 +10091,7 @@ def calcular_evolucao():
     hold = _sim_etf_hold([por_t[t] for t in cols if tipos[t] == "ETF"], [por_t[t] for t in cols if tipos[t] != "ETF"])
     dec, met_e = {}, {}
     notas = _sim_notas_painel(loc, tipos, dias, sec, None, dec, hold, met_e)   # V279: + as métricas de cada data
+    met_acertar(met_e, list(por_t.values()))                                   # V295
     m200_ = loc.rolling(200, min_periods=150).mean()
     todos_nm = {}                                      # V206: a nota pelos ganhos de cada data
     for d_ in linhas:
@@ -10450,7 +10451,7 @@ def folha_compra(wb):
         dv.error, dv.errorTitle = f"Escolhe um nome da lista (folha {fl_}).", "Fixos"
         ws.add_data_validation(dv)
         dv.add(f"{cn}{CMP_FIX_L}:{cn}{CMP_FIX_L + CMP_NFIX - 1}")
-        for c_, h_ in ((cn, rot + " (escolhe na lista)"), (ct, CMP_FIX_TK), (cnt_, "Nota Global"), (cp_, "% do grupo")):
+        for c_, h_ in ((cn, rot + " (escolhe na lista)"), (ct, CMP_FIX_TK), (cnt_, "Rentabilidade (%/ano)"), (cp_, "% do grupo")):
             c = ws[f"{c_}{CMP_FIX_L - 1}"]
             c.value = h_
             c.font, c.fill = Font(bold=True, color="FFFFFF", size=9), PatternFill("solid", fgColor="1F4E79")
@@ -10468,24 +10469,22 @@ def folha_compra(wb):
                               f'"não está na folha {fl_}"))')
             ws[f"{ct}{r}"].font = Font(color="1F4E79", size=9)
             ws[f"{ct}{r}"].alignment = Alignment(horizontal="center")
-            mt = f"MATCH({cn}{r},'{fl_}'!${la}:${la},0)"        # V167: nota pelo negócio/preço atual, com as cores da tabela
-            ws[f"{cnt_}{r}"] = (f'=IF(TRIM({cn}{r})="","",IFERROR(IF(ISNUMBER(INDEX(\'{fl_}\'!${lng}:${lng},{mt})),'
-                                f'INDEX(\'{fl_}\'!${lng}:${lng},{mt}),INDEX(\'{fl_}\'!${lnt}:${lnt},{mt})),""))')
-            ws[f"{cnt_}{r}"].number_format, ws[f"{cnt_}{r}"].font = "0.00", Font(bold=True)
+            mt = f"MATCH({cn}{r},'{fl_}'!${la}:${la},0)"        # V292: a Rentabilidade da folha
+            lrt = get_column_letter(COL["rentab"])
+            ws[f"{cnt_}{r}"] = f'=IF(TRIM({cn}{r})="","",IFERROR(INDEX(\'{fl_}\'!${lrt}:${lrt},{mt}),""))'
+            ws[f"{cnt_}{r}"].number_format, ws[f"{cnt_}{r}"].font = "0.0%", Font(bold=True)
             ws[f"{cnt_}{r}"].alignment = Alignment(horizontal="center")
         rr_ = f"{cnt_}{CMP_FIX_L}:{cnt_}{CMP_FIX_L + CMP_NFIX - 1}"
         c0_ = f"{cnt_}{CMP_FIX_L}"
         esc_ = f"ISNUMBER(INDEX('{fl_}'!${lnv}:${lnv},MATCH(${cn}{CMP_FIX_L},'{fl_}'!${la}:${la},0)))"
-        for i_, cor in enumerate(("63BE7B", "A9D18E", "E2EFDA", "F4B183", "FFEB9C", "F8696B")):
-            la_ = le_ = (lims_ger(k == "fixos_e") + (2.25, 1.5, -99))[i_]   # V221: escala da Nota Global (V226: Ponderações)
-            ws.conditional_formatting.add(rr_, FRn_(
-                formula=[f"AND(ISNUMBER({c0_}),{c0_}>=IF({esc_},{la_},{le_}))"],
-                fill=PatternFill("solid", bgColor=cor), stopIfTrue=True))
+        from openpyxl.formatting.rule import ColorScaleRule as CSRf_      # V292: verdes, como a coluna da Rentabilidade
+        ws.conditional_formatting.add(rr_, CSRf_(start_type="num", start_value=0, start_color="FFFFFF",
+                                                 end_type="max", end_color="63BE7B"))
         rs = CMP_FIX_L + CMP_NFIX
         sm = "+".join(f"IF(N({cp_}{r})>1,N({cp_}{r})/100,N({cp_}{r}))" for r in range(CMP_FIX_L, rs))   # 50 = 50%
         ws[f"{cn}{rs}"] = (f'=IF(({sm})=0,"",IF(({sm})>1,'
                            f'"Soma acima de 100%: os fixos ficam com o grupo todo (em proporção)",'
-                           f'"Soma dos fixos (o resto, "&TEXT(1-({sm}),"0.0%")&", vai pela nota)"))')
+                           f'"Soma dos fixos (o resto, "&TEXT(1-({sm}),"0.0%")&", vai pela Rentabilidade)"))')
         ws[f"{cn}{rs}"].font = Font(italic=True, size=9, color="7030A0")
         ws[f"{cn}{rs}"].alignment = Alignment(horizontal="right")
         ws[f"{cp_}{rs}"] = f"={sm}"
@@ -10676,8 +10675,8 @@ def calcular_compra():
                 if tk_.startswith("NÃO ESTÁ") or tk_.startswith("="):   # sem valor (fórmula por calcular): vai pelo nome
                     tk_ = ""
                 pc_ = _num_ou(lin[-1])
-                if (tk_ or nm_) and pc_ is not None and pc_ > 0:
-                    lst.append([tk_, round(pc_ / 100 if pc_ > 1 else pc_, 4), nm_])
+                if tk_ or nm_:                    # V294: sem % também fica (entra sempre, como os outros)
+                    lst.append([tk_, round(pc_ / 100 if pc_ > 1 else pc_, 4) if pc_ is not None and pc_ > 0 else None, nm_])
             p[k] = lst
     else:                                         # folha antiga (sem fixos): mantém os guardados
         p["fixos_a"], p["fixos_e"] = g.get("fixos_a") or [], g.get("fixos_e") or []
@@ -10703,6 +10702,7 @@ def calcular_compra():
         carregar_par(ex)                          # de por omissão / os da última leitura)
     except BaseException as e_:
         print("   aviso: folha Critérios:", e_)
+    todos_cmp = (list(acoes), list(etfs))         # V292: os fixos procuram-se em todos (compram-se sempre)
     for d in acoes + etfs:                        # V288: o que a folha mostra (✔/✘ e à vista) também conta
         d["_entra_f"], d["_vis_f"] = txt(d.get("entra")), txt(d.get("vis"))
     for d in etfs:                                # V287: os ETFs com os critérios dos ETFs
@@ -10754,11 +10754,11 @@ def calcular_compra():
     L1_, LN_ = CMP_L0, CMP_L0 + CMP_MAX - 1
     R = lambda c, fim=LN_: f"${c}${L1_}:${c}${fim}"
     por_tk, por_nm = {}, {}
-    for d in acoes + etfs:
+    for d in acoes + etfs + todos_cmp[0] + todos_cmp[1]:
         por_tk.setdefault(txt(d.get("ticker")).upper(), d)
-    for d in (acoes, etfs):
+    for d, e_a_ in ((acoes, True), (etfs, False), (todos_cmp[0], True), (todos_cmp[1], False)):
         for d_ in d:
-            por_nm.setdefault((d is acoes, txt(d_.get("nome")).strip().lower()), d_)
+            por_nm.setdefault((e_a_, txt(d_.get("nome")).strip().lower()), d_)
     for k, e_a in (("fixos_a", True), ("fixos_e", False)):   # V164: sem ticker (nome da lista): procura pelo nome
         for f_ in p.get(k) or []:
             if not f_[0] and len(f_) > 2 and f_[2]:
@@ -10771,19 +10771,22 @@ def calcular_compra():
                                                   "fixos_a", "F"),
                                                  ("ETFs", etfs, p["min_e"], p["total"] * (1 - pa_) if pa_ is not None else p["total"],
                                                   "fixos_e", "J")):
-        fixos = []                                # V163: (d, linha da % na folha)
+        fixos, forc = [], []                      # V163: (d, linha da % na folha); V294: forçados sem %
         for i_, (tk_, pc_, *_) in enumerate(p.get(k_fx) or []):
             d_ = por_tk.get(tk_)
             if d_ is None:
                 avisos.append(f"{nome_g}: o fixo {tk_} não está nas folhas Ações / ETFs (ou está escondido pelos filtros); "
                               "fica de fora.")
                 continue
-            if not _cumpre_c(d_):                                       # V284/V288: nunca se compra o que não cumpre
-                avisos.append(f"{nome_g}: o fixo {tk_} não cumpre os critérios (folha Critérios); fica de fora.")
+            if not _cumpre_c(d_):                       # V292: os fixos compram-se sempre (só um aviso)
+                avisos.append(f"{nome_g}: o fixo {tk_} não cumpre os critérios (folha Critérios), mas é fixo: compra-se.")
+            if not (isinstance(pc_, (int, float)) and pc_ > 0):
+                if all(d_ is not f_ for f_ in forc):
+                    forc.append(d_)
                 continue
             if all(d_ is not f_[0] for f_ in fixos):
                 fixos.append((d_, CMP_FIX_L + i_))
-        tk_fix = {txt(f_[0].get("ticker")).upper() for f_ in fixos}
+        tk_fix = {txt(f_[0].get("ticker")).upper() for f_ in fixos + [(d_,) for d_ in forc]}
         esc = []
         for d in grupo:
             if txt(d.get("ticker")).upper() in tk_fix:
@@ -10818,6 +10821,10 @@ def calcular_compra():
                 print(f"   {nome_g}: só {n_max} (de {len(esc)} que cumprem os critérios)"
                       + (", os que tens menos (rodar)." if p.get("rodar") else ", os melhores."))
             esc = fica
+        for d_ in reversed(forc):                 # V294: forçados sem %: entram sempre (parte igual / à Rentabilidade)
+            ng_f = rentab_calc(d_).get("rentab")
+            esc.insert(0, (ng_f if isinstance(ng_f, (int, float)) else 0.0, d_,
+                           e_detido(d_.get("det")) or bool(d_.get("qtd"))))
         tipo = "Ação" if nome_g == "Ações" else "ETF"
         val_g = "IF(ISNUMBER($D$7),$D$6*$D$7,$D$6)" if nome_g == "Ações" else "IF(ISNUMBER($D$7),$D$6*(1-$D$7),$D$6)"
         if not esc and not fixos:
@@ -11168,6 +11175,7 @@ def calcular_historico():
     print(f"   a calcular a decisão do painel em {len(dias)} pontos (um a cada {passo} dias de bolsa) ({len(sec)} com relatórios da SEC / ESEF) ...")
     dec, met_h = {}, {}
     notas_h = _sim_notas_painel(loc_todos, tipos, dias, sec, None, dec, None, met_h)   # V290: + métricas (critérios)
+    met_acertar(met_h, list(todas.values()))                                           # V295
     rn_h = {}                                      # V290: a Rentabilidade em cada ponto (critérios)
     g5 = {}                                        # V206: a nota pelos ganhos em cada ponto (numa grelha de até 40
     todos_nm = {}                                  # datas; entre elas fica a do ponto anterior)
@@ -11628,7 +11636,7 @@ def folha_simulador(wb):
     ws.conditional_formatting.add("F6", Rl_(type="expression", formula=[f"OR({cod_f}=3,{cod_f}=6,{cod_f}=11,{cod_f}=12)"],
                                             dxf=DS_(numFmt=NF_(numFmtId=290, formatCode="0.00"))))   # V228: nota / nível 2 casas
     usa = {"F6": (2, 3, 5, 6, 9, 10, 11, 12), "C7:D7": (0, 1, 2, 3, 5, 6, 9, 11), "C10:D10": (0, 5, 6, 8, 10, 12),
-           "C11:D11": (0, 7, 8), "F11": (0, 7, 8), "C12:D12": (0, 7, 8), "F12": (0, 7, 8), "C13:D13": (5, 8, 9, 10, 11, 12),
+           "C11:D11": (0, 7, 8), "F11": (7, 8), "C12:D12": (0, 7, 8), "F12": (7, 8), "C13:D13": (5, 8, 9, 10, 11, 12),
            "F7": (0, 2, 3, 5, 6, 9, 11), "F9": (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12),
            "F10": (2, 3, 5, 6, 7, 8, 9, 10, 11, 12), "F13": (0, 5, 6, 8, 10, 12),
            "F5": (0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12),
@@ -11644,8 +11652,8 @@ def folha_simulador(wb):
                  "disto na data da compra; opções 9 e 11: só entram os de nota de hoje ≥ isto; vazio = sem mínimo. Na 3 e "
                  "na 6 a nota mínima é a F6 · F13: lucro do título (valor / o que custou − 1) a partir do qual se roda)")
     ws["G13"].font = Font(italic=True, size=9, color="808080")
-    ws["G11"] = ("(opção 0: N vazio = todos os que cumprem os critérios; F11/F12 vazios = o reforço F5 dividido pela "
-                 "F7 (ou a meio) · opções 0, 7, 8: cada reforço põe estes valores em cada parte, na "
+    ws["G11"] = ("(opção 0: N vazio = todos os que cumprem os critérios; o investimento inicial (F4) e cada reforço (F5) "
+                 "dividem-se entre ações e ETFs pela F7 (vazia = a meio); F11/F12 não contam · opções 7, 8: cada reforço põe estes valores em cada parte, na "
                  "periodicidade escolhida; o investimento inicial reparte-se na mesma proporção)")
     ws["G11"].font = Font(italic=True, size=9, color="808080")
     ws["G9"].font = Font(italic=True, size=9, color="808080")
@@ -15071,8 +15079,47 @@ def _sim_notas_precos(tab):
     return nota.where(n_tend.notna() & sinal.notna() & n_mom.notna())
 
 
+def met_acertar(met, linhas_hoje):
+    """V295: as métricas de cada data (critérios) vêm só das cotações: a Nota pelo Negócio/Preço sai muito mais alta
+    (sem qualidade, saúde, analistas nem nível de preço) e a saúde / qualidade faltam fora dos EUA — e o que falta
+    passava os mínimos. Acerto por título: a nota soma a diferença entre a de hoje (folha) e a da última data; a saúde,
+    a qualidade e o nível de preço que faltam ficam com os de hoje."""
+    if not met:
+        return 0
+    ims = {c: i for i, c in enumerate(SIM_MET)}
+    hoje = {}
+    for d in linhas_hoje:
+        t = txt(d.get("ticker")).upper()
+        if t:
+            hoje.setdefault(t, d)
+    ult = {}
+    for (dia, t), m in met.items():
+        v = m[ims["nota_geral"]] if m and len(m) > ims["nota_geral"] else None
+        if isinstance(v, (int, float)) and (t not in ult or dia > ult[t][0]):
+            ult[t] = (dia, float(v))
+    off = {}
+    for t, (_, v) in ult.items():
+        h = (hoje.get(t) or {}).get("nota_geral")
+        if isinstance(h, (int, float)):
+            off[t] = float(h) - v
+    n = 0
+    for k, m in list(met.items()):
+        t = k[1]
+        d = hoje.get(t) or {}
+        m = list(m or []) + [None] * (len(SIM_MET) - len(m or []))
+        v = m[ims["nota_geral"]]
+        if isinstance(v, (int, float)) and t in off:
+            m[ims["nota_geral"]] = min(5.0, max(0.0, float(v) + off[t]))
+        for c in ("saude_n", "qual", "nivel_preco"):
+            if not isinstance(m[ims[c]], (int, float)) and isinstance(d.get(c), (int, float)):
+                m[ims[c]] = float(d[c])
+        met[k] = m
+        n += 1
+    return len(off)
+
+
 def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, ordem=None, verificar=None, lucro=None,
-                         as_notas=False, rodar_n=None):
+                         as_notas=False, rodar_n=None, forcados=None):
     """Em cada compra escolhe pela nota de preços desse dia (N primeiros ou nota ≥); só compras ou rodar a carteira
     (vende o que saiu e reparte tudo em partes iguais pelos escolhidos)."""
     import pandas as pd
@@ -15115,18 +15162,26 @@ def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, 
                         grp_ = grp_[:int(n_)]
                     fica_ += grp_
                 esc = fica_
-            for t in esc:
+            fx_p = {}                                   # V294: escolhas forçadas: entram sempre
+            if forcados:
+                ok_ = lambda t: pd.notna(px.get(t)) and px.get(t) > 0
+                fx_p = {t: float(v) for t, v in forcados.items() if v and ok_(t)}
+                fx_i = [t for t, v in forcados.items() if not v and ok_(t) and t not in esc]
+                esc = fx_i + [t for t in esc if t not in fx_p]
+            for t in list(esc) + list(fx_p):
                 vezes[t] = vezes.get(t, 0) + 1
-            if not esc and entra:
+            if os.environ.get("PAINEL_SIM_DEBUG"):
+                _SIM_LOCAL.setdefault("dbg_esc", []).append((dia, list(esc), dict(fx_p), {t: nt.get(t) for t in esc}))
+            if not esc and not fx_p and entra:
                 sem_escolha += 1
-            if rodar == 1 and esc and entra:
+            if rodar == 1 and (esc or fx_p) and entra:
                 for t in list(unid):                    # vende tudo (fica em caixa) e reparte pelos escolhidos
                     if unid[t] and pd.notna(px.get(t)):
                         caixa += unid[t] * px[t]
                         vendido[t] = vendido.get(t, 0.0) + unid[t] * px[t]
                     unid[t] = 0.0
                     custo[t] = 0.0
-            elif rodar in (2, 3) and esc and entra:     # V234: só os títulos com lucro acima do mínimo
+            elif rodar in (2, 3) and (esc or fx_p) and entra:     # V234: só os títulos com lucro acima do mínimo
                 for t in list(unid):
                     if not unid[t] or pd.isna(px.get(t)) or not px[t] > 0:
                         continue
@@ -15140,6 +15195,15 @@ def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, 
                     if rodar == 3:
                         unid[t], custo[t] = 0.0, 0.0
             dinheiro = entra + caixa
+            if fx_p:                                    # V294: a % do grupo das forçadas (em proporção se passar de 100%)
+                s_fx = sum(fx_p.values())
+                for t, v_ in fx_p.items():
+                    parte = dinheiro * v_ / max(1.0, s_fx)
+                    unid[t] = unid.get(t, 0.0) + parte / px[t]
+                    inv_t[t] = inv_t.get(t, 0.0) + parte
+                    custo[t] = custo.get(t, 0.0) + parte
+                dinheiro *= max(0.0, 1.0 - s_fx)
+                caixa = 0.0
             if esc:
                 w_ = {t: (max(float(nt[t]), 0.01) if as_notas and pd.notna(nt.get(t)) else 1.0) for t in esc}   # V236
                 sw_ = sum(w_.values())
@@ -15763,11 +15827,25 @@ def simular():
     acoes, etfs = (linhas_por_cabecalho(tab, i) for i, tab in zip((1, 2), r))
     acoes, etfs = list(acoes), list(etfs)
     m_ = aplicar_moedas(ex, moedas_da_folha(ex, "Simulador"))   # V261: moedas (escreve nas outras folhas e filtra)
+    forc_sim = {}                                        # V294: opção 0: as escolhas forçadas da folha Compra
+    if _sim_cod(p["comprar"]) == 0:
+        cp_f = _ler_json(FICH_COMPRA, {})
+        for k_ in ("fixos_a", "fixos_e"):
+            for x_ in cp_f.get(k_) or []:
+                if x_ and txt(x_[0]):
+                    pc_ = x_[1] if len(x_) > 1 and isinstance(x_[1], (int, float)) and x_[1] > 0 else None
+                    forc_sim[txt(x_[0]).upper()] = pc_
+        if forc_sim:
+            print("   escolhas forçadas (folha Compra), entram sempre: " + ", ".join(
+                f"{t_} ({v_:.0%} do grupo)" if v_ else f"{t_} (como os outros)" for t_, v_ in forc_sim.items()))
     ocu_ = {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ticker")).startswith(".")}   # V283
     n0_ = len(acoes) + len(etfs)
     ocu_ |= {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ncomp")).lower() == "x"}   # V262
-    acoes = [d for d in acoes if txt(d.get("ticker")).upper() not in ocu_ and moeda_ok(d, m_["a"])]
-    etfs = [d for d in etfs if txt(d.get("ticker")).upper() not in ocu_ and moeda_ok(d, m_["e"])]
+    ocu_ -= set(forc_sim)                                # V294: as forçadas nunca ficam de fora
+    acoes = [d for d in acoes if txt(d.get("ticker")).upper() in forc_sim or
+             (txt(d.get("ticker")).upper() not in ocu_ and moeda_ok(d, m_["a"]))]
+    etfs = [d for d in etfs if txt(d.get("ticker")).upper() in forc_sim or
+            (txt(d.get("ticker")).upper() not in ocu_ and moeda_ok(d, m_["e"]))]
     if n0_ > len(acoes) + len(etfs):
         print(f"   ficam de fora {n0_ - len(acoes) - len(etfs)} título(s): «Não comprar», começados por «.» ou noutras moedas "
               f"(ações: {m_['a'].lower()}; ETFs: {m_['e'].lower()}).")
@@ -15839,19 +15917,15 @@ def simular():
             n_e = 0
         elif p["entre"] == SIM_ENTRE[2]:
             n_a = 0
-        v_a, v_e = p.get("v_a"), p.get("v_e")
-        if not isinstance(v_a, (int, float)) and not isinstance(v_e, (int, float)):   # sem € por parte: o reforço
-            pa_ = pa if isinstance(pa, float) else 0.5                                # dividido pela % em ações
-            pv_ = float(p.get("per_val") or 0) if p["per"] != "Nenhum" else 0.0
-            v_a, v_e = pv_ * pa_, pv_ * (1 - pa_)
-        v_a, v_e = float(v_a or 0), float(v_e or 0)
-        if n_a and not n_e:
-            v_a, v_e = v_a + v_e, 0.0
-        elif n_e and not n_a:
-            v_a, v_e = 0.0, v_a + v_e
+        pa_ = pa if isinstance(pa, float) else 0.5         # V293: F5 (reforço) e F7 (% em ações, para o investimento
+        pa_ = 1.0 if n_a and not n_e else 0.0 if n_e and not n_a else pa_   # inicial e para os reforços)
+        pv_ = float(p.get("per_val") or 0) if p["per"] != "Nenhum" else 0.0
+        v_a, v_e = pv_ * pa_, pv_ * (1 - pa_)
+        frac0 = {"a": pa_, "e": 1 - pa_}
         ga = [txt(d["ticker"]).upper() for d in acoes if txt(d.get("ticker"))] if n_a else []
         ge = [txt(d["ticker"]).upper() for d in etfs if txt(d.get("ticker"))] if n_e else []
         grupos = [g_ for g_ in [(ga, n_a, v_a), (ge, n_e, v_e)] if g_[0] and g_[1] > 0]
+        frac0 = [frac0["a"] if g_[0] is ga else frac0["e"] for g_ in grupos]
         pesos = {t: 1.0 for g_ in grupos for t in g_[0]}
         print(f"   respeitando os critérios em cada data: ações {'todas as que cumprem' if n_a >= 10 ** 6 else n_a} "
               f"(€ {v_a:g} por reforço) + ETFs {'todos os que cumprem' if n_e >= 10 ** 6 else n_e} (€ {v_e:g})")
@@ -15966,8 +16040,9 @@ def simular():
         per = p["per"] if p["per"] != "Nenhum" else "Mensal"
         datas = [d for d in _sim_datas_reforco(ini, fim, per) if d >= ini_ef]
         soma_v = sum(v for _, _, v in grupos)
-        for tk, n, v in grupos:
-            cg = [(ini_ef, float(p["ini_val"]) * (v / soma_v if soma_v else 1 / len(grupos)))] if compras else []
+        for i_g, (tk, n, v) in enumerate(grupos):
+            fr_ = (frac0[i_g] if cod == 0 else (v / soma_v if soma_v else 1 / len(grupos)))   # V293: opção 0 pela F7
+            cg = [(ini_ef, float(p["ini_val"]) * fr_)] if compras else []
             cg += [(d, v) for d in datas] if v > 0 else []
             compras_g.append(cg)
         compras = sorted([c for cg in compras_g for c in cg])
@@ -16007,6 +16082,9 @@ def simular():
             print(f"   a calcular a nota pelo negócio/preço de {len(cols)} títulos em {len(dias_c)} datas ...")
             met_sim = {}                                  # V276: subidas, tendência, nível de preço, saúde (cada data)
             notas_neg = _sim_notas_painel_g(loc[cols + cols_h], tipos, dias_c, sec, niveis_p, hold, met_sim)[cols]
+            n_ac_ = met_acertar(met_sim, acoes + etfs)        # V295
+            print(f"   critérios de cada data: Nota pelo Negócio/Preço acertada pela de hoje ({n_ac_} títulos); "
+                  "saúde / qualidade / nível que faltam = os de hoje")
         niveis_p = niveis_p.reindex(tab.index)
         # V208: a nota de cada data é a nota pelos ganhos (com os parâmetros das folhas Ações / ETFs, só com as cotações
         # até essa data); V212: calculada em todas as datas de compra
@@ -16147,6 +16225,8 @@ def simular():
                     notas_p[t_] = notas_p[t_].where(notas_p[t_] >= m_c - 1e-12)
             print(f"   critérios de compra (folha Compra): Rentabilidade > 0"
                   + "".join(f"; {nm_} ≥ {mn_c[k_]:.1%}" for nm_, k_ in (("ações", "a"), ("ETFs", "e")) if mn_c[k_] is not None))
+        if os.environ.get("PAINEL_SIM_DEBUG"):           # diagnóstico
+            _SIM_LOCAL["dbg"] = {"rent": notas_r, "nc": rent_nc, "p": notas_p.copy(), "met": met_sim if 'met_sim' in dir() else None}
         if esp_df is not None:                            # V209: «esperar» = preço abaixo da média de 200 dias −5%
             notas_p = notas_p.mask(esp_df.reindex(columns=notas_p.columns).fillna(False).astype(bool))
         nm_ = float(PESOS.get("neg_min", 0.0) or 0.0)    # V272: só com Nota pelo Negócio/Preço ≥ mínimo (nessa data)
@@ -16193,7 +16273,8 @@ def simular():
                                                                      else None, verificar=dias_v,
                                                                      lucro=p.get("lucro_rodar"),
                                                                      as_notas=p.get("dist") == DIST_OPC[1],
-                                                                     rodar_n=rodar_n_)
+                                                                     rodar_n=rodar_n_,
+                                                                     forcados={t: forc_sim[t] for t in tk if t in forc_sim})
                 vezes.update(vz)
                 vendido.update(vd_)
             else:
