@@ -795,7 +795,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V295", "03/12/2026"
+VERSAO, DATA_VERSAO = "V296", "03/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2433,7 +2433,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L10", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L11", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -11387,6 +11387,14 @@ SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 20
 SIM_LIN_CART, SIM_MAX_CART = 16, 30          # carteira escolhida: B16:C45
 SIM_LIN_TIT, SIM_MAX_TIT = 16, 1000          # resultado por título: N16:T1015 (V250: eram 60; V258: 300)
 SIM_R0 = 15                                  # resumo do resultado: E15:F25
+SIM_LIN_DET, SIM_MAX_DET, SIM_COL_DET = 16, 3000, 27   # V296: compras por data (AA16:AS3015)
+SIM_DET_CAB = [("Data", 11, "data"), ("Título", 28, "txt"), ("Ticker", 10, "txt"), ("Tipo", 6, "txt"),
+               ("€ comprado", 11, "eur"), ("Rentabilidade ponderada (a que classifica)", 11, "pct"),
+               ("6 meses", 8, "pct"), ("1 ano", 8, "pct"), ("5 anos", 8, "pct"), ("Desde sempre", 8, "pct"),
+               ("Nível de preço (5 muito barata … 1 muito cara)", 9, "nota"), ("Nota pelo Negócio/Preço", 9, "nota"),
+               ("Saúde financeira (0-5)", 9, "nota"), ("Nota Global", 9, "nota"), ("Beta (hoje)", 7, "num"),
+               ("Cumpria os critérios", 9, "txt"), ("Preço na compra (€)", 10, "eur"), ("Preço no fim (€)", 10, "eur"),
+               ("Lucro / prejuízo até ao fim", 10, "pct")]
 SIM_LIN_SER, SIM_MAX_SER = 14, 150           # série para o gráfico (colunas U:X; sempre 150 pontos)
 SIM = {}
 
@@ -11636,8 +11644,8 @@ def folha_simulador(wb):
     ws.conditional_formatting.add("F6", Rl_(type="expression", formula=[f"OR({cod_f}=3,{cod_f}=6,{cod_f}=11,{cod_f}=12)"],
                                             dxf=DS_(numFmt=NF_(numFmtId=290, formatCode="0.00"))))   # V228: nota / nível 2 casas
     usa = {"F6": (2, 3, 5, 6, 9, 10, 11, 12), "C7:D7": (0, 1, 2, 3, 5, 6, 9, 11), "C10:D10": (0, 5, 6, 8, 10, 12),
-           "C11:D11": (0, 7, 8), "F11": (7, 8), "C12:D12": (0, 7, 8), "F12": (7, 8), "C13:D13": (5, 8, 9, 10, 11, 12),
-           "F7": (0, 2, 3, 5, 6, 9, 11), "F9": (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12),
+           "C11:D11": (7, 8), "F11": (7, 8), "C12:D12": (7, 8), "F12": (7, 8), "C13:D13": (5, 8, 9, 10, 11, 12),
+           "F7": (2, 3, 5, 6, 9, 11), "F9": (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12),
            "F10": (2, 3, 5, 6, 7, 8, 9, 10, 11, 12), "F13": (0, 5, 6, 8, 10, 12),
            "F5": (0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12),
            f"B{SIM_LIN_CART}:C{SIM_LIN_CART + SIM_MAX_CART - 1}": (4,)}
@@ -11652,8 +11660,8 @@ def folha_simulador(wb):
                  "disto na data da compra; opções 9 e 11: só entram os de nota de hoje ≥ isto; vazio = sem mínimo. Na 3 e "
                  "na 6 a nota mínima é a F6 · F13: lucro do título (valor / o que custou − 1) a partir do qual se roda)")
     ws["G13"].font = Font(italic=True, size=9, color="808080")
-    ws["G11"] = ("(opção 0: N vazio = todos os que cumprem os critérios; o investimento inicial (F4) e cada reforço (F5) "
-                 "dividem-se entre ações e ETFs pela F7 (vazia = a meio); F11/F12 não contam · opções 7, 8: cada reforço põe estes valores em cada parte, na "
+    ws["G11"] = ("(opção 0: o N de ações/ETFs, a % em ações e a distribuição vêm da folha Compra (G4:H5, D7, H7); "
+                 "o investimento inicial (F4) e cada reforço (F5) dividem-se por essa % · opções 7, 8: cada reforço põe estes valores em cada parte, na "
                  "periodicidade escolhida; o investimento inicial reparte-se na mesma proporção)")
     ws["G11"].font = Font(italic=True, size=9, color="808080")
     ws["G9"].font = Font(italic=True, size=9, color="808080")
@@ -11700,6 +11708,7 @@ def folha_simulador(wb):
         ws.cell(SIM_LIN_SER - 1, j, h).font = Font(bold=True)
     for col in "UVWXY":
         ws.column_dimensions[col].hidden = True
+    _sim_folha_detalhe(ws)                            # V296: compras por data
     ch = LineChart()
     ch.title = "Valor da carteira vs dinheiro investido (€)"
     ch.add_data(Reference(ws, min_col=22, max_col=25, min_row=SIM_LIN_SER - 1, max_row=SIM_LIN_SER + SIM_MAX_SER - 1),
@@ -15079,6 +15088,124 @@ def _sim_notas_precos(tab):
     return nota.where(n_tend.notna() & sinal.notna() & n_mom.notna())
 
 
+def _sim_ler_compra(ex):
+    """V296: o que a folha Compra define (para a opção 0 do Simulador): % em ações (D7), mínimos (D4/D5), N melhores
+    (G4:H5) e a distribuição (H7)."""
+    c = {"min_a": None, "min_e": None, "pct_a": None, "n_a": None, "n_e": None, "dist": None}
+    try:
+        r = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "D4:D7"},
+                    {"op": "ler", "folha": FOLHA_COMPRA, "rng": "G4:H5"},
+                    {"op": "ler", "folha": FOLHA_COMPRA, "rng": "H7"}])
+        for k, lin in zip(("min_a", "min_e", None, "pct_a"), r[0]):
+            x = _num_ou(lin[0])
+            if k and x is not None:
+                c[k] = x / 100 if abs(x) > 1.5 else x
+        for lin, k, t_ in zip(r[1], ("n_a", "n_e"), CMP_N_TXT):
+            x = _num_ou(lin[1]) if txt(lin[0]) == t_ else None
+            c[k] = int(round(x)) if x is not None and x >= 1 else None
+        dv = txt(r[2][0][0]).strip().lower()
+        c["dist"] = (DIST_OPC[0] if dv.startswith("de") else DIST_OPC[1]) if dv else None
+    except BaseException as e:
+        print("   aviso: não li a folha Compra:", e)
+    return c
+
+
+def _sim_folha_detalhe(ws):
+    """V296: o quadro «Compras por data» (AA:AS), com as cores das folhas."""
+    from openpyxl.formatting.rule import ColorScaleRule as CSR_, FormulaRule as FR_
+    c0, r0, r1 = SIM_COL_DET, SIM_LIN_DET, SIM_LIN_DET + SIM_MAX_DET - 1
+    ws.cell(r0 - 2, c0, "Compras por data — o que contou na escolha em cada data e o lucro/prejuízo de cada compra até "
+                        "ao fim da simulação (▶ SIMULAR preenche; opções que escolhem em cada data)").font = Font(bold=True, size=12)
+    azul = PatternFill("solid", fgColor="1F4E78")
+    for j, (h, w, f) in enumerate(SIM_DET_CAB):
+        c = ws.cell(r0 - 1, c0 + j, h)
+        c.font, c.fill = Font(bold=True, color="FFFFFF", size=9), azul
+        c.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
+        ws.column_dimensions[get_column_letter(c0 + j)].width = w
+        fmt = {"data": "dd/mm/yyyy", "eur": '"€" #,##0.00', "pct": "+0.0%;-0.0%;0.0%", "nota": "0.00", "num": "0.00"}.get(f)
+        if fmt:
+            for r in range(r0, r1 + 1):
+                ws.cell(r, c0 + j).number_format = fmt
+        if f in ("nota", "num", "txt") and j > 2:
+            for r in range(r0, r1 + 1):
+                ws.cell(r, c0 + j).alignment = Alignment(horizontal="center")
+    ws.row_dimensions[r0 - 1].height = 48
+    L = lambda j: get_column_letter(c0 + j)
+    rng = lambda j: f"{L(j)}{r0}:{L(j)}{r1}"
+    for j in (5, 6, 7, 8, 9):                       # rentabilidades: verdes (como nas folhas, sem vermelhos)
+        ws.conditional_formatting.add(rng(j), CSR_(start_type="percentile", start_value=5, start_color="FFFFFF",
+                                                   mid_type="percentile", mid_value=50, mid_color="A9D18E",
+                                                   end_type="percentile", end_value=95, end_color="63BE7B"))
+    for j in (10, 11, 12, 13):                      # notas 0-5: as cores das notas
+        for lim, cor in ((4.5, "63BE7B"), (3.75, "A9D18E"), (2.75, "E2EFDA"), (2.25, "F4B183"), (1.5, "FFEB9C"),
+                         (-99, "F8696B")):
+            ws.conditional_formatting.add(rng(j), FR_(formula=[f"AND(ISNUMBER({L(j)}{r0}),{L(j)}{r0}>={lim})"],
+                                                       fill=PatternFill("solid", bgColor=cor), stopIfTrue=True))
+    for txt_, cor, fc in (("✔", "C6EFCE", "006100"), ("✘", "FFC7CE", "9C0006")):
+        ws.conditional_formatting.add(rng(15), FR_(formula=[f'LEFT({L(15)}{r0},1)="{txt_}"'],
+                                                   fill=PatternFill("solid", bgColor=cor), font=Font(color=fc)))
+    for cond, cor, fc in ((">0", "C6EFCE", "006100"), ("<0", "FFC7CE", "9C0006")):   # lucro verde / prejuízo vermelho
+        ws.conditional_formatting.add(rng(18), FR_(formula=[f"AND(ISNUMBER({L(18)}{r0}),{L(18)}{r0}{cond})"],
+                                                   fill=PatternFill("solid", bgColor=cor), font=Font(color=fc, bold=True)))
+
+
+def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
+    """V296: uma linha por compra (data × título) com o que contou na escolha e o lucro/prejuízo até ao fim."""
+    import pandas as pd
+    vazio = [[None] * len(SIM_DET_CAB) for _ in range(SIM_MAX_DET)]
+    det = _SIM_LOCAL.get("det") or []
+    if not dinamico or not det:
+        if not dinamico:
+            vazio[0][1] = "(o detalhe por data só existe nas opções que escolhem em cada data: 0, 5, 6, 8, 10, 12)"
+        return vazio
+    ims = {c: i for i, c in enumerate(SIM_MET)}
+    met = _SIM_LOCAL.get("det_met") or {}
+    rent = _SIM_LOCAL.get("det_rent")
+    ngf = _SIM_LOCAL.get("det_ng")
+    hoje = {txt(d.get("ticker")).upper(): d for d in linhas if txt(d.get("ticker"))}
+    fim = tab.ffill().iloc[-1]
+    okdf = _SIM_LOCAL.get("det_okdf")
+
+    def cumpria(dia, t):
+        if okdf is None or t not in okdf.columns:
+            return ""
+        sr = okdf[t].loc[:dia]
+        sr = sr[sr.index >= dia - pd.Timedelta(days=7)]
+        return "✔" if sr.notna().any() else "✘ (forçada)"
+    junta = {}
+    for dia, t, parte, px in det:                   # a mesma data e título (reforço + rodar) numa linha
+        k = (pd.Timestamp(dia), t)
+        a = junta.get(k)
+        junta[k] = (a[0] + parte, px) if a else (parte, px)
+    lin = []
+    for (dia, t), (parte, px) in sorted(junta.items()):
+        m = met.get((dia, t))
+        if m is None:                               # o dia de compra pode não ser um dos dias de cálculo
+            ds = [d_ for (d_, t_) in met if t_ == t and d_ <= dia]
+            m = met.get((max(ds), t)) if ds else None
+        m = m or []
+        g = lambda c: (float(m[ims[c]]) if len(m) > ims[c] and isinstance(m[ims[c]], (int, float)) else None)
+        r_ = None
+        if rent is not None and t in rent.columns:
+            sr = rent[t].loc[:dia].dropna()
+            r_ = float(sr.iloc[-1]) if len(sr) else None
+        ng_ = None
+        if ngf is not None and t in ngf.columns:
+            sg = ngf[t].loc[:dia].dropna()
+            ng_ = float(sg.iloc[-1]) if len(sg) else None
+        pf = float(fim[t]) if t in fim and pd.notna(fim[t]) else None
+        d_h = hoje.get(t) or {}
+        lin.append([dia.to_pydatetime(), nomes.get(t, t), t, "ETF" if tipos.get(t) == "ETF" else "Ação", round(parte, 2),
+                    r_, g("mom6"), g("val1"), g("val5"), g("val_sempre"), g("nivel_preco"), g("nota_geral"),
+                    g("saude_n"), ng_, d_h.get("beta") if isinstance(d_h.get("beta"), (int, float)) else None,
+                    cumpria(dia, t), round(px, 4), round(pf, 4) if pf else None,
+                    (pf / px - 1) if pf and px else None])
+    if len(lin) > SIM_MAX_DET:
+        print(f"   (detalhe: só as últimas {SIM_MAX_DET} de {len(lin)} compras)")
+        lin = lin[-SIM_MAX_DET:]
+    return (lin + vazio)[:SIM_MAX_DET]
+
+
 def met_acertar(met, linhas_hoje):
     """V295: as métricas de cada data (critérios) vêm só das cotações: a Nota pelo Negócio/Preço sai muito mais alta
     (sem qualidade, saúde, analistas nem nível de preço) e a saúde / qualidade faltam fora dos EUA — e o que falta
@@ -15199,6 +15326,7 @@ def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, 
                 s_fx = sum(fx_p.values())
                 for t, v_ in fx_p.items():
                     parte = dinheiro * v_ / max(1.0, s_fx)
+                    _SIM_LOCAL.setdefault("det", []).append((dia, t, parte, float(px[t])))   # V296
                     unid[t] = unid.get(t, 0.0) + parte / px[t]
                     inv_t[t] = inv_t.get(t, 0.0) + parte
                     custo[t] = custo.get(t, 0.0) + parte
@@ -15206,9 +15334,16 @@ def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, 
                 caixa = 0.0
             if esc:
                 w_ = {t: (max(float(nt[t]), 0.01) if as_notas and pd.notna(nt.get(t)) else 1.0) for t in esc}   # V236
+                if as_notas:                            # V296: sem nota (forçadas): a média das outras, não 1 (= 100%)
+                    v_ok = [max(float(nt[t]), 0.01) for t in esc if pd.notna(nt.get(t))]
+                    for t in esc:
+                        if pd.isna(nt.get(t)):
+                            w_[t] = sum(v_ok) / len(v_ok) if v_ok else 1.0
                 sw_ = sum(w_.values())
                 for t in esc:
                     parte = dinheiro * w_[t] / sw_
+                    if parte > 0:
+                        _SIM_LOCAL.setdefault("det", []).append((dia, t, parte, float(px[t])))   # V296
                     unid[t] = unid.get(t, 0.0) + parte / px[t]
                     inv_t[t] = inv_t.get(t, 0.0) + parte
                     custo[t] = custo.get(t, 0.0) + parte
@@ -15852,12 +15987,17 @@ def simular():
     nota_u = p.get("nota_usada") or SIM_NOTA[0]          # V221: F10 (Nota Global / pelos Ganhos / pelo Negócio/Preço)
     if nota_u not in SIM_NOTA:                           # V284: nomes antigos
         nota_u = SIM_NOTA[0]
+    cmp0 = None
+    _SIM_LOCAL["det"] = []                               # V296: compras por data
     if _sim_cod(p["comprar"]) == 0:                      # V287: «Respeitando os critérios»: a Rentabilidade dos que
         nota_u = SIM_NOTA[0]                             # cumprem os critérios em cada data
+        cmp0 = _sim_ler_compra(ex)                       # V296: e o que está na folha Compra
+        if cmp0.get("dist"):
+            p["dist"] = cmp0["dist"]
     usa_nc = nota_u == SIM_NOTA[1]                       # V284: os que NÃO cumprem os critérios (para comparar)
     usa_r = nota_u in (SIM_NOTA[0], SIM_NOTA[1])        # V276: Rentabilidade + mínimos (folha Critérios)
     mg_on = any(PAR[t_].get("mg") is not None for t_ in ("a", "e"))   # V283: Nota Global mínima -> precisa das notas
-    usa_g = nota_u in (SIM_NOTA[2], SIM_NOTA[3]) or mg_on
+    usa_g = nota_u in (SIM_NOTA[2], SIM_NOTA[3]) or mg_on or cmp0 is not None   # V296: a Nota Global no detalhe
     usa_n = True                                          # V283: os mínimos aplicam-se sempre (precisam das métricas)
     ids_e = {id(d) for d in etfs}
     for d in acoes + etfs:
@@ -15911,8 +16051,13 @@ def simular():
         acoes_c, etfs_c = acoes, etfs
     univ_c = {"Só ações": acoes_c, "Só ETFs": etfs_c}.get(p["entre"], acoes_c + etfs_c)
     if cod == 0:                                          # V287: critérios em cada data; N vazio = todos os que cumprem
-        n_a = int(p["n_a"]) if isinstance(p.get("n_a"), (int, float)) and p["n_a"] >= 1 else 10 ** 6
-        n_e = int(p["n_e"]) if isinstance(p.get("n_e"), (int, float)) and p["n_e"] >= 1 else 10 ** 6
+        c0_ = cmp0 or {}                                  # V296: a folha Compra manda (N, % em ações, distribuição)
+        n_a, n_e = c0_.get("n_a") or 10 ** 6, c0_.get("n_e") or 10 ** 6
+        if isinstance(c0_.get("pct_a"), (int, float)):
+            pa = float(c0_["pct_a"])
+        print(f"   da folha Compra: % em ações {pa if isinstance(pa, float) else 0.5:.0%}"
+              f"{'' if isinstance(c0_.get('pct_a'), (int, float)) else ' (vazia na Compra: a F7 ou a meio)'} · "
+              f"distribuição: {p.get('dist')} · N ações {c0_.get('n_a') or 'todas'} · N ETFs {c0_.get('n_e') or 'todos'}")
         if p["entre"] == SIM_ENTRE[1]:
             n_e = 0
         elif p["entre"] == SIM_ENTRE[2]:
@@ -16083,6 +16228,7 @@ def simular():
             met_sim = {}                                  # V276: subidas, tendência, nível de preço, saúde (cada data)
             notas_neg = _sim_notas_painel_g(loc[cols + cols_h], tipos, dias_c, sec, niveis_p, hold, met_sim)[cols]
             n_ac_ = met_acertar(met_sim, acoes + etfs)        # V295
+            _SIM_LOCAL["det_met"] = met_sim
             print(f"   critérios de cada data: Nota pelo Negócio/Preço acertada pela de hoje ({n_ac_} títulos); "
                   "saúde / qualidade / nível que faltam = os de hoje")
         niveis_p = niveis_p.reindex(tab.index)
@@ -16114,6 +16260,8 @@ def simular():
         if True:                                          # V276/V283: Rentabilidade em cada data + mínimos (sempre)
             rent_ = pd.DataFrame(index=pd.DatetimeIndex(dias_c), columns=cols, dtype=float)
             rent_nc = pd.DataFrame(index=pd.DatetimeIndex(dias_c), columns=cols, dtype=float)   # V284: os que não cumprem
+            rent_all = pd.DataFrame(index=pd.DatetimeIndex(dias_c), columns=cols, dtype=float)
+            _SIM_LOCAL["det_rent"] = rent_all
             for etf_, lst_ in ((False, acoes), (True, etfs)):
                 tks_ = {txt(d_.get("ticker")).upper() for d_ in lst_}
                 meus = [t for t in cols if t in tks_]
@@ -16149,6 +16297,7 @@ def simular():
                             ok_ = False
                     n_tot += 1
                     n_ok += ok_
+                    rent_all.at[dia, t] = r_                     # V296: para o detalhe
                     rent_.at[dia, t] = r_ if ok_ else float("nan")
                     if not ok_:
                         rent_nc.at[dia, t] = r_
@@ -16185,6 +16334,19 @@ def simular():
                 dsc_ = float(PESOS.get("ng_desc_e" if tipos.get(t_) == "ETF" else "ng_desc_a", 0.0) or 0.0)
                 if dsc_:
                     notas_p[t_] = (notas_p[t_] - dsc_).clip(lower=0)
+        if usa_g and notas_neg is not None and gnot is not None:   # V296: a Nota Global de cada data (detalhe)
+            try:
+                wn9, wg9 = float(PESOS.get("w_neg", 0.5) or 0), float(PESOS.get("w_gan", 0.5) or 0)
+                nn9 = notas_neg.reindex(gnot.index).astype(float)
+                ng9 = ((nn9 * wn9 + gnot * wg9) / (wn9 + wg9)) if wn9 + wg9 > 0 else nn9
+                ng9 = ng9.where(nn9.notna() & gnot.notna(), nn9.fillna(gnot))
+                for t_ in ng9.columns:
+                    dsc_ = float(PESOS.get("ng_desc_e" if tipos.get(t_) == "ETF" else "ng_desc_a", 0.0) or 0.0)
+                    if dsc_:
+                        ng9[t_] = (ng9[t_] - dsc_).clip(lower=0)
+                _SIM_LOCAL["det_ng"] = ng9
+            except BaseException:
+                pass
         if notas_r is not None and mg_on and usa_g:       # V283: Nota Global mínima em cada data
             wn, wg = float(PESOS.get("w_neg", 0.5) or 0), float(PESOS.get("w_gan", 0.5) or 0)
             nn_ = notas_neg.reindex(gnot.index).astype(float)
@@ -16209,15 +16371,7 @@ def simular():
                 notas_p = notas_p.where(notas_r.reindex(index=notas_p.index, columns=notas_p.columns).notna())
         notas_p = notas_p.reindex(tab.index)
         if cod == 0:                                      # V288: e os critérios de compra (folha Compra: D4 / D5)
-            mn_c = {"a": None, "e": None}
-            try:
-                rc_ = Excel(FICHEIRO).ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "D4:D5"}])[0]
-                for k_, lin_ in zip(("a", "e"), rc_):
-                    x_ = _num_ou(lin_[0])
-                    if x_ is not None:
-                        mn_c[k_] = x_ / 100 if abs(x_) > 1.5 else x_
-            except BaseException as e_:
-                print("   aviso: não li os mínimos da folha Compra:", e_)
+            mn_c = {"a": (cmp0 or {}).get("min_a"), "e": (cmp0 or {}).get("min_e")}   # V296
             for t_ in notas_p.columns:
                 m_c = mn_c["e" if tipos.get(t_) == "ETF" else "a"]
                 notas_p[t_] = notas_p[t_].where(notas_p[t_] > 0)
@@ -16227,6 +16381,7 @@ def simular():
                   + "".join(f"; {nm_} ≥ {mn_c[k_]:.1%}" for nm_, k_ in (("ações", "a"), ("ETFs", "e")) if mn_c[k_] is not None))
         if os.environ.get("PAINEL_SIM_DEBUG"):           # diagnóstico
             _SIM_LOCAL["dbg"] = {"rent": notas_r, "nc": rent_nc, "p": notas_p.copy(), "met": met_sim if 'met_sim' in dir() else None}
+        _SIM_LOCAL["det_okdf"] = notas_p                  # V296: cumpria (critérios + compra) nessa data?
         if esp_df is not None:                            # V209: «esperar» = preço abaixo da média de 200 dias −5%
             notas_p = notas_p.mask(esp_df.reindex(columns=notas_p.columns).fillna(False).astype(bool))
         nm_ = float(PESOS.get("neg_min", 0.0) or 0.0)    # V272: só com Nota pelo Negócio/Preço ≥ mínimo (nessa data)
@@ -16405,7 +16560,11 @@ def simular():
     tit_w = ([_link_linha(l_, 0, 1, "O", SIM_LIN_TIT + i_) for i_, l_ in enumerate(titulos)]
              + vazio(SIM_MAX_TIT, 7))[:SIM_MAX_TIT]                     # V234: nome com ligação
     ser_w = (serie + vazio(SIM_MAX_SER, 5))[:SIM_MAX_SER]
+    det_w = _sim_detalhe(tab, nomes, tipos if "tipos" in dir() else {}, acoes + etfs, dinamico)   # V296
     ops = [{"op": "escrever", "folha": FOLHA_SIM, "rng": cel, "valores": [[v]]} for cel, v in resumo]
+    c0d_, c1d_ = get_column_letter(SIM_COL_DET), get_column_letter(SIM_COL_DET + len(SIM_DET_CAB) - 1)
+    ops += [{"op": "escrever", "folha": FOLHA_SIM, "rng": f"{c0d_}{SIM_LIN_DET}:{c1d_}{SIM_LIN_DET + SIM_MAX_DET - 1}",
+             "valores": det_w}]
     ops += [{"op": "escrever", "folha": FOLHA_SIM, "rng": f"N{SIM_LIN_TIT}:T{SIM_LIN_TIT + SIM_MAX_TIT - 1}",
              "valores": tit_w},
             {"op": "escrever", "folha": FOLHA_SIM, "rng": f"U{SIM_LIN_SER}:Y{SIM_LIN_SER + SIM_MAX_SER - 1}",
