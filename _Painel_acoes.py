@@ -293,9 +293,9 @@ RAZOAVEL_SIGMAS = 1.0
 # Colunas da tabela, por ordem: (chave, cabeçalho, largura, formato, grupo)
 #   formato: "txt", "preco" ou "pct";  grupo: decide a cor do cabeçalho
 COLS = [("sel", "Atualizar (x)", 3, "txt", "sel"),
-        ("ncomp", "Não comprar (x)", 4, "txt", "sel"),     # V262: x = nunca se compra (Compra, Simulador); linha a rosa
+        ("ncomp", "Não comprar / Repetido (x)", 4, "txt", "sel"),   # V302: era «Não comprar (x)»     # V262: x = nunca se compra (Compra, Simulador); linha a rosa
         ("det", "Detido (x)", 4, "txt", "det"),
-        ("corr", "Plataforma", 13, "txt", "det"),       # V242: na coluna C (vem da folha Posição)
+        ("corr", "Plataforma", 13, "txt", "det"),       # V242: na coluna C (vem da folha Os meus títulos)
         ("qtd", "Nº de ações detidas", 7, "qtd", "det"), ("pcompra", "Preço médio de compra (por ação)", 8, "preco", "det"),
         ("valor_eur", "Valor detido (€)", 12, "eur", "det"), ("lp_eur", "Lucro / prejuízo (€)", 8, "eur", "det"),
         ("lp_pct", "Lucro / prejuízo (%)", 7, "pct", "det"),
@@ -486,7 +486,7 @@ _movc = [(k_, h_, 11 if f_ == "pct" else 9, f_, "rent") for k_, h_, w_, f_, g_ i
 _i = [c[0] for c in COLS].index("nota_glob")
 COLS = [c for c in COLS[:_i] if c[0] not in _mov] + R_COLS + _movc + [c for c in COLS[_i:] if c[0] not in _mov]
 G_KEYS = [c[0] for c in G_COLS + G_COLS2]
-CORRETORAS = ["T212", "TRep", "T212+TRep", "TRD212", "IBKR", "TRD212+IBKR"]   # V237: + as da folha Posição
+CORRETORAS = ["T212", "TRep", "T212+TRep", "TRD212", "IBKR", "TRD212+IBKR"]   # V237: + as da folha Os meus títulos
 FONTE9 = {"corr", "qtd", "pcompra", "valor_eur", "lp_eur", "lp_pct", "preco_hora", "sinal", "saude", "lp_txt"}
 SIMBOLO = {"EUR": "€", "USD": "$", "GBP": "£", "GBp": "p", "CHF": "CHF", "JPY": "¥", "DKK": "DKK", "SEK": "SEK",
            "NOK": "NOK", "CAD": "C$", "AUD": "A$", "HKD": "HK$", "ARS": "ARS", "BRL": "R$", "TWD": "NT$", "KRW": "₩",
@@ -536,6 +536,7 @@ COL = {k: j for j, (k, *_) in enumerate(COLS, start=1)}   # chave -> nº da colu
 CAB_ETF = {"nota": "Nota geral ETF (pesos na folha Ponderações)"}
 CAB_RANK = [h for _, h, *_ in COLS]
 CAB_ALIAS = {
+    "Não comprar (x)": "ncomp",                  # V302
     "Longo prazo: subida média por ano (desde sempre; 10 anos; 5 anos; 3 anos; 1 ano)": "lp_txt",   # V246
     "Corretora": "corr",                         # V239: agora «Plataforma»                                  # V221: cabeçalhos antigos (V218) -> chave, para ler livros anteriores
     "Nota global: nota geral + nível de preço (2 : 1, folha Ponderações)": "nota_geral",
@@ -798,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V301", "04/12/2026"
+VERSAO, DATA_VERSAO = "V302", "04/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1103,7 +1104,8 @@ def folha_carteira(wb, linhas, etfs):
 
 QUADRO = None         # dados da janela da posição (depois de cada ▶ ATUALIZAR)
 FICH_POS = os.path.join(PASTA_AUX, "_Painel_acoes_posicao.json")
-FOLHA_MOV = "Posição"                             # V237: compras e vendas (daqui vêm os x, o nº e o preço médio)
+FOLHA_MOV = "Os meus títulos"                     # V302: era «Posição»
+FOLHA_MOV_ANT = "Posição"                         # V237: compras e vendas (daqui vêm os x, o nº e o preço médio)
 FICH_MOV = os.path.join(PASTA_AUX, BASE + "_movimentos.json")
 MOV_CAB = ["Plataforma", "Operação", "Título", "Tipo", "Ticker", "Data", "Quantidade", "Valor (€)", "Preço por ação (€)",
            "Despesas (€)"]                        # V256: comissões, taxas de câmbio, impostos (descontam no lucro)
@@ -1148,7 +1150,7 @@ def _mov_data(v):
 
 
 def mov_ler_linhas(rows, nomes):
-    """Linhas lidas de B6:I… da folha Posição -> [{plat, op, nome, ticker, tipo, data, qtd, valor}]."""
+    """Linhas lidas de B6:I… da folha Os meus títulos -> [{plat, op, nome, ticker, tipo, data, qtd, valor}]."""
     por_nome = {m: (t, tp) for m, t, tp in nomes}
     por_tk = {t: (m, tp) for m, t, tp in nomes}
     so_nome = {}
@@ -1276,7 +1278,7 @@ def pos_serie(movs, moedas):
 
 
 def folha_movimentos(wb, linhas, etfs, movs):
-    """V237: folha Posição: compras e vendas (plataforma, operação, título, data, quantidade, valor)."""
+    """V237: folha Os meus títulos: compras e vendas (plataforma, operação, título, data, quantidade, valor)."""
     from openpyxl.worksheet.datavalidation import DataValidation
     ws = wb.create_sheet(FOLHA_MOV)
     nomes = mov_nomes([(d.get("nome"), d.get("ticker"), "Ação") for d in linhas]
@@ -1373,7 +1375,7 @@ def dados_posicao(linhas, etfs):
     desp["total"] = desp["acoes"] + desp["etfs"]
     tit.sort(key=lambda x: -x[3])
     serie, tirs = [], {}
-    try:                                               # V237: Resultado e TIR ao longo do tempo (folha Posição)
+    try:                                               # V237: Resultado e TIR ao longo do tempo (folha Os meus títulos)
         movs = mov_guardados() or []
         if movs:
             moedas = {txt(d.get("ticker")).upper(): txt(d.get("moeda")) for d in list(linhas) + list(etfs)}
@@ -1643,8 +1645,10 @@ def ver_posicao():
         ls = []
         for idx, tab in zip((1, 2), r):
             ls.append(linhas_por_cabecalho(tab, idx))
-        try:                                            # V237: as compras e vendas como estão na folha Posição
-            rm = _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0}:K{MOV_L0 + MOV_MAX - 1}"}]) or [[]]
+        try:                                            # V237: as compras e vendas como estão na folha Os meus títulos
+            rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0}:K{MOV_L0 + MOV_MAX - 1}"}]) or
+                  _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0}:K{MOV_L0 + MOV_MAX - 1}"}])
+                  or [[]])
             nomes = mov_nomes([(d.get("nome"), d.get("ticker"), "Ação") for d in ls[0]]
                               + [(d.get("nome"), d.get("ticker"), "ETF") for d in ls[1]])
             mv = mov_ler_linhas(rm[0], nomes)
@@ -1691,6 +1695,11 @@ def marca_detido(d, det, qtd):
 def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), estado=None):
     global L0
     L0 = L0_NOVO                                  # V190: o livro novo tem o cabeçalho na linha 10
+    ap_ = apag_mao()                              # V302: os apagados (✖ APAGAR MARCADOS) saem
+    if ap_:
+        linhas = [d for d in linhas if txt(d.get("ticker")).upper() not in ap_ or e_detido(d.get("det"))]
+        etfs = [d for d in (etfs or []) if txt(d.get("ticker")).upper() not in ap_ or e_detido(d.get("det"))]
+        acrescentados = [a for a in (acrescentados or []) if txt(a[2]).upper() not in ap_]
     if not any("g_nota" in d for d in list(linhas) + list(etfs or [])):
         g_juntar(linhas, False)                   # nota pelos ganhos do último cálculo
         g_juntar(etfs or [], True)
@@ -1707,7 +1716,7 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         print("   aviso: calibração da nota pelo negócio/preço:", e)
     mov_tk = estado.get("mov_tk")
     for d in list(linhas) + list(etfs):
-        if mov_tk:                                    # V237: tudo vem da folha Posição
+        if mov_tk:                                    # V237: tudo vem da folha Os meus títulos
             q_, pm_, pl_ = mov_tk.get(txt(d.get("ticker")).upper(), (0, None, ""))
             if q_ and q_ > 1e-9:
                 d["det"], d["qtd"], d["pcompra"], d["corr"] = "x", q_, pm_, pl_ or d.get("corr")
@@ -1733,6 +1742,10 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
             if v not in (None, ""):
                 p[cel] = v
     folha_acrescentados(wb, acrescentados)
+    try:
+        folha_apagados(wb)                        # V302
+    except Exception as e:
+        print("   aviso: folha Apagados não criada:", e)
     wb.active = 0
     try:
         folha_compra(wb)
@@ -1747,7 +1760,7 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
     except Exception as e:
         import traceback
         traceback.print_exc()
-        print("   aviso: folha Posição não criada:", e)
+        print("   aviso: folha Os meus títulos não criada:", e)
     try:
         if not PESOS_LIDOS[0]:                        # V247: nunca escrever as de omissão por cima das do utilizador
             carregar_pesos(Excel(FICHEIRO) if os.name == "nt" or os.path.exists(FICHEIRO) else None)
@@ -1762,14 +1775,9 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         folha_simulador(wb)
     except Exception as e:
         print("   aviso: folha Simulador não criada:", e)
-    try:
-        folha_historico(wb, linhas, etfs)
-    except Exception as e:
-        print("   aviso: folha Histórico não criada:", e)
-    try:
-        folha_evolucao(wb)
-    except Exception as e:
-        print("   aviso: folha Evolução não criada:", e)
+    for f_ in ("Histórico", "Evolução"):              # V302: as folhas Histórico e Evolução saíram
+        if f_ in wb.sheetnames:
+            del wb[f_]
     try:
         folha_comp_rent(wb)
     except Exception as e:
@@ -1792,7 +1800,13 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
             wb.move_sheet(FOLHA_PAR, offset=wb.sheetnames.index(FOLHA_COMPRA) + 1 - wb.sheetnames.index(FOLHA_PAR))
     except Exception as e:
         print("   aviso: folha Critérios não criada:", e)
-    for nome in ("Acrescentados", FOLHA_PESOS):   # no fim (pouco usadas); a otimização em penúltimo
+    if FOLHA_MOV in wb.sheetnames and "Carteira" in wb.sheetnames:   # V302: Os meus títulos -> Carteira -> Comp Rent
+        wb.move_sheet(FOLHA_MOV, offset=wb.sheetnames.index(FOLHA_PAR if FOLHA_PAR in wb.sheetnames else FOLHA_COMPRA)
+                      + 1 - wb.sheetnames.index(FOLHA_MOV))
+        wb.move_sheet("Carteira", offset=wb.sheetnames.index(FOLHA_MOV) + 1 - wb.sheetnames.index("Carteira"))
+        if FOLHA_CRT in wb.sheetnames:
+            wb.move_sheet(FOLHA_CRT, offset=wb.sheetnames.index("Carteira") + 1 - wb.sheetnames.index(FOLHA_CRT))
+    for nome in ("Acrescentados", FOLHA_APAG, FOLHA_PESOS):   # no fim (pouco usadas)
         if nome in wb.sheetnames:
             wb.move_sheet(nome, offset=len(wb.sheetnames) - 1 - wb.sheetnames.index(nome))
     frente = [n_ for n_ in (FOLHA_A2, FOLHA_E2) if n_ in wb.sheetnames]
@@ -1968,6 +1982,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws.merge_cells("A2:D2")
     botao(ws, "A2", "▶ ATUALIZAR TUDO", f"{PROTOCOLO}://atualizar/tudo", "1F3B57", "0F2236", 11)
     ws.row_dimensions[2].height = 24
+    ws.merge_cells("M2:N2")                       # V302
+    botao(ws, "M2", "✖ APAGAR MARCADOS (x col. A)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
     # linha 3: ▶ ATUALIZAR · o que atualizar · Ordenar por · ↕ ORDENAR · data
     ws.merge_cells("A3:D3")
     botao(ws, "A3", "▶ ATUALIZAR " + ("AÇÕES" if ranking else "ETFs"),
@@ -2448,7 +2464,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L12", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L12"}   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -5667,7 +5683,6 @@ def incluir_novos(novos):
     criterios, acrescentados, estado = ler_estado()
     carregar_pesos(ex)                                    # V247: as Ponderações como estão (antes ficavam as de omissão)
     carregar_simulador(ex)                                # V213: o que está escrito no Simulador e no Histórico
-    carregar_historico(ex)
     base = re.sub(r" · \+\d+ acrescentado.*$", "", txt(r[2][0][0]) or "Atualizado")
     texto = base + f" · +{len(novos)} acrescentado(s) em {datetime.now():%d/%m/%Y %H:%M}"
     wb = construir(folhas[1], texto, folhas[2], criterios, acrescentados, estado)
@@ -5677,6 +5692,121 @@ def incluir_novos(novos):
 
 
 FICH_APAG = os.path.join(PASTA_AUX, BASE + "_titulos_apagados.json")   # V251
+FOLHA_APAG = "Apagados"                                # V302: os apagados com ✖ APAGAR MARCADOS
+_APAG_MAO = {}
+
+
+def apag_mao(recarregar=False):
+    """V302: {TICKER: [nome, tipo, data]} dos títulos apagados com ✖ APAGAR MARCADOS (não voltam ao painel)."""
+    if recarregar or not _APAG_MAO.get("_lido"):
+        _APAG_MAO.clear()
+        _APAG_MAO["_lido"] = True
+        _APAG_MAO["d"] = {k.upper(): v for k, v in (_ler_json(FICH_APAG, {}).get("mao") or {}).items()}
+    return _APAG_MAO["d"]
+
+
+def apag_mao_gravar(d):
+    g = _ler_json(FICH_APAG, {})
+    g["mao"] = d
+    _gravar_json(FICH_APAG, g)
+    apag_mao(True)
+
+
+def folha_apagados(wb):
+    """V302: a lista dos títulos apagados. Para um voltar: apaga a linha aqui e faz ▶ ATUALIZAR."""
+    ws = wb.create_sheet(FOLHA_APAG)
+    ws["A1"] = "Títulos apagados (com ✖ APAGAR MARCADOS nas folhas Ações / ETFs)"
+    ws["A1"].font = Font(size=14, bold=True)
+    ws["A2"] = ("Não voltam ao painel (nem pelas listas do script, nem pela folha Acrescentados, nem pelas ações dos ETFs) e "
+                "deixam de ser descarregados. Para um voltar: apaga a linha dele aqui e faz ▶ ATUALIZAR.")
+    ws["A2"].font = Font(italic=True, size=9, color="595959")
+    for j, (h, w) in enumerate(zip(("Ticker Yahoo", "Empresa / ETF", "Tipo", "Apagado em"), (16, 40, 8, 14)), 1):
+        c = ws.cell(AC_L0, j, h)
+        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="7F7F7F")
+        ws.column_dimensions[get_column_letter(j)].width = w
+    for i, (t, v) in enumerate(sorted(apag_mao().items()), start=AC_L0 + 1):
+        v = (list(v or []) + [None] * 3)[:3]
+        for j, x in enumerate([t] + v, 1):
+            ws.cell(i, j, x)
+    ws.freeze_panes = f"A{AC_L0 + 1}"
+
+
+def ler_apagados_folha(ex):
+    """V302: os que o utilizador tirou da folha Apagados voltam (saem da lista)."""
+    try:
+        r = ex.ops([{"op": "ler", "folha": FOLHA_APAG, "rng": f"A{AC_L0}:A{AC_L0 + MAX_LINHAS}"}])[0]
+    except BaseException:
+        return
+    if not r or txt(r[0][0]) != "Ticker Yahoo":
+        return
+    na_folha = {txt(l[0]).upper() for l in r[1:] if txt(l[0])}
+    d = dict(apag_mao())
+    voltam = [t for t in d if t not in na_folha]
+    if voltam:
+        for t in voltam:
+            d.pop(t, None)
+        apag_mao_gravar(d)
+        g = _ler_json(FICH_APAG, {})
+        g["apag"] = sorted(set(g.get("apag", [])) - set(voltam))
+        _gravar_json(FICH_APAG, g)
+        print(f"Folha Apagados: {len(voltam)} título(s) voltam ao painel: " + ", ".join(voltam[:12]))
+
+
+def apagar_marcados(idx):
+    """V302: ✖ APAGAR MARCADOS: os títulos com x na coluna A desta folha saem do painel (e da folha Acrescentados) e
+    passam para a folha Apagados. Os que tens não se apagam."""
+    ex = Excel(FICHEIRO)
+    ultima = get_column_letter(len(COLS))
+    r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0]
+    linhas = linhas_por_cabecalho(r, idx)
+    marc = [d for d in linhas if txt(d.get("sel")).lower() == "x"]
+    tenho = [d for d in marc if e_detido(d.get("det"))]
+    marc = [d for d in marc if not e_detido(d.get("det"))]
+    if tenho:
+        print("Não se apagam os que tens: " + ", ".join(txt(d.get("nome")) for d in tenho))
+    if not marc:
+        print("Nenhum título com x na coluna A (Atualizar) para apagar.")
+        return
+    lista = "\n".join(f"· {txt(d.get('nome'))} ({txt(d.get('ticker'))})" for d in marc[:25]) + \
+        (f"\n… e mais {len(marc) - 25}" if len(marc) > 25 else "")
+    try:
+        from tkinter import Tk, messagebox
+        w = Tk()
+        w.withdraw()
+        w.attributes("-topmost", True)
+        ok = messagebox.askyesno("Apagar títulos", f"Apagar {len(marc)} título(s) do painel?\n\n{lista}\n\n"
+                                 "Passam para a folha Apagados (para voltarem, apaga lá a linha).", parent=w)
+        w.destroy()
+    except Exception:
+        ok = True
+    if not ok:
+        print("Cancelado: nada foi apagado.")
+        return
+    d_ = dict(apag_mao())
+    hoje_ = datetime.now().strftime("%d/%m/%Y")
+    for d in marc:
+        d_[txt(d.get("ticker")).upper()] = [txt(d.get("nome")), "ETF" if idx == 2 else "Ação", hoje_]
+    apag_mao_gravar(d_)
+    tks = {txt(d.get("ticker")).upper() for d in marc}
+    try:                                                 # sai da folha Acrescentados
+        acr = ler_acrescentados(ex)
+        fica = [a for a in acr if a[2].upper() not in tks]
+        if len(fica) != len(acr):
+            vals = [list(a) for a in fica] + [[None] * 5 for _ in range(len(acr) - len(fica))]
+            ex.ops([{"op": "escrever", "folha": FOLHA_ACR, "rng": f"A{AC_L0 + 1}:E{AC_L0 + len(vals)}",
+                     "valores": vals}])
+            guardar_copia_acr(fica)
+            print(f"   {len(acr) - len(fica)} saíram da folha Acrescentados.")
+    except BaseException as e:
+        print("   aviso: folha Acrescentados:", e)
+    try:                                                 # na folha Apagados (se já existir)
+        lst_ = sorted(d_.items())
+        ex.ops([{"op": "escrever", "folha": FOLHA_APAG, "rng": f"A{AC_L0 + 1}:D{AC_L0 + len(lst_)}",
+                 "valores": [[t] + (list(v) + [None] * 3)[:3] for t, v in lst_]}])
+    except BaseException:
+        print("   (a folha Apagados aparece no próximo ▶ ATUALIZAR)")
+    print(f"Apagados: {', '.join(sorted(tks))}. Saem já da vista; no próximo ▶ ATUALIZAR deixam de estar na folha.")
+    ordenar(idx)
 APAGADOS = set()          # V251: tickers cujas linhas o utilizador apagou das folhas: não voltam no ▶ ATUALIZAR
 
 
@@ -5703,6 +5833,7 @@ def apagados_atualizar(ant):
     _gravar_json(FICH_APAG, g)
     APAGADOS.clear()
     APAGADOS.update(apag)
+    APAGADOS.update(apag_mao())                   # V302
 
 
 FICH_V257 = os.path.join(PASTA_AUX, BASE + "_v257_acrescentados.json")
@@ -6828,7 +6959,7 @@ def ler_estado():
                     estado.setdefault("tit_mov", []).extend(
                         (_nome_de(v[jn]), txt(v[jt]).upper(), (txt(v[jtp]) if jtp is not None else "") or ("Ação" if idx == 1 else "ETF"))
                         for v in linhas_t)
-                    for v in t[0][1:]:                  # V237: sementes da folha Posição (o que já está nas folhas)
+                    for v in t[0][1:]:                  # V237: sementes da folha Os meus títulos (o que já está nas folhas)
                         if txt(v[jt]) and jq is not None and jp is not None and qtd_detida(v[jq]) and qtd_detida(v[jp]):
                             estado.setdefault("sem_mov", []).append(
                                 {"plat": {"T212": "TRD212", "T212+TRep": "TRD212"}.get(txt(v[jc]) if jc is not None else "", ""),
@@ -6860,9 +6991,10 @@ def ler_estado():
                 estado["pcompra"] = {**ler_qtd("pcompra"), **estado.get("pcompra", {})}
                 estado["corr"] = {**ler_qtd("corr"), **estado.get("corr", {})}
                 print("Aviso: não consegui ler os x de uma das folhas; mantenho também os detidos guardados.")
-            # V237: compras e vendas da folha Posição -> x, nº, preço médio e corretora
+            # V237: compras e vendas da folha Os meus títulos -> x, nº, preço médio e corretora
             nomes_m = mov_nomes(estado.get("tit_mov") or [])
-            rm = _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}])
+            rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]) or
+                  _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]))
             if rm and txt(rm[0][0][0]) == MOV_CAB[0]:
                 movs = mov_ler_linhas(rm[0][1:], nomes_m)
                 mov_gravar(movs)
@@ -6928,6 +7060,7 @@ def ler_estado():
                            [{"op": "ler", "folha": pf, "rng": c} for c in cels])
                 if r and txt(r[0][0][0]) == CAB_P[-1]:
                     estado["proc"][pf] = {c: r[k + 1][0][0] for k, c in enumerate(cels)}
+        ler_apagados_folha(ex)                     # V302
         try:
             acrescentados = ler_acrescentados(ex)
         except SystemExit:
@@ -7269,7 +7402,8 @@ def atualizar_precos(reclassificar=False, ganhos=False):
         apagados_atualizar({k_: v_[1] for k_, v_ in folhas.items()})
         apagados_foto(folhas[1][1], folhas[2][1])
     try:                                          # V243: também aqui os x, nº, preço médio e plataforma da Posição
-        rm = _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}])
+        rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]) or
+              _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]))
         if rm and txt(rm[0][0][0]) == MOV_CAB[0]:
             nomes_ = mov_nomes([(d.get("nome"), d.get("ticker"), "Ação" if idx == 1 else "ETF")
                                 for idx, (_, ls) in folhas.items() for d in ls])
@@ -7285,7 +7419,7 @@ def atualizar_precos(reclassificar=False, ganhos=False):
                         else:
                             d["det"], d["qtd"], d["pcompra"], d["corr"] = "", None, None, None
     except Exception as e:
-        print("   aviso: folha Posição:", e)
+        print("   aviso: folha Os meus títulos:", e)
     tickers = sorted({txt(d["ticker"]) for _, ls in folhas.values() for d in ls})
     precos = {} if reclassificar else precos_agora(tickers)
     ops, n_ok = [], 0
@@ -7452,12 +7586,12 @@ main{padding:8px 10px 40px}
 <header>
 <div style="display:flex;align-items:center;gap:8px"><h1 style="flex:1">Painel de ações</h1>
 <button id="bt" style="display:none;border:0;border-radius:8px;padding:6px 10px;background:rgba(255,255,255,.2);color:#fff;font-size:14px">↻ Atualizar tudo</button></div>
-<div id="mn" style="display:none;margin-top:6px;gap:6px;flex-wrap:wrap"><button class="tab" data-a="precos">Preços</button><button class="tab" data-a="completa">Tudo</button><button class="tab" data-a="assinalados">Assinalados</button><input id="ng" class="tab" type="number" min="0" max="5" step="0.1" placeholder="NG ≥" style="width:70px"><button class="tab" id="ngok">OK</button></div>
+<div id="mn" style="display:none;margin-top:6px;gap:6px;flex-wrap:wrap"><button class="tab" data-a="precos">Preços</button><button class="tab" data-a="completa">Tudo</button><button class="tab" data-a="assinalados">Assinalados</button><input id="ng" class="tab" type="text" inputmode="decimal" placeholder="Rent. ≥ %" style="width:84px"><button class="tab" id="ngok">OK</button></div>
 <div class="at" id="av" style="display:none;margin-top:4px;font-weight:600"></div>
 <div class="at" id="at"></div>
 <div class="tabs"><button class="tab on" data-t="A">Ações</button><button class="tab" data-t="E">ETFs</button><button class="tab" data-t="X">Detidos</button><button class="tab" data-t="C">Compra</button><button class="tab" data-t="G">Gráficos</button></div>
 <div class="bar"><input id="q" type="search" placeholder="Procurar nome ou código"><select id="o">
-<option value="gl:d">Nota Global (5 → 0)</option><option value="ngl">Melhor Nota Global, nível de preço igual ou maior a…</option><option value="g5:d">Nota pelos Ganhos (5 → 0)</option><option value="g5p">Melhor Nota pelos Ganhos, nível de preço igual ou maior a…</option><option value="ng:d">Nota pelo Negócio/Preço (5 → 0)</option><option value="ngp">Melhor Nota pelo Negócio/Preço, nível de preço igual ou maior a…</option><option value="nt">Nota geral (sem o preço)</option><option value="bpg">Mais barata primeiro, nota pelo negócio/preço igual ou maior a…</option><option value="ngg">Melhor nota pelo negócio/preço, nota pelos ganhos igual ou maior a…</option><option value="bp">Melhor preço para comprar</option><option value="bpm">Mais barata primeiro, nota igual ou maior a…</option><option value="ntp">Melhor nota, nível de preço igual ou maior a…</option><option value="pt:d">Pontuação do sinal</option><option value="np:d">Nível de preço (mais barata primeiro)</option><option value="q:d">Qualidade</option><option value="s:d">Saúde financeira</option><option value="o.pot:d">Analistas (alvo / preço)</option><option value="o.justo_pct:d">Valor justo / preço</option><option value="be:a">Beta (mais defensivas primeiro)</option><option value="be:d">Beta (mais voláteis primeiro)</option><option value="o.var1d:d">Subida no último dia</option><option value="o.var1m:d">Subida no último mês</option><option value="o.val_sempre:d">Valorização desde sempre</option><option value="o.val10:d">Valorização 10 anos</option><option value="o.val5:d">Valorização 5 anos</option><option value="o.val3:d">Valorização 3 anos</option><option value="o.val1:d">Valorização 1 ano</option><option value="o.dist0:a">Mais abaixo do máx. da semana</option><option value="vd">Valor detido</option><option value="tmp">Compra máx. mais perto</option><option value="n">Nome</option></select></div><div id="nmb"><span id="nml">Nota geral igual ou maior a</span><input id="nm" type="text" inputmode="decimal" value="4"><span id="nmc" style="opacity:.8"></span></div>
+<option value="rbok">Rentabilidade (cumprem os critérios)</option><option value="rbnc">Rentabilidade (não cumprem os critérios)</option><option value="rbsd">Todos (ordenados pela Rentabilidade, sem os «.»)</option><option value="rbtd">Todos (ordenados pela Rentabilidade)</option><option value="pj:a">Preço / valor justo (mais baratos primeiro)</option><option value="gl:d">Nota Global (5 → 0)</option><option value="ngl">Melhor Nota Global, nível de preço igual ou maior a…</option><option value="g5:d">Nota pelos Ganhos (5 → 0)</option><option value="g5p">Melhor Nota pelos Ganhos, nível de preço igual ou maior a…</option><option value="ng:d">Nota pelo Negócio/Preço (5 → 0)</option><option value="ngp">Melhor Nota pelo Negócio/Preço, nível de preço igual ou maior a…</option><option value="nt">Nota geral (sem o preço)</option><option value="bpg">Mais barata primeiro, nota pelo negócio/preço igual ou maior a…</option><option value="ngg">Melhor nota pelo negócio/preço, nota pelos ganhos igual ou maior a…</option><option value="bp">Melhor preço para comprar</option><option value="bpm">Mais barata primeiro, nota igual ou maior a…</option><option value="ntp">Melhor nota, nível de preço igual ou maior a…</option><option value="pt:d">Pontuação do sinal</option><option value="np:d">Nível de preço (mais barata primeiro)</option><option value="q:d">Qualidade</option><option value="s:d">Saúde financeira</option><option value="o.pot:d">Analistas (alvo / preço)</option><option value="o.justo_pct:d">Valor justo / preço</option><option value="be:a">Beta (mais defensivas primeiro)</option><option value="be:d">Beta (mais voláteis primeiro)</option><option value="o.var1d:d">Subida no último dia</option><option value="o.var1m:d">Subida no último mês</option><option value="o.val_sempre:d">Valorização desde sempre</option><option value="o.val10:d">Valorização 10 anos</option><option value="o.val5:d">Valorização 5 anos</option><option value="o.val3:d">Valorização 3 anos</option><option value="o.val1:d">Valorização 1 ano</option><option value="o.dist0:a">Mais abaixo do máx. da semana</option><option value="vd">Valor detido</option><option value="tmp">Compra máx. mais perto</option><option value="n">Nome</option></select></div><div id="nmb"><span id="nml">Nota geral igual ou maior a</span><input id="nm" type="text" inputmode="decimal" value="4"><span id="nmc" style="opacity:.8"></span></div>
 </header>
 <div id="glob" style="display:none"></div>
 <div id="qd" style="display:none;position:fixed;top:70px;left:8px;right:8px;z-index:20;background:#fffbe6;color:#222;border:1px solid #c9b458;border-radius:12px;padding:10px 34px 10px 12px;box-shadow:0 6px 24px rgba(0,0,0,.25);font-size:13px;line-height:1.5"><button id="qdx" style="position:absolute;top:6px;right:6px;width:24px;height:24px;border:0;border-radius:50%;background:#d93025;color:#fff;font-weight:700">✕</button><div id="qdt"></div></div>
@@ -7495,9 +7629,9 @@ if(D.gh&&D.gh.t){
   bt.style.display='block';
   bt.onclick=()=>pedirTudo();
   const ng=document.getElementById('ng');
-  document.getElementById('ngok').onclick=()=>{const v=parseFloat(String(ng.value).replace(',','.'));
-    if(!(v>=0&&v<=5)){av.style.display='block';av.textContent='Escreve uma nota geral de 0 a 5.';return;}
-    pedir({dataset:{a:'ng:'+v}});ng.value='';};
+  document.getElementById('ngok').onclick=()=>{let v=parseFloat(String(ng.value).replace('%','').replace(',','.'));   // V302: Rentabilidade ≥ %
+    if(isNaN(v)){av.style.display='block';av.textContent='Escreve a Rentabilidade mínima em % (ex.: 15).';return;}
+    if(Math.abs(v)>1.5)v/=100;pedir({dataset:{a:'rb:'+v}});ng.value='';};
   mn.querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>pedir(b));
   window.pedirTudo=()=>{
     let u=0;try{u=+sessionStorage.getItem('pedido')||0;}catch(e){}
@@ -7563,7 +7697,7 @@ function cartao(d){
   let h=`<div class="card${d.ds?' ds':''}"><div class="top"><div class="nota" style="background:${GL!=null?corGL(GL,d.lf):cn};color:#1c1e21" title="Nota Global (Negócio/Preço + Ganhos) · em baixo: Nota pelos Ganhos e Nota pelo Negócio/Preço${d.np!=null?' · nível de preço '+num(d.np,2)+'/5':''}">${GL==null?'–':num(GL,2)}${G5!=null?pq('ganhos',G5,corG5(G5,d.lf)):''}${NG!=null?pq('negócio',NG,d.ca?cn:corNG(NG)):''}</div>
   <div class="nm"><b>${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/quote/${encodeURIComponent(d.t)}/" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}</b><span>${esc(d.c)} · ${esc(d.t)}</span></div>
   <div class="px">${pr(d.p)} ${esc(d.m)}<span>sinal ${d.pt==null?'–':num(d.pt,d.pt%1?1:0)}</span></div></div>
-  ${(d.be!=null||(d.pr!=null&&d.pr>0))?`<span style="float:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:4px">${d.pr!=null&&d.pr>0?`<span class="dec" title="PER (preço / lucro dos últimos 12 meses)" style="background:${d.pr<=15?'#C6E5B3':d.pr>40?'#F8A5A6':d.pr>25?'#FCE4D6':'#eceff3'};color:#1c1e21">PE ${num(d.pr,d.pr>=100?0:1)}</span>`:''}${d.be!=null?`<span class="dec" title="Beta: volatilidade face ao S&amp;P 500" style="background:${d.be<0.8?'#C6E5B3':d.be>1.5?'#F8A5A6':d.be>1.2?'#FCE4D6':'#eceff3'};color:#1c1e21">β ${num(d.be,2)}</span>`:''}</span>`:''}<span class="dec" style="background:${corDec};${dc.includes(': esperar')?'color:#7030A0;font-weight:700':''}">${esc(dc)}</span>${d.gn!=null?` <span class="dec" style="background:#eceff3" title="Rentabilidade anual da base da nota pelos ganhos (sem os fatores preço e volatilidade)">ganhos <small>${d.gn>=0?'+':''}${num(d.gn*100,1)}%/ano</small></span>`:''}${d.np!=null?` <span class="dec" style="background:${d.nc||'#eceff3'};color:${/muito/.test(d.nr||'')?'#fff':'#1c1e21'}">${num(d.np,2)} ${esc(d.nr||'')}</span>`:''}${d.qn!=null?`<div class="pos"><div>Nº${d.br?' · '+d.br:''}<b>${num(d.qn,2)}</b></div><div>Preço médio<b>${d.pc!=null?pr(d.pc):'–'}</b></div>
+  ${(d.be!=null||(d.pr!=null&&d.pr>0))?`<span style="float:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:4px">${d.pr!=null&&d.pr>0?`<span class="dec" title="PER (preço / lucro dos últimos 12 meses)" style="background:${d.pr<=15?'#C6E5B3':d.pr>40?'#F8A5A6':d.pr>25?'#FCE4D6':'#eceff3'};color:#1c1e21">PE ${num(d.pr,d.pr>=100?0:1)}</span>`:''}${d.be!=null?`<span class="dec" title="Beta: volatilidade face ao S&amp;P 500" style="background:${d.be<0.8?'#C6E5B3':d.be>1.5?'#F8A5A6':d.be>1.2?'#FCE4D6':'#eceff3'};color:#1c1e21">β ${num(d.be,2)}</span>`:''}</span>`:''}<span class="dec" title="Rentabilidade (a que ordena) · ✔ cumpre os critérios da folha Critérios" style="background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'};font-weight:700">${d.ok?'✔':'✘'} ${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%/ano'}</span>${d.pj!=null?` <span class="dec" title="Preço / valor justo (ETFs: das suas ações ou pela tendência de 5 anos)" style="background:${d.pj<=1?'#C6EFCE':'#FCE4D6'};color:#1c1e21">preço/justo ${num(d.pj*100,0)}%</span>`:''} <span class="dec" style="background:${corDec};${dc.includes(': esperar')?'color:#7030A0;font-weight:700':''}">${esc(dc)}</span>${d.gn!=null?` <span class="dec" style="background:#eceff3" title="Rentabilidade anual da base da nota pelos ganhos (sem os fatores preço e volatilidade)">ganhos <small>${d.gn>=0?'+':''}${num(d.gn*100,1)}%/ano</small></span>`:''}${d.np!=null?` <span class="dec" style="background:${d.nc||'#eceff3'};color:${/muito/.test(d.nr||'')?'#fff':'#1c1e21'}">${num(d.np,2)} ${esc(d.nr||'')}</span>`:''}${d.qn!=null?`<div class="pos"><div>Nº${d.br?' · '+d.br:''}<b>${num(d.qn,2)}</b></div><div>Preço médio<b>${d.pc!=null?pr(d.pc):'–'}</b></div>
   <div>Valor total<b>${d.vd!=null?eur(d.vd):'–'}${d.lpp!=null?` <span style="color:${d.lpp>=0?'#1e8e3e':'#d93025'}">(${pct2(d.lpp)})</span>`:''}</b></div>
   <div>Lucro / prejuízo<b>${d.le!=null?`<span style="color:${d.le>=0?'#1e8e3e':'#d93025'}">${d.le>=0?'+':'−'}${eur(Math.abs(d.le))}</span>`:'–'}</b></div></div>`:''}
   <div class="lv"><div class="rt">Compra</div><div>Preço compra (Limite)<b>${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
@@ -7583,7 +7717,7 @@ function cartao(d){
   return h+'</div></div>';
 }
 // ---- separador Compra (como a folha Compra do Excel): quanto investir em cada título
-const CMP0={a:3.5,e:3.5,t:1000,p:60,s:1,h:1,vq:1,vd:1,vn:1,fa:[],fe:[],d:'notas',w:1};
+const CMP0={ra:0.10,re:0.10,na:null,ne:null,t:1000,p:60,s:0,h:1,vq:1,vd:1,vn:1,fa:[],fe:[],d:'notas',w:1};
 // valem sempre as escolhas guardadas mais recentes: as do telemóvel ou as da folha Compra (no último ▶ CALCULAR COMPRA)
 const tsX=D.cmp&&D.cmp.ts||0;
 const cmpCfg=()=>{let c=null;try{c=JSON.parse(localStorage.getItem('cmp_cfg')||'null');}catch(e){}
@@ -7599,16 +7733,18 @@ const corGL=(v,f)=>v>=(f??4)?'#63BE7B':v>=3.5?'#A9D18E':v>=3?'#E2EFDA':v>=2.25?'
 function corDecF(d){const dc=d.dc||'';return /saúde frágil/i.test(dc)?'#F8CBAD':
   dc.startsWith('Venda')?'#F8696B':/Longo Prazo/.test(dc)?'#F4B183':dc.startsWith('Manter')?'#FFEB9C':
   dc.startsWith('Compra forte')?'#63BE7B':dc.startsWith('Compra média')?'#A9D18E':dc.startsWith('Compra')?'#E2EFDA':'#FFEB9C';}
-function compra(){
-  const c=cmpCfg(),ck=v=>v?' checked':'';
+function compra(){                                // V302: como a folha Compra (critérios, Rentabilidade, N, fixos)
+  const c=cmpCfg(),ck=v=>v?' checked':'',pc_=v=>v==null||v===''?'':num(v*100,1)+'%';
   return `<div class="card" id="cf" style="font-size:13px"><div class="cfg">
-  <label>Ações: Nota Global ≥<input id="ca" inputmode="decimal" value="${num(c.a,2)}"></label>
-  <label>ETFs: Nota Global ≥<input id="ce" inputmode="decimal" value="${num(c.e,2)}"></label>
+  <label>Ações: Rentabilidade mínima (%)<input id="ca" inputmode="decimal" value="${pc_(c.ra)}" placeholder="sem mínimo"></label>
+  <label>ETFs: Rentabilidade mínima (%)<input id="ce" inputmode="decimal" value="${pc_(c.re)}" placeholder="sem mínimo"></label>
+  <label>Ações: só as N melhores<input id="cna" inputmode="numeric" value="${c.na??''}" placeholder="todas"></label>
+  <label>ETFs: só os N melhores<input id="cne" inputmode="numeric" value="${c.ne??''}" placeholder="todos"></label>
   <label>Valor total (€)<input id="ct" inputmode="decimal" value="${num(c.t,2)}"></label>
   <label>Distribuição por % (em ações; vazio = sem divisão)<input id="cp" inputmode="decimal" value="${c.p==null||c.p===''?'':num(c.p,2)+'%'}"></label>
-  <label>Distribuição proporcional<select id="cd"><option value="igual"${c.d==='igual'?' selected':''}>De forma igual</option><option value="notas"${c.d!=='igual'?' selected':''}>Às notas</option></select></label></div>
-  <div class="chk"><label><input type="checkbox" id="cs"${ck(c.s)}> Só os que o painel manda comprar</label><button class="inf" data-i="i1">i</button></div>
-  <div class="infx" id="i1">Ligado: só entram decisões «Compra forte / média / Compra» (também «… : esperar»). Desligado: entram também os que estão em Manter (ou Venda) mas têm a Nota Global acima do mínimo.</div>
+  <label>Distribuição proporcional<select id="cd"><option value="igual"${c.d==='igual'?' selected':''}>De forma igual</option><option value="notas"${c.d!=='igual'?' selected':''}>À Rentabilidade</option></select></label></div>
+  <div class="chk"><label><input type="checkbox" id="cs"${ck(c.s)}> Só com decisão de compra</label><button class="inf" data-i="i1">i</button></div>
+  <div class="infx" id="i1">Só entram os que cumprem os critérios da folha Critérios (✔), com Rentabilidade acima de 0 e do mínimo. Ligado: além disso, só decisões «Compra forte / média / Compra» (também «… : esperar»).</div>
   <div class="chk"><label><input type="checkbox" id="ch"${ck(c.h)}> Incluir os que já tenho</label><button class="inf" data-i="i2">i</button></div>
   <div class="infx" id="i2">Ligado: entram também os títulos que já tens (★), para reforçar. Desligado: só os que ainda não tens.</div>
   <div class="chk"><label><input type="checkbox" id="cw"${ck(c.w)}> Contar com os «esperar»</label><button class="inf" data-i="i5">i</button></div>
@@ -7616,64 +7752,62 @@ function compra(){
   <div class="chk"><label><input type="checkbox" id="cvq"${ck(c.vq)}> Mostrar os «Não quero»</label></div>
   <div class="chk"><label><input type="checkbox" id="cvd"${ck(c.vd)}> Mostrar os «Não disponível»</label></div>
   <div class="chk"><label><input type="checkbox" id="cvn"${ck(c.vn)}> Mostrar títulos com compra nula</label><button class="inf" data-i="i3">i</button></div>
-  <div class="infx" id="i3">Títulos com 0 € (0% do grupo). Cada quadrado desligado esconde sempre: sem este, nenhum título com 0 € aparece; sem os de cima, os «Não quero» / «Não disponível» nunca aparecem. O que não aparece (também pela procura) não recebe valor: o dinheiro do grupo vai só para os que se veem.</div>
-  <div class="chk" style="margin-top:6px"><b>📌 Fixos</b><button class="inf" data-i="i4">i</button></div>
-  <div class="infx" id="i4">Até 5 ações e 5 ETFs que entram sempre, com a % escrita do valor do seu grupo (ex.: 60% dos ETFs no S&amp;P 500); o resto do grupo divide-se pela Nota Global pelos outros. Vale a escolha mais recente: a daqui ou a da folha Compra do Excel.</div>
+  <div class="infx" id="i3">Títulos com 0 €. O que não aparece (também pela procura) não recebe valor: o dinheiro do grupo vai só para os que se veem.</div>
+  <div class="chk" style="margin-top:6px"><b>📌 Escolhas forçadas</b><button class="inf" data-i="i4">i</button></div>
+  <div class="infx" id="i4">Entram sempre, mesmo sem cumprirem os critérios. Com %: essa % do valor do seu grupo. Sem %: entram como os outros (parte igual ou à Rentabilidade). Vale a escolha mais recente: a daqui ou a da folha Compra do Excel.</div>
   ${[['a','Ações',D.a],['e','ETFs',D.e]].map(([k,nm,L])=>[0,1,2,3,4].map(i=>{const f=(c['f'+k]||[])[i]||[],t=String(f[0]||'').toUpperCase();
-    return `<div style="display:flex;gap:6px;margin:3px 0;align-items:center"><span id="fn${k}${i}" class="nota" style="min-width:40px;font-size:13px;padding:5px 2px"></span><select id="fs${k}${i}" style="flex:1;min-width:0;font-size:13px"><option value="">${nm}: fixo ${i+1} —</option>${L.map(d=>`<option value="${esc(String(d.t||'').toUpperCase())}"${String(d.t||'').toUpperCase()===t?' selected':''}>${esc(d.n)}</option>`).join('')}</select><input id="fp${k}${i}" inputmode="decimal" placeholder="%" style="width:62px;background:#FFF2CC;border:0;border-radius:8px;text-align:center;font-weight:700;color:#1c1e21" value="${f[1]!=null&&f[1]>0?num(f[1]*100,1)+'%':''}"></div>`;}).join('')).join('')}
+    return `<div style="display:flex;gap:6px;margin:3px 0;align-items:center"><span id="fn${k}${i}" class="nota" style="min-width:46px;font-size:12px;padding:5px 2px"></span><select id="fs${k}${i}" style="flex:1;min-width:0;font-size:13px"><option value="">${nm}: forçada ${i+1} —</option>${L.map(d=>`<option value="${esc(String(d.t||'').toUpperCase())}"${String(d.t||'').toUpperCase()===t?' selected':''}>${esc(d.n)}</option>`).join('')}</select><input id="fp${k}${i}" inputmode="decimal" placeholder="%" style="width:62px;background:#FFF2CC;border:0;border-radius:8px;text-align:center;font-weight:700;color:#1c1e21" value="${f[1]!=null&&f[1]>0?num(f[1]*100,1)+'%':''}"></div>`;}).join('')).join('')}
   <div id="cx" style="color:var(--mu);font-size:11px;margin-top:4px"></div></div><div id="cr"></div>`;
 }
+const corR=v=>v==null?'#d0d3d8':v>=0.3?'#63BE7B':v>=0.15?'#A9D18E':v>0?'#E2EFDA':'#eceff3';   // V302: Rentabilidade (sem vermelhos)
 function calcCompra(){
-  const g=id=>document.getElementById(id),c={a:nPt(g('ca').value)??CMP0.a,e:nPt(g('ce').value)??CMP0.e,
+  const g=id=>document.getElementById(id),pP=v=>{const x=nPt(v);return x==null?null:(Math.abs(x)>1.5?x/100:x);},
+    nN=v=>{const x=nPt(v);return x==null||x<1?null:Math.round(x);};
+  const c={ra:pP(g('ca').value),re:pP(g('ce').value),na:nN(g('cna').value),ne:nN(g('cne').value),
     t:nPt(g('ct').value)??CMP0.t,p:g('cp').value.trim()===''?'':(nPt(g('cp').value)??CMP0.p),s:g('cs').checked?1:0,h:g('ch').checked?1:0,
     vq:g('cvq').checked?1:0,vd:g('cvd').checked?1:0,vn:g('cvn').checked?1:0,d:g('cd').value,w:g('cw').checked?1:0};
   if(c.p!==''&&c.p>0&&c.p<=1)c.p*=100;
-  const semP=c.p===''||c.p==null;                    // V240: sem % = sem divisão (ações e ETFs juntos)
+  const semP=c.p===''||c.p==null;                    // sem % = sem divisão (ações e ETFs juntos)
   const porT=new Map([...D.a,...D.e].map(d=>[String(d.t||'').toUpperCase(),d]));
-  for(const k of ['a','e'])for(let i=0;i<5;i++){const d=porT.get(g('fs'+k+i).value),b=g('fn'+k+i),v=d?(d.gl??d.ng??d.nt):null;  // V167: nota atual (V221: a Nota Global)
-    b.textContent=v==null?'':num(v,2);b.style.background=v==null?'transparent':corGL(v,d&&d.lf);}
+  for(const k of ['a','e'])for(let i=0;i<5;i++){const d=porT.get(g('fs'+k+i).value),b=g('fn'+k+i),v=d?d.rb:null;
+    b.textContent=v==null?'':(v>=0?'+':'')+num(v*100,1)+'%';b.style.background=v==null?'transparent':corR(v);}
   for(const k of ['a','e']){const l=[];for(let i=0;i<5;i++){const t=g('fs'+k+i).value;let v=nPt(g('fp'+k+i).value);
-    if(v!=null&&v>1)v/=100;if(t&&v>0)l.push([t,Math.round(v*10000)/10000]);}c['f'+k]=l;}   // V164: fixos
+    if(v!=null&&v>1)v/=100;if(t)l.push([t,v>0?Math.round(v*10000)/10000:null]);}c['f'+k]=l;}
   const c0=cmpCfg();
-  if(['a','e','t','p','s','h','vq','vd','vn','d','w'].some(k=>c[k]!==c0[k])||JSON.stringify(c.fa)!==JSON.stringify((c0.fa||[]).map(x=>[x[0],x[1]]))||JSON.stringify(c.fe)!==JSON.stringify((c0.fe||[]).map(x=>[x[0],x[1]]))){c.ts=Date.now();try{localStorage.setItem('cmp_cfg',JSON.stringify(c));}catch(e){}}
+  if(['ra','re','na','ne','t','p','s','h','vq','vd','vn','d','w'].some(k=>c[k]!==c0[k])||JSON.stringify(c.fa)!==JSON.stringify((c0.fa||[]).map(x=>[x[0],x[1]??null]))||JSON.stringify(c.fe)!==JSON.stringify((c0.fe||[]).map(x=>[x[0],x[1]??null]))){c.ts=Date.now();try{localStorage.setItem('cmp_cfg',JSON.stringify(c));}catch(e){}}
   const X=cmpX(),nq=new Set(X.nq),nd=new Set(X.nd),q=(document.getElementById('q').value||'').trim().toLowerCase();
-  const txtN=(v,L)=>v>=L[0]?'= Compra forte':v>=L[1]?'= Compra média':v>=L[2]?'= Compra':'= abaixo de Compra (entram títulos que o painel não aconselha comprar)';
-  const LA=[(D.a[0]&&D.a[0].lf)||4,3.5,3],LE=[(D.e[0]&&D.e[0].lf)||4,3.5,3];
-  g('cx').textContent=`Nota Global: ações ≥ ${num(c.a,2)} · ETFs ≥ ${num(c.e,2)} · `+(semP?`ações e ETFs juntos ${eur(c.t)}`:`ações ${eur(c.t*c.p/100)} · ETFs ${eur(c.t*(1-c.p/100))}`)+` · ${c.d==='igual'?'de forma igual':'às notas'}`;
+  const pcT=v=>v==null?'sem mínimo':'≥ '+num(v*100,1)+'%';
+  g('cx').textContent=`Critérios da folha Critérios (✔) · Rentabilidade: ações ${pcT(c.ra)} · ETFs ${pcT(c.re)} · `+(semP?`ações e ETFs juntos ${eur(c.t)}`:`ações ${eur(c.t*c.p/100)} · ETFs ${eur(c.t*(1-c.p/100))}`)+` · ${c.d==='igual'?'de forma igual':'à Rentabilidade'}`;
   let h='';
-  const todosT=new Map([...D.a,...D.e].map(d=>[String(d.t||'').toUpperCase(),d]));
   const eTk=new Set(D.e.map(d=>String(d.t||'').toUpperCase()));
-  const grupos=semP?[['Ações e ETFs',[...D.a,...D.e],null,c.t,[...(c.fa||[]),...(c.fe||[])]]]:
-    [['Ações',D.a,c.a,c.t*c.p/100,c.fa||[]],['ETFs',D.e,c.e,c.t*(1-c.p/100),c.fe||[]]];
-  for(const [nome,lista,mn0,val,FXL] of grupos){
-    const esc_=[],fixT=new Set();
-    for(const [tk,pc] of FXL){const d=todosT.get(String(tk).toUpperCase());   // V163: fixos (definidos na folha Compra do Excel)
-      if(!d||fixT.has(String(tk).toUpperCase())||!(pc>0))continue;fixT.add(String(tk).toUpperCase());
-      esc_.push({...d,ngc:d.gl??d.ng??d.nt??0,fixo:pc,   // V205: os fixos são sempre compra (limite = preço atual se não houver)
-        dc:'Compra (fixo)',dc0:/^Compra/.test(d.dc||'')?'':(d.dc||''),tm:d.tm??d.p,tmp:d.tm!=null?d.tmp:0});}
-    for(const d of lista){
-      if(fixT.has(String(d.t||'').toUpperCase()))continue;
-      let ng=d.gl??d.ng??d.nt;const dc=d.dc||'';   // V221: a Nota Global
-      const L=d.np!=null?LA:LE,mn=mn0??(eTk.has(String(d.t||'').toUpperCase())?c.e:c.a);
-      // a nota pelo negócio/preço da tabela (também nos «esperar»), como no Excel
-      if(ng==null||Math.round(ng*100)/100<mn-1e-9)continue;
-      if(c.s&&!dc.startsWith('Compra'))continue;
-      if(d.x&&!c.h)continue;
-      esc_.push({...d,ngc:ng});}
-    esc_.sort((a,b)=>(b.fixo!=null)-(a.fixo!=null)||b.ngc-a.ngc);
+  const sel=(lista,mn,nmax,FXL)=>{                  // os forçados e os que cumprem, pela Rentabilidade, até N
+    const out=[],fixT=new Set();
+    for(const [tk,pc] of FXL){const d=porT.get(String(tk).toUpperCase());
+      if(!d||fixT.has(String(tk).toUpperCase()))continue;fixT.add(String(tk).toUpperCase());
+      out.push({...d,ngc:d.rb??0,fixo:pc>0?pc:null,forc:1,dc:pc>0?'Compra (forçada)':(d.dc||''),dc0:pc>0&&!/^Compra/.test(d.dc||'')?(d.dc||''):'',
+        tm:pc>0?(d.tm??d.p):d.tm,tmp:pc>0?(d.tm!=null?d.tmp:0):d.tmp});}
+    let cand=lista.filter(d=>!fixT.has(String(d.t||'').toUpperCase())&&d.ok&&d.rb!=null&&d.rb>0&&(mn==null||d.rb>=mn-1e-12)
+      &&(!c.s||(d.dc||'').startsWith('Compra'))&&(c.h||!d.x)).map(d=>({...d,ngc:d.rb}));
+    cand.sort((a,b)=>b.ngc-a.ngc);
+    if(nmax){const T=d=>String(d.t||'').toUpperCase();let k=0;cand=cand.filter(d=>{if(nq.has(T(d))||nd.has(T(d))||(!c.w&&(d.dc||'').includes(': esperar')))return true;return ++k<=nmax;});}
+    return out.concat(cand);};
+  const grupos=semP?[['Ações e ETFs',sel(D.a,c.ra,c.na,c.fa||[]).concat(sel(D.e,c.re,c.ne,c.fe||[])),c.t]]:
+    [['Ações',sel(D.a,c.ra,c.na,c.fa||[]),c.t*c.p/100],['ETFs',sel(D.e,c.re,c.ne,c.fe||[]),c.t*(1-c.p/100)]];
+  for(const [nome,esc_,val] of grupos){
     const T=d=>String(d.t||'').toUpperCase(),acha=d=>!q||(d.n+' '+d.c+' '+d.t).toLowerCase().includes(q);
-    // o que não aparece (procura, «não quero», «não disponível») fica sem valor; cada quadrado desligado esconde sempre
-    const espF=d=>!c.w&&d.fixo==null&&(d.dc||'').includes(': esperar');   // V240: «esperar» fora da conta
-    const fora=d=>nq.has(T(d))||nd.has(T(d))||!acha(d)||espF(d),bw=d=>c.d==='igual'?1:d.ngc;
+    const espF=d=>!c.w&&d.fixo==null&&(d.dc||'').includes(': esperar');
+    const fora=d=>nq.has(T(d))||nd.has(T(d))||!acha(d)||espF(d);
+    const okN=esc_.filter(d=>!fora(d)&&d.fixo==null&&d.rb!=null&&d.rb>0).map(d=>d.rb),med=okN.length?okN.reduce((a,b)=>a+b,0)/okN.length:1;
+    const bw=d=>c.d==='igual'?1:(d.rb!=null&&d.rb>0?d.rb:med);         // forçadas sem Rentabilidade: a média das outras
     const soma=esc_.filter(d=>!fora(d)&&d.fixo==null).reduce((s,d)=>s+bw(d),0);
     const sfx=esc_.filter(d=>!fora(d)&&d.fixo!=null).reduce((s,d)=>s+d.fixo,0),resto=Math.max(0,1-sfx);
     const wd=d=>fora(d)?0:d.fixo!=null?d.fixo/Math.max(1,sfx):(!soma?0:resto*bw(d)/soma);
     let tv=0;
-    const vis=d=>acha(d)&&(c.vq||!nq.has(T(d)))&&(c.vd||!nd.has(T(d)))&&(c.vn||espF(d)||wd(d)*val>=0.005);   // 0 € (também com o grupo a 0 €)
+    const vis=d=>acha(d)&&(c.vq||!nq.has(T(d)))&&(c.vd||!nd.has(T(d)))&&(c.vn||espF(d)||wd(d)*val>=0.005);
     const cards=esc_.filter(vis).map(d=>{
       const f=fora(d),w=wd(d),v=w*val,pe=d.p!=null&&d.fx!=null?d.p*d.fx:null,na=pe&&v>0?v/pe:null;
-      return `<div class="card cmp${f?' fora':''}"><div class="top"><div class="nota" style="background:${corGL(d.ngc,d.lf)}" title="Nota Global (dá os montantes) · em baixo: Ganhos e Negócio/Preço">${num(d.ngc,2)}${d.g5!=null?`<small style="display:block;font-size:9.5px;font-weight:700;margin-top:2px;border-radius:4px;background:${corG5(d.g5,d.lf)}">ganhos ${num(d.g5,2)}</small>`:''}${(d.ng??d.nt)!=null?`<small style="display:block;font-size:9.5px;font-weight:400;margin-top:1px">negócio ${num(d.ng??d.nt,2)}</small>`:''}</div>
-      <div class="nm"><b>${d.fixo!=null?'📌 ':''}${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}${d.fixo!=null?' <small style="font-weight:400;color:var(--mu)">(fixo)</small>':''}</b><span>${esc(d.c)} · ${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:inherit">${esc(d.t)} 📈</a>`:''}</span></div>
+      return `<div class="card cmp${f?' fora':''}"><div class="top"><div class="nota" style="background:${corR(d.rb)};font-size:15px" title="Rentabilidade (%/ano; a que ordena e dá os montantes)">${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%'}<small style="display:block;font-size:9.5px;font-weight:700;margin-top:2px;border-radius:4px;background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'}">${d.ok?'✔ critérios':'✘ critérios'}</small>${d.pj!=null?`<small style="display:block;font-size:9.5px;margin-top:1px;border-radius:4px;background:${d.pj<=1?'#C6EFCE':'#FCE4D6'}">preço/justo ${num(d.pj*100,0)}%</small>`:''}</div>
+      <div class="nm"><b>${d.forc?'📌 ':''}${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}${d.forc?` <small style="font-weight:400;color:var(--mu)">(forçada${d.fixo!=null?' '+num(d.fixo*100,0)+'%':''})</small>`:''}</b><span>${esc(d.c)} · ${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:inherit">${esc(d.t)} 📈</a>`:''}</span></div>
       <div class="px">${eur(v)}<span>${num(w*100,1)}% ${semP?'do total':'do grupo'}</span></div></div>
       <span class="dec" style="background:${corDecF(d)};${dc_(d)}">${esc(d.dc)}${d.dc0?` <small style="font-weight:400">(no painel: ${esc(d.dc0)})</small>`:''}</span>
       <div class="lv3"><div>Preço de Mercado<b class="pm${(d.dc||'').includes(': esperar')?'':' big'}">${pr(d.p)} ${esc(d.m)}</b></div><div>Preço compra (Limite)<b class="cmx${(d.dc||'').includes(': esperar')?' big esp':''}">${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
@@ -7681,8 +7815,8 @@ function calcCompra(){
       <div class="cbt"><button data-k="nq" data-t="${esc(T(d))}" class="${nq.has(T(d))?'on':''}">Não quero</button><button data-k="nd" data-t="${esc(T(d))}" class="${nd.has(T(d))?'on':''}">Não disponível</button></div></div>`;});
     esc_.forEach(d=>{tv+=wd(d)*val;});
     const nesc=esc_.filter(d=>!vis(d)).length;
-    h+=`<h2 class="sec">${nome} (${esc_.filter(d=>!fora(d)).length}) · ${eur(tv)}${sfx>0?` <span style="font-size:11px;font-weight:400;color:var(--mu)">· 📌 fixos ${num(Math.min(1,sfx)*100,1)}%</span>`:''}${nesc?` <span style="font-size:11px;font-weight:400;color:var(--mu)">· ${nesc} escondido${nesc>1?'s':''}</span>`:''}</h2>`+(esc_.length?cards.join(''):
-      `<div class="card" style="color:var(--mu)">Nenhum título cumpre os critérios: os ${eur(val)} ficam por investir (baixa a nota mínima ou desliga «só com decisão de compra»).</div>`);
+    h+=`<h2 class="sec">${nome} (${esc_.filter(d=>!fora(d)).length}) · ${eur(tv)}${sfx>0?` <span style="font-size:11px;font-weight:400;color:var(--mu)">· 📌 forçadas ${num(Math.min(1,sfx)*100,1)}%</span>`:''}${nesc?` <span style="font-size:11px;font-weight:400;color:var(--mu)">· ${nesc} escondido${nesc>1?'s':''}</span>`:''}</h2>`+(esc_.length?cards.join(''):
+      `<div class="card" style="color:var(--mu)">Nenhum título cumpre os critérios: os ${eur(val)} ficam por investir (revê a folha Critérios ou a Rentabilidade mínima).</div>`);
   }
   g('cr').innerHTML=h;
 }
@@ -7691,7 +7825,7 @@ function ligarCompra(){
   const cp=document.getElementById('cp');                       // % sempre com o símbolo (60%, não 0,6)
   cp.addEventListener('focus',()=>{cp.value=cp.value.replace('%','').trim();});
   cp.addEventListener('blur',()=>{if(!cp.value.trim()){calcCompra();return;}let v=nPt(cp.value);if(v!=null&&v>0&&v<=1)v*=100;cp.value=v==null?'':num(v,2)+'%';});
-  ['ca','ce','ct','cp'].forEach(id=>{const e=document.getElementById(id);e.addEventListener('input',calcCompra);
+  ['ca','ce','cna','cne','ct','cp'].forEach(id=>{const e=document.getElementById(id);e.addEventListener('input',calcCompra);
     e.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();e.blur();}});});
   ['cs','ch','cvq','cvd','cvn','cd','cw'].forEach(id=>document.getElementById(id).addEventListener('change',calcCompra));
   for(const k of ['a','e'])for(let i=0;i<5;i++){document.getElementById('fs'+k+i).addEventListener('change',calcCompra);
@@ -7739,7 +7873,7 @@ function barras(t){
   return `<section class="gr"><h3>Cada título: valor de compra, + lucro (verde) / − prejuízo (vermelho)</h3><svg viewBox="0 0 ${W+40} ${H}" width="100%" role="img" aria-label="Lucro e prejuízo por título">${g}</svg></section>`;
 }
 let ESCG=0;try{ESCG=+localStorage.getItem('escg')||0;}catch(e){}
-function evolucao(){                           // V243: Resultado e TIR da folha Posição
+function evolucao(){                           // V243: Resultado e TIR da folha Os meus títulos
   const P=D.ps;if(!P||!P.s||P.s.length<2)return '';
   const S=P.s,n=S.length,W=360,H=200,x0=40,x1=W-6,y0=22,y1=H-18,VD='#2e7d32',VM='#c62828';
   let vs=[0];S.forEach(p=>{if(p[1]!=null)vs.push(p[1]);if(p[2]!=null)vs.push(p[2]);});
@@ -7774,7 +7908,7 @@ function graficos(){
   const ev_=evolucao();
   const t=D.a.map(d=>({...d,tp:'Ação'})).concat(D.e.map(d=>({...d,tp:'ETF'}))).filter(d=>d.ce!=null&&d.vd!=null)
     .map(d=>({n:d.n,c:d.ce,a:d.vd,tp:d.tp})).sort((x,y)=>y.c-x.c);
-  if(!t.length)return ev_+'<p class="vazio">Regista as compras na folha Posição para ver os gráficos.</p>';
+  if(!t.length)return ev_+'<p class="vazio">Regista as compras na folha Os meus títulos para ver os gráficos.</p>';
   const ca=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.c,0), ce=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.c,0);
   const va=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.a,0), ve=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.a,0);
   return ev_+tarte(t.map(x=>({n:x.n,v:x.c})),'Carteira por valor de compra (€ e %)')
@@ -7797,6 +7931,10 @@ function campoMin(){const o=document.getElementById('o').value,v=['bpm','ntp','b
 function mostrar(){
   const q=document.getElementById('q').value.trim().toLowerCase(), o=document.getElementById('o').value;
   const prep=l=>{if(q) l=l.filter(d=>(d.n+' '+d.c+' '+d.t).toLowerCase().includes(q));
+    if(o!=='rbtd') l=l.filter(d=>d.x||!d.dt);                        // V302: como no Excel: os «.» só em «Todos»
+    if(o==='rbok') l=l.filter(d=>d.x||d.ok);
+    if(o==='rbnc') l=l.filter(d=>d.x||!d.ok);
+    if(o.startsWith('rb')) return l.slice().sort((a,b)=>(b.rb??-9)-(a.rb??-9));
     if(o.includes(':')){const [k,dr]=o.split(':'),g=d=>{const v=k.startsWith('o.')?(d.or||{})[k.slice(2)]:d[k];return typeof v==='number'?v:null;};
       return l.slice().sort((a,b)=>{const x=g(a),y=g(b);if(x==null&&y==null)return (b.nt??-9)-(a.nt??-9);if(x==null)return 1;if(y==null)return -1;return dr==='a'?x-y:y-x;});}
     if(o==='ngg'){const mn=minimo(),G=d=>d.ng??d.nt??-9,ok=d=>d.g5!=null&&Math.round(d.g5*100)/100>=mn-1e-9;
@@ -8331,9 +8469,12 @@ def _sync_dos_precos(linhas, etfs):
         if txt(d.get("corr")):
             co.update({k: txt(d["corr"]) for k in ks})
     SYNC.clear()
-    SYNC.update(base, det=sorted(det), qtd=qtd, pcompra=pc, corr=co, pesos=dict(PESOS))
+    SYNC.update(base, det=sorted(det), qtd=qtd, pcompra=pc, corr=co, pesos=dict(PESOS), par=json.loads(json.dumps(PAR)),
+                apag_mao=dict(apag_mao()),
+                ncomp=sorted({txt(d.get("ticker")).upper() for d in list(linhas) + list(etfs) if txt(d.get("ncomp"))}))
 
 
+NCOMP_SRV = set()     # V302: tickers com x em «Não comprar / Repetido» (vindos do PC, no servidor)
 SYNC = {}             # definições do PC para o servidor (acrescentados, x, modo, longo prazo mínimo, ações dos ETFs)
 
 
@@ -8349,7 +8490,11 @@ def pagina_html(linhas, etfs, texto):
         return float(v) if isinstance(v, (int, float)) and v == v else None
 
     def item(d):
-        return {"n": txt(d.get("nome")), "c": txt(d.get("codigo")), "t": txt(d.get("ticker")), "m": txt(d.get("moeda")),
+        rentab_calc(d)                             # V302: Rentabilidade, critérios e preço / valor justo
+        return {"rb": num(d.get("rentab")), "ok": 1 if txt(d.get("entra")).startswith("✔") else 0,
+                "pj": num(d.get("preco_justo")), "m6": num(d.get("mom6")), "vo": num(d.get("vol1a")),
+                "dt": 1 if txt(d.get("ticker")).startswith(".") else 0,
+                "n": txt(d.get("nome")), "c": txt(d.get("codigo")), "t": txt(d.get("ticker")), "m": txt(d.get("moeda")),
                 "p": num(d.get("preco")), "nt": num(d.get("nota")), "ng": num(d.get("nota_geral")), "dc": txt(d.get("decisao")), "pt": num(d.get("pont")),
                 "gn": num(d.get("g_nota")), "g5": num(d.get("g_n5")), "gl": num(d.get("nota_glob")), "lf": lim_forte(e_etf(d)),
                 "np": num(d.get("nivel_preco")), "be": num(d.get("beta")), "pr": num(d.get("pe")), "ca": 1 if d.get("so_caro") == 1 else 0,
@@ -8372,25 +8517,30 @@ def pagina_html(linhas, etfs, texto):
                 "or": {k: num(d.get(k)) for k in ("pot", "justo_pct", "var1d", "var1m", "val_sempre", "val10", "val5",
                                                   "val3", "val1", "dist0") if num(d.get(k)) is not None}}
     versao = datetime.now().strftime("%Y%m%d%H%M%S")
-    vis = lambda d: txt(d.get("ticker")) and txt(d.get("ticker")).upper() not in OCULTOS
+    for d in list(linhas) + list(etfs):           # V302: «Não comprar / Repetido» do PC (no servidor)
+        if txt(d.get("ticker")).upper() in NCOMP_SRV:
+            d["ncomp"] = "x"
+    vis = lambda d: (txt(d.get("ticker")) and txt(d.get("ticker")).upper() not in OCULTOS and not txt(d.get("ncomp"))
+                     and txt(d.get("ticker")).upper() not in apag_mao())   # V302: sem os x da coluna B e os apagados
     n_oc = sum(1 for d in list(linhas) + list(etfs) if txt(d.get("ticker")) and not vis(d))
     dados = {"at": f"{texto} · {TXT_VERSAO}" + (f" · {n_oc} escondidos pelo filtro do Excel" if n_oc else ""),
              "a": [item(d) for d in linhas if vis(d)], "e": [item(d) for d in etfs if vis(d)], "v": versao, "gh": BOTAO}
     try:                                       # escolhas da folha Compra (valores por omissão do separador Compra)
         cp_ = _ler_json(FICH_COMPRA, {})
         if cp_:
-            dados["cmp"] = {"a": cp_.get("min_a"), "e": cp_.get("min_e"), "t": cp_.get("total"),
+            dados["cmp"] = {"ra": cp_.get("min_a"), "re": cp_.get("min_e"), "t": cp_.get("total"),   # V302: rentab. mínima
+                            "na": cp_.get("n_a"), "ne": cp_.get("n_e"),
                             "p": round(100 * cp_["pct_a"]) if isinstance(cp_.get("pct_a"), (int, float)) else "",
                             "d": "igual" if txt(cp_.get("dist")).lower().startswith("de") else "notas",   # V240
                             "w": 0 if "esperar" in cp_ and not cp_.get("esperar") else 1,
                             "s": 1 if cp_.get("so_compra") else 0, "h": 1 if cp_.get("detidos") else 0,
                             "nq": cp_.get("excluir") or [], "nd": cp_.get("indisp") or [],
-                            "fa": [x for x in cp_.get("fixos_a") or [] if x[1]], "fe": [x for x in cp_.get("fixos_e") or [] if x[1]],
+                            "fa": cp_.get("fixos_a") or [], "fe": cp_.get("fixos_e") or [],   # V302: também sem % (entram sempre)
                             "ts": cp_.get("ts") or int(os.path.getmtime(FICH_COMPRA) * 1000)}
             dados["cmp"] = {k: v for k, v in dados["cmp"].items() if v is not None}
     except Exception:
         pass
-    try:                                       # V243: Resultado e TIR ao longo do tempo (folha Posição)
+    try:                                       # V243: Resultado e TIR ao longo do tempo (folha Os meus títulos)
         pq_ = _ler_json(FICH_POS, {}) or {}
         if pq_.get("serie"):
             dados["ps"] = {"s": pq_["serie"], "t": pq_.get("tir") or {}}
@@ -9346,6 +9496,17 @@ def atualizar_servidor(tipo):
         _gravar_json(FICH_COMPRA, cfg["compra"])
     if cfg.get("dos_etfs") and not os.path.exists(FICH_ACOES_ETF):
         _gravar_json(FICH_ACOES_ETF, cfg["dos_etfs"])
+    if cfg.get("par"):                             # V302: os critérios do PC (para o ✔/✘ e a ordenação da app)
+        for k_ in ("a", "e"):
+            PAR[k_].update(cfg["par"].get(k_) or {})
+        PAR["x_tend"] = cfg["par"].get("x_tend", "")
+    if cfg.get("apag_mao") is not None:            # V302: os apagados no PC não voltam
+        g_ = _ler_json(FICH_APAG, {})
+        g_["mao"] = cfg["apag_mao"]
+        _gravar_json(FICH_APAG, g_)
+        apag_mao(True)
+    NCOMP_SRV.clear()
+    NCOMP_SRV.update(t.upper() for t in cfg.get("ncomp") or [])
     LP_MIN, REF = cfg.get("lp_min", LP_MIN), None
     usar_pesos(cfg.get("pesos"), "do PC")
     if cfg.get("token_botao"):
@@ -9384,6 +9545,12 @@ def atualizar_servidor(tipo):
             if tipo == "assinalados":
                 marc = set(cfg.get("assinalados", []))
                 esc = lambda ls: {k for d in ls if txt(d.get("nome")) in marc or txt(d.get("ticker")).upper() in marc
+                                  for k in (txt(d.get("nome")), txt(d.get("ticker")).upper())}
+            elif tipo.startswith("rb:"):           # V302: Rentabilidade ≥ x (app)
+                lim = float(tipo.split(":")[1].replace(",", "."))
+                lim = lim / 100 if abs(lim) > 1.5 else lim
+                esc = lambda ls: {k for d in ls if isinstance(rentab_calc(dict(d)).get("rentab"), (int, float))
+                                  and rentab_calc(dict(d))["rentab"] >= lim - 1e-12
                                   for k in (txt(d.get("nome")), txt(d.get("ticker")).upper())}
             else:
                 lim = float(tipo.split(":")[1].replace(",", "."))
@@ -9474,18 +9641,14 @@ def main():
         ver_posicao()
     elif "fechar_quadro" in arg:             # ✕ do quadro da carteira (versões anteriores)
         Excel(FICHEIRO).ops([{"op": "fechar_quadro"}], guardar=True)
-    elif "://historico" in arg:              # folha Histórico: ▶ GERAR HISTÓRICO
-        calcular_historico()
+    elif "://historico" in arg or "://evolucao" in arg or "://alvojusto" in arg:   # V302: folhas que saíram
+        print("As folhas Histórico e Evolução saíram nesta versão (V302): faz ▶ ATUALIZAR.")
     elif "://cfalt" in arg:                  # V190: ▶ CALCULAR NOTA PELOS GANHOS (folha Ações ou ETFs)
         etf_c = "etf" in arg.split("://cfalt", 1)[1].lower()
         calcular_alt(etf_c)
         reordenar_folhas((2,) if etf_c else (1,))
     elif "://comprent" in arg:               # folha Comp Rent Títulos: ▶ CALCULAR
         calcular_comp_rent()
-    elif "://evolucao" in arg:               # folha Evolução: ▶ GERAR EVOLUÇÃO
-        calcular_evolucao()
-    elif "://alvojusto" in arg:              # folha Evolução: ▶ ANALISTAS vs VALOR JUSTO
-        comparar_alvo_justo()
     elif "://compra" in arg:                 # folha Compra: ▶ CALCULAR COMPRA
         calcular_compra()
     elif "simular" in arg:                   # folha Simulador: ▶ SIMULAR (calcula à parte)
@@ -9495,6 +9658,8 @@ def main():
     elif "reclassificar" in arg:             # folha Ponderações: ↻ RECLASSIFICAR E REORDENAR
         atualizar_precos(reclassificar=True, ganhos=True)      # V248: com as notas dos ganhos recalculadas
         reordenar_folhas()
+    elif "://apagar" in arg:                 # V302: ✖ APAGAR MARCADOS (folhas Ações / ETFs)
+        apagar_marcados(2 if arg.rstrip("/").endswith("2") else 1)
     elif "ordenar" in arg:                   # ↕ ORDENAR (painelacoes://ordenar/1 ou /2)
         ordenar(2 if re.search(r"ordenar/+2", arg) else 1)
     elif "procurar" in arg:                  # folhas Procurar: ▶ PROCURAR (/acoes ou /etfs)
@@ -9611,7 +9776,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             criterios, acrescentados, estado = ler_estado()
             carregar_pesos(Excel(FICHEIRO) if os.name == "nt" or os.path.exists(FICHEIRO) else None)
             carregar_simulador(Excel(FICHEIRO) if os.name == "nt" or os.path.exists(FICHEIRO) else None)
-            carregar_historico(Excel(FICHEIRO) if os.name == "nt" or os.path.exists(FICHEIRO) else None)
+            pass                                   # V302: o Histórico saiu
             try:                                       # V261: as moedas escritas nas folhas Ações / ETFs (A7)
                 ex_m = Excel(FICHEIRO)
                 novo_m = {**moedas_da_folha(ex_m, 1), **moedas_da_folha(ex_m, 2)}
@@ -9815,7 +9980,10 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         SYNC.update(universo=sorted(estado.get("universo") or []), assinalados=sorted(assin))
         SYNC.update(acrescentados=[list(a) for a in acrescentados], det=sorted(x for x in (estado.get("det") or set()) if x),
                     qtd=estado.get("qtd", {}), pcompra=estado.get("pcompra", {}), corr=estado.get("corr", {}),
-                    modo=modo_atual(), lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []))
+                    modo=modo_atual(), lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []),
+                    par=json.loads(json.dumps(PAR)), apag_mao=dict(apag_mao()),       # V302: critérios e apagados
+                    ncomp=sorted({txt(d.get("ticker")).upper() for ls in estado.get("linhas_ant", {}).values()
+                                  for d in ls if txt(d.get("ncomp"))}))
         g_no_atualizar(linhas, etfs, estado, so, dias_ext if any(per.values()) else 0)   # V190: nota pelos ganhos (descarrega 10 anos de cotações)
         wb = construir(linhas, texto, etfs, criterios, acrescentados, estado)
         if servidor is None:
@@ -10339,9 +10507,10 @@ CMP_FIX_TK = "Ticker (automático)"   # V164: o nome escolhe-se numa lista; o ti
 CMP_MAX = 600                   # V258: eram 150
 CMP_CAB = ("Não quero (x)", "Não disponível (x)", "Título", "Ticker", "Tipo", "Rentabilidade (%/ano)", "Decisão", "Preço de Mercado",
            "Compra máxima (ordem limite)", "Compra máxima / atual (%)", "Peso no grupo (%)", "Valor a investir (€)",
-           "Nº de ações (aprox.)", "Tenho", "Câmbio para €", "Moeda", "Escala", "Visível", "Fixo", "Fixo: % do grupo")
+           "Nº de ações (aprox.)", "Tenho", "Câmbio para €", "Moeda", "Escala", "Visível", "Fixo", "Fixo: % do grupo",
+           "Preço / valor justo (%)")   # V302
 # colunas da tabela (letras)
-CQ, CND, CT, CTK, CTP, CNT, CDC, CPR, CMX, CMXP, CPS, CVL, CNA, CTEM, CFX, CMO, CESC, CVIS, CFIX, CFIXP = "ABCDEFGHIJKLMNOPQRST"
+CQ, CND, CT, CTK, CTP, CNT, CDC, CPR, CMX, CMXP, CPS, CVL, CNA, CTEM, CFX, CMO, CESC, CVIS, CFIX, CFIXP, CPJ = "ABCDEFGHIJKLMNOPQRSTU"
 
 
 def _nota_txt_formula(cel, lims=None):
@@ -10525,7 +10694,7 @@ def folha_compra(wb):
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
         c.alignment, c.border = Alignment(horizontal="center", vertical="center", wrap_text=True), borda
     ws.row_dimensions[CMP_L0 - 1].height = 60
-    fmts = {CNT: "0.0%", CPR: "#,##0.00", CMX: "#,##0.00", CMXP: "0.0%", CPS: "0.0%", CVL: '#,##0.00 "€"', CNA: "#,##0.00"}
+    fmts = {CPJ: "0%", CNT: "0.0%", CPR: "#,##0.00", CMX: "#,##0.00", CMXP: "0.0%", CPS: "0.0%", CVL: '#,##0.00 "€"', CNA: "#,##0.00"}
     for r in range(CMP_L0, CMP_L0 + CMP_MAX):
         for col, fm in fmts.items():
             ws[f"{col}{r}"].number_format = fm
@@ -10534,6 +10703,11 @@ def folha_compra(wb):
         _cmp_fontes(ws, r, None)                                  # V235: por omissão 11 sem negrito
     for col, w in zip("ABCDEFGHIJKLMN", (5, 8, 34, 11, 7, 8, 30, 12, 12, 10, 9, 13, 10, 7)):
         ws.column_dimensions[col].width = w
+    ws.column_dimensions[CPJ].width = 11                     # V302: preço / valor justo (ETFs: das suas ações)
+    from openpyxl.formatting.rule import FormulaRule as FRpj_
+    for cond_, cor_ in (("<=1", "C6EFCE"), (">1", "FCE4D6")):
+        ws.conditional_formatting.add(f"{CPJ}{CMP_L0}:{CPJ}{CMP_L0 + CMP_MAX - 1}", FRpj_(
+            formula=[f"AND(ISNUMBER({CPJ}{CMP_L0}),{CPJ}{CMP_L0}{cond_})"], fill=PatternFill("solid", bgColor=cor_)))
     ws.column_dimensions[CFX].hidden = True
     ws.column_dimensions[CMO].hidden = True
     ws.column_dimensions[CESC].hidden = True       # 1 = com nível de preço (limites 3,9/3,5/3), senão 4,5/3,75/2,75
@@ -10806,6 +10980,9 @@ def calcular_compra():
                 avisos.append(f"{nome_g}: o fixo {tk_} não está nas folhas Ações / ETFs (ou está escondido pelos filtros); "
                               "fica de fora.")
                 continue
+            if txt(d_.get("ncomp")):                    # V302: x em «Não comprar / Repetido»: nunca
+                avisos.append(f"{nome_g}: o fixo {tk_} tem x em «Não comprar / Repetido»; fica de fora.")
+                continue
             if not _cumpre_c(d_):                       # V292: os fixos compram-se sempre (só um aviso)
                 avisos.append(f"{nome_g}: o fixo {tk_} não cumpre os critérios (folha Critérios), mas é fixo: compra-se.")
             if not (isinstance(pc_, (int, float)) and pc_ > 0):
@@ -10882,7 +11059,8 @@ def calcular_compra():
                            f'{CVL}{r_}/({CPR}{r_}*{CFX}{r_}),"")',
                            "★" if tem else "", fx if isinstance(fx, (int, float)) else None, txt(d.get("moeda")),
                            1 if isinstance(d.get("nivel_preco"), (int, float)) else 0, f"=SUBTOTAL(103,${CT}{r_})",
-                           1, f'=IF(OR({fora},${CVIS}{r_}=0),0,IF(N(${c_fx}${lin_pct})>1,N(${c_fx}${lin_pct})/100,N(${c_fx}${lin_pct})))'])
+                           1, f'=IF(OR({fora},${CVIS}{r_}=0),0,IF(N(${c_fx}${lin_pct})>1,N(${c_fx}${lin_pct})/100,N(${c_fx}${lin_pct})))',
+                           rentab_calc(d).get("preco_justo")])   # V302
         if not esc:
             avisos.append(f"{nome_g}: além dos fixos, nenhum título cumpre os critérios; o resto do grupo fica por investir.")
         for ng, d, tem in esc:
@@ -10905,7 +11083,8 @@ def calcular_compra():
                            f'=IF(AND(ISNUMBER({CPR}{r_}),ISNUMBER({CFX}{r_}),{CPR}{r_}>0,{CVL}{r_}>0),'
                            f'{CVL}{r_}/({CPR}{r_}*{CFX}{r_}),"")',
                            "★" if tem else "", fx if isinstance(fx, (int, float)) else None, txt(d.get("moeda")),
-                           1 if isinstance(d.get("nivel_preco"), (int, float)) else 0, f"=SUBTOTAL(103,${CT}{r_})", 0, 0])
+                           1 if isinstance(d.get("nivel_preco"), (int, float)) else 0, f"=SUBTOTAL(103,${CT}{r_})", 0, 0,
+                           d.get("preco_justo")])   # V302
         r_ = CMP_L0 + len(linhas)
         lin_t = [""] * len(CMP_CAB)
         lin_t[2] = f"Total {'ações' if nome_g == 'Ações' else 'ETFs'}"
@@ -13542,9 +13721,11 @@ PAR_LINHAS = [("m6", "mom6", "Subida em 6 meses: mínimo (%)", True),           
               ("bx", "beta", "Beta: MÁXIMO (1 = oscila como o mercado)", False)]       # V280: máximo
 PAR_MAX = {"vx", "bx", "pj"}
 PAR_CAMPO_E = {}                                      # V282: (campo diferente nos ETFs, se for preciso)                                      # V279: critérios que são máximos (o valor tem de ser ≤)
-PAR_PADRAO = {"a": {"m6": None, "m1": 0.0, "m5": 0.05, "m10": 0.05, "ms": 0.05, "mt": None, "mp": None, "mh": None, "mr": 0.10, "vx": None, "bx": None, "mq": None, "mg": None, "mn": None, "pj": None},
-              "e": {"m6": None, "m1": 0.0, "m5": 0.04, "m10": 0.04, "ms": 0.04, "mt": None, "mp": None, "mh": None,
-                    "mr": 0.10, "vx": None, "bx": None, "mq": None, "mg": None, "mn": None, "pj": None}, "x_tend": ""}
+PAR_PADRAO = {   # V302: por defeito = os critérios do Miguel em 04/12/2026
+    "a": {"m6": -0.15, "m1": 0.10, "m5": 0.10, "m10": 0.10, "ms": 0.10, "mt": 0.8, "mp": 3, "pj": 0.95, "mh": 3, "mn": None,
+          "mq": 2, "mg": 3, "mr": 0.10, "vx": 0.40, "bx": 2},
+    "e": {"m6": 0.0, "m1": 0.10, "m5": 0.10, "m10": 0.10, "ms": 0.10, "mt": 1.0, "mp": None, "pj": None, "mh": 3, "mn": None,
+          "mq": None, "mg": 3, "mr": 0.10, "vx": 0.30, "bx": 2}, "x_tend": ""}
 PAR = json.loads(json.dumps(PAR_PADRAO))
 PAR_TEND_TXT = "Rentabilidade × fator de tendência (x)"
 
@@ -13634,6 +13815,10 @@ def vis_calc(d, criterio=None):
     """V283: «sim» = a linha fica à vista. Os que tenho: sempre. Os começados por «.» (coluna Ticker): só em «Todos
     (ordenados pela Rentabilidade)». Os de outras moedas: nunca. «Cumprem»/«Não cumprem»: pelos mínimos."""
     etf = txt(d.get("tipo")) == "ETF"
+    if txt(d.get("ncomp")):                     # V302: «Não comprar / Repetido» (x): nunca à vista
+        return ""
+    if txt(d.get("ticker")).upper() in apag_mao():   # V302: apagado (folha Apagados)
+        return ""
     if e_detido(d.get("det")):
         return "sim"
     c_ = criterio or crit_atual(etf)
@@ -13681,6 +13866,9 @@ def folha_parametros(wb):
     for m_ in list(ws.merged_cells.ranges):              # limpa disposições anteriores
         if m_.min_row >= 11:
             ws.unmerge_cells(str(m_))
+    for r_ in range(4, 32):
+        for j in range(6, 8):
+            ws.cell(r_, j).value = None
     for r_ in range(5, 32):
         for j in range(2, 6):
             ws.cell(r_, j).value = None
@@ -13724,6 +13912,16 @@ def folha_parametros(wb):
             c.fill, c.number_format = amarelo_, "0.0%" if pct else "0.00"
             c.alignment = Alignment(horizontal="center")
         ws.cell(r_, 5, expl[k]).font = Font(size=9, color="595959")
+        ws.cell(r_, 5).alignment = Alignment(wrap_text=True, vertical="center")
+        for j, t in ((6, "a"), (7, "e")):                # V302: por defeito (só para consulta)
+            c = ws.cell(r_, j, PAR_PADRAO[t].get(k))
+            c.number_format, c.font = "0.0%" if pct else "0.00", Font(color="7F7F7F")
+            c.alignment = Alignment(horizontal="center", vertical="center")
+    for c_, t_ in (("F4", "Por defeito: Ações"), ("G4", "Por defeito: ETFs")):
+        ws[c_] = t_
+        ws[c_].font, ws[c_].fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="7F7F7F")
+        ws[c_].alignment = Alignment(horizontal="center", wrap_text=True)
+    ws.cell(21, 6, PAR_PADRAO.get("x_tend") or None).font = Font(color="7F7F7F")
     ws.cell(21, 2, PAR_TEND_TXT).font = Font(bold=True)
     c = ws.cell(21, 3, PAR.get("x_tend") or None)
     c.fill, c.alignment = amarelo_, Alignment(horizontal="center")
@@ -13739,7 +13937,8 @@ def folha_parametros(wb):
     ws["B23"].font = Font(size=9)
     ws.merge_cells("B23:E26")
     ws.column_dimensions["B"].width, ws.column_dimensions["C"].width = 52, 11
-    ws.column_dimensions["D"].width, ws.column_dimensions["E"].width = 11, 95
+    ws.column_dimensions["D"].width, ws.column_dimensions["E"].width = 11, 80
+    ws.column_dimensions["F"].width = ws.column_dimensions["G"].width = 11
     return ws
 
 
@@ -16111,6 +16310,10 @@ def simular():
     ocu_ = {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ticker")).startswith(".")}   # V283
     n0_ = len(acoes) + len(etfs)
     ocu_ |= {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ncomp")).lower() == "x"}   # V262
+    nc_sim = {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ncomp"))}   # V302: x na coluna B: nunca
+    for t_ in nc_sim & set(forc_sim):
+        print(f"   a forçada {t_} tem x em «Não comprar / Repetido»: fica de fora")
+        forc_sim.pop(t_, None)
     ocu_ -= set(forc_sim)                                # V294: as forçadas nunca ficam de fora
     acoes = [d for d in acoes if txt(d.get("ticker")).upper() in forc_sim or
              (txt(d.get("ticker")).upper() not in ocu_ and moeda_ok(d, m_["a"]))]
@@ -16189,11 +16392,12 @@ def simular():
     if cod == 0:                                          # V287: critérios em cada data; N vazio = todos os que cumprem
         c0_ = cmp0 or {}                                  # V296: a folha Compra manda (N, % em ações, distribuição)
         n_a, n_e = c0_.get("n_a") or 10 ** 6, c0_.get("n_e") or 10 ** 6
-        if isinstance(c0_.get("pct_a"), (int, float)):
+        sem_div = not isinstance(c0_.get("pct_a"), (int, float))   # V302: sem % na Compra = sem divisão (como a Compra)
+        if not sem_div:
             pa = float(c0_["pct_a"])
-        print(f"   da folha Compra: % em ações {pa if isinstance(pa, float) else 0.5:.0%}"
-              f"{'' if isinstance(c0_.get('pct_a'), (int, float)) else ' (vazia na Compra: a F7 ou a meio)'} · "
-              f"distribuição: {p.get('dist')} · N ações {c0_.get('n_a') or 'todas'} · N ETFs {c0_.get('n_e') or 'todos'}")
+        print(f"   da folha Compra: " + ("sem % em ações: ações e ETFs juntos, sem divisão" if sem_div else
+                                        f"% em ações {pa:.0%}")
+              + f" · distribuição: {p.get('dist')} · N ações {c0_.get('n_a') or 'todas'} · N ETFs {c0_.get('n_e') or 'todos'}")
         if p["entre"] == SIM_ENTRE[1]:
             n_e = 0
         elif p["entre"] == SIM_ENTRE[2]:
@@ -16207,9 +16411,16 @@ def simular():
         ge = [txt(d["ticker"]).upper() for d in etfs if txt(d.get("ticker"))] if n_e else []
         grupos = [g_ for g_ in [(ga, n_a, v_a), (ge, n_e, v_e)] if g_[0] and g_[1] > 0]
         frac0 = [frac0["a"] if g_[0] is ga else frac0["e"] for g_ in grupos]
+        if sem_div and len(grupos) == 2:               # V302: um só grupo (ações + ETFs), como na Compra sem %
+            n_t = n_a + n_e if n_a < 10 ** 6 and n_e < 10 ** 6 else 10 ** 6
+            grupos, frac0 = [(ga + ge, n_t, pv_)], [1.0]
+            v_a, v_e = pv_, 0.0
         pesos = {t: 1.0 for g_ in grupos for t in g_[0]}
-        print(f"   respeitando os critérios em cada data: ações {'todas as que cumprem' if n_a >= 10 ** 6 else n_a} "
-              f"(€ {v_a:g} por reforço) + ETFs {'todos os que cumprem' if n_e >= 10 ** 6 else n_e} (€ {v_e:g})")
+        if sem_div and len(grupos) == 1 and n_a and n_e:
+            print(f"   respeitando os critérios em cada data: ações e ETFs juntos (€ {pv_:g} por reforço)")
+        else:
+            print(f"   respeitando os critérios em cada data: ações {'todas as que cumprem' if n_a >= 10 ** 6 else n_a} "
+                  f"(€ {v_a:g} por reforço) + ETFs {'todos os que cumprem' if n_e >= 10 ** 6 else n_e} (€ {v_e:g})")
     elif duplo:                                           # duas partes: ações e ETFs, cada uma com o seu valor
         for k in ("n_a", "v_a", "n_e", "v_e"):              # vazios (folha de uma versão anterior): os padrões
             if p.get(k) is None:
@@ -16947,7 +17158,7 @@ def acao_do_botao(arg):
     """(chave, descrição) da ação pedida, para a janela de progresso e para a estimativa do tempo."""
     a = arg.lower()
     for chave, padrao, txt_ in (
-            ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("historico", "://historico", "Histórico da classificação"), ("evolucao", "://evolucao", "Evolução das compras"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("ganhos", "://ganhos", "Recalcular notas dos ganhos"), ("moedas", "://moedas", "Moedas"), ("alvojusto", "://alvojusto", "Analistas vs valor justo"),
+            ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("ganhos", "://ganhos", "Recalcular notas dos ganhos"), ("moedas", "://moedas", "Moedas"), 
             ("ordenar", "ordenar", "Ordenar"),
             ("procurar", "procurar", "Procurar"), ("top", "://top", "Mais significativas"),
             ("base", "://base", "Lista base"), ("acrescentar", "acrescentar", "Acrescentar marcados"),
