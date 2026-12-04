@@ -340,6 +340,9 @@ COLS = [("sel", "Atualizar (x)", 3, "txt", "sel"),
         ("mm200c", "Média 200 dias", 13, "preco", "conselho"),
         ("justo", "Valor justo (lucros × P/E habitual)", 14, "preco", "justo"),
         ("justo_pct", "Valor justo / atual (%)", 12, "pct", "justo"),
+        ("preco_justo", "Preço / valor justo (%; 100% = ao valor justo; ETFs: média ponderada das suas ações ou, sem "
+         "elas, preço / tendência de 5 anos)", 12, "pct", "justo"),     # V300/V301
+        ("pj_tend", "ETF: preço / reta dos últimos 5 anos (%; 100% = em cima da tendência)", 10, "pct", "justo"),
         ("alvo", "Preço-alvo médio (analistas)", 15, "preco", "id"),
         ("pot", "Alvo / atual (%)", 12, "pct", "id"),
         ("rec", "Recomendação", 13, "txt", "id"),
@@ -415,7 +418,7 @@ COLS = _cols + [("moeda_alt", "Moeda alternativa", 6, "txt", "ind"),
                 ("desat", "Não atualizado na última atualização parcial (1)", 5, "geral", "ind"),
                 ("dt_ext", "Atualização extensiva dos dados (data; apagar = atualizar no próximo ▶ ATUALIZAR)", 11, "txt", "ind"),
                 ("dt_res", "Próximos resultados (data)", 11, "txt", "ind")]          # V249
-OCULTAS = ("moeda_alt", "fx_alt", "desat", "lp10", "lp5", "val3", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "vol1a", "rec_media", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
+OCULTAS = ("pj_tend", "moeda_alt", "fx_alt", "desat", "lp10", "lp5", "val3", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "vol1a", "rec_media", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
            "compra", "compra_alt", "compra_pct")     # compra razoável (trigger): já não se usa; fica só a compra máxima   # corr: corretora (escondida por agora; os valores ficam)
 # larguras mais estreitas e letra 9 em algumas colunas
 _LARG = {"decisao": 30, "preco_hora": 10, "pont": 7, "etf_acoes": 7, "etf_desc": 24, "etf_comp": 30, "qual": 6, "saude_n": 6,
@@ -795,7 +798,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V299", "04/12/2026"
+VERSAO, DATA_VERSAO = "V301", "04/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2803,7 +2806,11 @@ def longo_prazo(yf, tickers):
             s10 = reta(c.iloc[-121:]) if len(c) >= 121 else None
             s3 = reta(c.iloc[-37:]) if len(c) >= 37 else None
             usado = min(s_all, s5) if s5 is not None else s_all
-            out[t] = (usado, int(c.index[0].year), s_all, s5, s1, s10, s3)
+            cc_ = c.iloc[-61:]                    # V301: preço / reta dos últimos 5 anos (ou desde o início, ≥ 3)
+            x_ = np.arange(len(cc_)) / 12.0
+            b_, a_ = np.polyfit(x_, np.log(cc_.to_numpy(dtype=float)), 1)
+            r_t = float(cc_.iloc[-1] / np.exp(a_ + b_ * x_[-1]))
+            out[t] = (usado, int(c.index[0].year), s_all, s5, s1, s10, s3, r_t)
         except Exception:
             continue
     return out
@@ -5263,9 +5270,13 @@ def ponderar_etfs(linhas, etfs, comp):
             e["etf_desc"] = c["desc"]
         partes, soma_w, soma_wn, total, soma_wc, soma_wcn = [], 0.0, 0.0, 0.0, 0.0, 0.0
         soma_wb, soma_wbn = 0.0, 0.0
+        soma_wj, soma_wjn = 0.0, 0.0                    # V300: preço / valor justo das ações do ETF
         for sym, nm, w in c.get("hold", []):
             total += w
             a = _acao_de(sym, indice, nm)
+            if a is not None and isinstance(a.get("justo_pct"), (int, float)) and a["justo_pct"] > -0.8:
+                soma_wj += w * min(3.0, 1 / (1 + a["justo_pct"]))   # limita casos extremos (lucros quase nulos)
+                soma_wjn += w
             nt = a.get("nota") if a is not None and isinstance(a.get("nota"), (int, float)) else None
             if nt is not None:
                 soma_w += w
@@ -5283,6 +5294,9 @@ def ponderar_etfs(linhas, etfs, comp):
         e["etf_acoes"] = round(soma_wn / soma_w, 2) if soma_w > 0 else None
         e["etf_caro"] = None
         e["nivel_preco"] = round(soma_wc / soma_wcn, 2) if soma_wcn >= 0.15 else None
+        e["preco_justo"] = round(soma_wj / soma_wjn, 4) if soma_wjn >= 0.15 else None   # V300: ≥ 15% do ETF conhecido
+        if e["preco_justo"] is None and isinstance(e.get("pj_tend"), (int, float)):     # V301: sem ações: a tendência
+            e["preco_justo"] = e["pj_tend"]
         if soma_wbn >= 0.15:                            # beta do ETF: média das ações conhecidas (senão o do Yahoo)
             e["beta"] = round(soma_wb / soma_wbn, 2)
         e["nota"] = nota_global(e)
@@ -5315,6 +5329,8 @@ def dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, eur, tx_orig):
         d["lp5"] = lp[3] if lp[3] is not None else lp[2]
         s3 = lp[6] if len(lp) > 6 else None
         d["val_sempre"], d["val10"], d["val5"], d["val3"], d["val1"] = lp[2], s10, lp[3], s3, lp[4]
+        if etf and len(lp) > 7 and isinstance(lp[7], (int, float)):   # V301: ETFs: preço face à tendência de 5 anos
+            d["pj_tend"] = round(lp[7], 4)
         d["lp_txt"] = (f"{f(lp[2])}/ano desde {lp[1]}" + (f" ; 10 anos {f(s10)}/ano" if s10 is not None else "")
                        + (f" ; 5 anos {f(lp[3])}/ano" if lp[3] is not None else "")
                        + (f" ; 3 anos {f(s3)}/ano" if s3 is not None else "")
@@ -13577,7 +13593,10 @@ def rentab_calc(d):
         b = b * f if b >= 0 else b / f
     d["rentab"] = b
     jp_ = num("justo_pct")                       # V298: preço ÷ valor justo
-    d["preco_justo"] = (1 / (1 + jp_)) if jp_ is not None and jp_ > -1 else None
+    if jp_ is not None and jp_ > -1:
+        d["preco_justo"] = 1 / (1 + jp_)
+    elif not (txt(d.get("tipo")) == "ETF" and num("preco_justo") is not None):   # V300: ETF: o das suas ações
+        d["preco_justo"] = None
     t = "e" if txt(d.get("tipo")) == "ETF" else "a"
     ok = b is not None
     for k, campo, _, _ in PAR_LINHAS:
@@ -13679,11 +13698,13 @@ def folha_parametros(wb):
             "ms": "Reta de todo o histórico (mín. 3 anos).",
             "mt": "Inclinação e regularidade do último ano e dos 6 meses (acima de 1 = a subir bem; abaixo = a cair).",
             "mp": "Coluna «Nível de preço»: valor justo, PER, etc. (p. ex. 2 = fora as muito caras). Sem nível: não conta.",
-            "pj": "MÁXIMO: preço ÷ valor justo (lucros dos últimos 12 meses × P/E habitual de 3 anos). 100% = ao valor "
+            "pj": "MÁXIMO: coluna «Preço / valor justo»: preço ÷ valor justo (lucros dos últimos 12 meses × P/E habitual de 3 anos); nos ETFs, a média ponderada das suas ações com valor justo (se forem ≥ 15% do ETF). 100% = ao valor "
                   "justo; 95% = pelo menos 5% abaixo; 120% = até 20% acima. O valor justo é uma estimativa: nas empresas em "
                   "crescimento os lucros futuros são maiores do que os dos últimos 12 meses, por isso é normal o preço estar "
-                  "igual ou ligeiramente acima do valor justo sem estarem caras. Sem valor justo (ETFs, empresas sem lucros): "
-                  "não conta. Testa vários valores no Simulador (p. ex. 90%, 100%, 120%).",
+                  "igual ou ligeiramente acima do valor justo sem estarem caras. Os ETFs sem ações conhecidas (ouro, "
+                  "obrigações, mineiras...) usam o preço face à reta dos últimos 5 anos (100% = em cima da tendência; é "
+                  "outra medida, aproximada). Sem dados (p. ex. empresas sem lucros): não conta. Testa vários valores no "
+                  "Simulador (p. ex. 90%, 100%, 120%).",
             "mh": "Coluna «Nota pelo Negócio/Preço» (qualidade, saúde financeira, analistas, tendência e nível de "
                   "preço; nos ETFs, a das suas ações).",
             "mn": "Coluna «Qualidade do negócio (0-5)» (margens, rentabilidade do capital, etc.). Os ETFs não a têm: "
@@ -15327,6 +15348,18 @@ def met_acertar(met, linhas_hoje, P=None):
             vj_ = num(d.get("justo"))                       # V298: preço dessa data ÷ valor justo
             if vj_ and vj_ > 0 and pr_:
                 m[ims["preco_justo"]] = pr_ / vj_
+        if etf_ and P is not None and t in getattr(P, "columns", []) and num(d.get("preco_justo")) and num(d.get("preco")):
+            try:                                            # V300: preço/justo do ETF nessa data (ações de hoje)
+                pe_ = P[t].loc[:dia].dropna()
+                if len(pe_):
+                    v_ = num(d["preco_justo"]) * float(pe_.iloc[-1]) / num(d["preco"])
+                    g_ = num(d.get("val5")) if num(d.get("val5")) is not None else num(d.get("val_sempre"))
+                    if num(d.get("pj_tend")) is not None and abs(num(d["pj_tend"]) - num(d["preco_justo"])) < 1e-6 \
+                            and g_ is not None and g_ > -0.9:    # pela tendência: a reta era mais baixa no passado
+                        v_ *= (1 + g_) ** ((pe_.index[-1] - P[t].dropna().index[-1]).days / -365.25)
+                    m[ims["preco_justo"]] = v_
+            except Exception:
+                pass
         if etf_:
             v = m[ims["nota_geral"]]
             if isinstance(v, (int, float)) and t in off:
