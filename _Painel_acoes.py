@@ -795,7 +795,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V296", "03/12/2026"
+VERSAO, DATA_VERSAO = "V299", "04/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1217,6 +1217,8 @@ def pos_serie(movs, moedas):
     tab, _ = _sim_cotacoes_eur(sorted({m["ticker"] for m in ms}), moedas, ini, fim, ajustado=False)
     if tab is None or not len(tab.columns):
         return [], {}
+    tab = tab.ffill()                     # V299: um dia sem cotação (p. ex. hoje, ainda sem fecho) não vale 0 (−100%)
+    tab = tab.loc[tab.notna().any(axis=1)]
     hoje = pd.Timestamp(fim.date())
     dias = [d for d in tab.index if pd.Timestamp(ini.date()) <= d <= hoje]
     if not dias or dias[-1] < hoje:
@@ -1382,8 +1384,18 @@ def dados_posicao(linhas, etfs):
                     rec = sum(m["valor"] - (m.get("desp") or 0.0) for m in sub if m["op"] == "Venda")
                     tot[k_] = (pago - rec, tot[k_][1])   # valor atual − investido = atual + recebido − pago
             tot["total"] = (tot["acoes"][0] + tot["etfs"][0], tot["acoes"][1] + tot["etfs"][1])
-            if serie and tot["total"][0]:                 # último ponto = o do resumo (preços da última atualização)
+            # último ponto = o do resumo (preços da última atualização) — V299: só se TODOS os títulos que tens têm o
+            # valor atual nesta atualização (numa atualização parcial ou sem preços o valor vinha 0 -> −100%)
+            qt_ = {}
+            for m in movs:
+                if m.get("ticker") and isinstance(m.get("qtd"), (int, float)):
+                    qt_[m["ticker"].upper()] = qt_.get(m["ticker"].upper(), 0.0) + (m["qtd"] if m["op"] != "Venda" else -m["qtd"])
+            com_v = {txt(d.get("ticker")).upper() for d in list(linhas) + list(etfs) if isinstance(d.get("valor_eur"), (int, float))}
+            falta_ = [t_ for t_, q_ in qt_.items() if q_ > 1e-9 and t_ not in com_v]
+            if serie and tot["total"][0] and tot["total"][1] > 0 and not falta_:
                 serie[-1][1] = round((tot["total"][1] - tot["total"][0]) / tot["total"][0], 4)
+            elif falta_:
+                registo(f"gráfico da posição: sem o valor atual de {', '.join(falta_[:5])}: o último ponto fica o das cotações")
     except Exception as e:
         registo(f"aviso: gráfico da posição: {e}")
     return {"quando": f"{datetime.now():%d/%m/%Y %H:%M}", "acoes": tot["acoes"], "etfs": tot["etfs"],
@@ -2433,7 +2445,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L11", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L12", "Histórico": "his-L4"}   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -9159,8 +9171,8 @@ def etfs_significativos():
             chave = (v["pont"] * 10 + v["m6"]) if v.get("pont") else None
             inf["_nota"] = (f"pontuação {v['pont']} · subida 6 meses {v['m6']:+.0%}" if v.get("pont") else None)
         elif crit == CRITERIOS_ETF[3]:
-            chave = v.get("m12")
-            inf["_nota"] = f"subida 12 meses {v['m12']:+.0%}" if v.get("m12") is not None else None
+            chave = v.get("m13")
+            inf["_nota"] = f"subida 12 meses {v['m12']:+.0%}" if v.get("m13") is not None else None
         elif hv:
             vv = val.get(t)
             chave = vv[0] if vv else None
@@ -10091,7 +10103,7 @@ def calcular_evolucao():
     hold = _sim_etf_hold([por_t[t] for t in cols if tipos[t] == "ETF"], [por_t[t] for t in cols if tipos[t] != "ETF"])
     dec, met_e = {}, {}
     notas = _sim_notas_painel(loc, tipos, dias, sec, None, dec, hold, met_e)   # V279: + as métricas de cada data
-    met_acertar(met_e, list(por_t.values()))                                   # V295
+    met_acertar(met_e, list(por_t.values()), loc)                              # V295/V297
     m200_ = loc.rolling(200, min_periods=150).mean()
     todos_nm = {}                                      # V206: a nota pelos ganhos de cada data
     for d_ in linhas:
@@ -11175,7 +11187,7 @@ def calcular_historico():
     print(f"   a calcular a decisão do painel em {len(dias)} pontos (um a cada {passo} dias de bolsa) ({len(sec)} com relatórios da SEC / ESEF) ...")
     dec, met_h = {}, {}
     notas_h = _sim_notas_painel(loc_todos, tipos, dias, sec, None, dec, None, met_h)   # V290: + métricas (critérios)
-    met_acertar(met_h, list(todas.values()))                                           # V295
+    met_acertar(met_h, list(todas.values()), loc_todos)                                # V295/V297
     rn_h = {}                                      # V290: a Rentabilidade em cada ponto (critérios)
     g5 = {}                                        # V206: a nota pelos ganhos em cada ponto (numa grelha de até 40
     todos_nm = {}                                  # datas; entre elas fica a do ponto anterior)
@@ -11387,13 +11399,15 @@ SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 20
 SIM_LIN_CART, SIM_MAX_CART = 16, 30          # carteira escolhida: B16:C45
 SIM_LIN_TIT, SIM_MAX_TIT = 16, 1000          # resultado por título: N16:T1015 (V250: eram 60; V258: 300)
 SIM_R0 = 15                                  # resumo do resultado: E15:F25
-SIM_LIN_DET, SIM_MAX_DET, SIM_COL_DET = 16, 3000, 27   # V296: compras por data (AA16:AS3015)
+SIM_LIN_DET, SIM_MAX_DET, SIM_COL_DET = 16, 3000, 27   # V296: compras por data (AA16:AU3015)
 SIM_DET_CAB = [("Data", 11, "data"), ("Título", 28, "txt"), ("Ticker", 10, "txt"), ("Tipo", 6, "txt"),
                ("€ comprado", 11, "eur"), ("Rentabilidade ponderada (a que classifica)", 11, "pct"),
-               ("6 meses", 8, "pct"), ("1 ano", 8, "pct"), ("5 anos", 8, "pct"), ("Desde sempre", 8, "pct"),
+               ("6 meses", 8, "pct"), ("1 ano", 8, "pct"), ("5 anos", 8, "pct"), ("10 anos", 8, "pct"),
+               ("Desde sempre", 8, "pct"),
                ("Nível de preço (5 muito barata … 1 muito cara)", 9, "nota"), ("Nota pelo Negócio/Preço", 9, "nota"),
                ("Saúde financeira (0-5)", 9, "nota"), ("Nota Global", 9, "nota"), ("Beta (hoje)", 7, "num"),
-               ("Cumpria os critérios", 9, "txt"), ("Preço na compra (€)", 10, "eur"), ("Preço no fim (€)", 10, "eur"),
+               ("Cumpria os critérios", 9, "txt"), ("Preço na compra (€)", 10, "eur"),
+               ("Preço justo (€; lucros de hoje × P/E habitual)", 11, "eur"), ("Preço no fim (€)", 10, "eur"),
                ("Lucro / prejuízo até ao fim", 10, "pct")]
 SIM_LIN_SER, SIM_MAX_SER = 14, 150           # série para o gráfico (colunas U:X; sempre 150 pontos)
 SIM = {}
@@ -13502,6 +13516,7 @@ PAR_LINHAS = [("m6", "mom6", "Subida em 6 meses: mínimo (%)", True),           
               ("ms", "val_sempre", "Subida média por ano desde sempre: mínimo (%/ano)", True),
               ("mt", "fator_tend", "Fator de tendência: mínimo (1 = neutro)", False),
               ("mp", "nivel_preco", "Nível de preço: mínimo (1 muito cara … 5 muito barata)", False),
+              ("pj", "preco_justo", "Preço / valor justo: MÁXIMO (%; 100% = ao valor justo)", True),   # V298
               ("mh", "nota_geral", "Nota pelo Negócio/Preço: mínimo (0-5)", False),        # V282: ações e ETFs
               ("mn", "qual", "Qualidade do negócio: mínimo (0-5)", False),                 # V285
               ("mq", "saude_n", "Saúde financeira: mínimo (0-5)", False),                  # V283
@@ -13509,11 +13524,11 @@ PAR_LINHAS = [("m6", "mom6", "Subida em 6 meses: mínimo (%)", True),           
               ("mr", "rentab", "Rentabilidade: mínimo (%/ano)", True),                   # V279
               ("vx", "vol1a", "Volatilidade do último ano: MÁXIMO (%)", True),          # V279: máximo
               ("bx", "beta", "Beta: MÁXIMO (1 = oscila como o mercado)", False)]       # V280: máximo
-PAR_MAX = {"vx", "bx"}
+PAR_MAX = {"vx", "bx", "pj"}
 PAR_CAMPO_E = {}                                      # V282: (campo diferente nos ETFs, se for preciso)                                      # V279: critérios que são máximos (o valor tem de ser ≤)
-PAR_PADRAO = {"a": {"m6": None, "m1": 0.0, "m5": 0.05, "m10": 0.05, "ms": 0.05, "mt": None, "mp": None, "mh": None, "mr": 0.10, "vx": None, "bx": None, "mq": None, "mg": None, "mn": None},
+PAR_PADRAO = {"a": {"m6": None, "m1": 0.0, "m5": 0.05, "m10": 0.05, "ms": 0.05, "mt": None, "mp": None, "mh": None, "mr": 0.10, "vx": None, "bx": None, "mq": None, "mg": None, "mn": None, "pj": None},
               "e": {"m6": None, "m1": 0.0, "m5": 0.04, "m10": 0.04, "ms": 0.04, "mt": None, "mp": None, "mh": None,
-                    "mr": 0.10, "vx": None, "bx": None, "mq": None, "mg": None, "mn": None}, "x_tend": ""}
+                    "mr": 0.10, "vx": None, "bx": None, "mq": None, "mg": None, "mn": None, "pj": None}, "x_tend": ""}
 PAR = json.loads(json.dumps(PAR_PADRAO))
 PAR_TEND_TXT = "Rentabilidade × fator de tendência (x)"
 
@@ -13534,7 +13549,7 @@ def carregar_par(ex=None):
     if ex is None:
         return
     try:
-        r = ex.ops([{"op": "ler", "folha": FOLHA_PAR, "rng": "B5:D22"}])[0]
+        r = ex.ops([{"op": "ler", "folha": FOLHA_PAR, "rng": "B5:D24"}])[0]
     except BaseException:
         return
     lidos = False
@@ -13561,6 +13576,8 @@ def rentab_calc(d):
     if b is not None and PAR.get("x_tend") and f is not None and f > 0:
         b = b * f if b >= 0 else b / f
     d["rentab"] = b
+    jp_ = num("justo_pct")                       # V298: preço ÷ valor justo
+    d["preco_justo"] = (1 / (1 + jp_)) if jp_ is not None and jp_ > -1 else None
     t = "e" if txt(d.get("tipo")) == "ETF" else "a"
     ok = b is not None
     for k, campo, _, _ in PAR_LINHAS:
@@ -13645,9 +13662,10 @@ def folha_parametros(wb):
     for m_ in list(ws.merged_cells.ranges):              # limpa disposições anteriores
         if m_.min_row >= 11:
             ws.unmerge_cells(str(m_))
-    for r_ in range(5, 30):
+    for r_ in range(5, 32):
         for j in range(2, 6):
             ws.cell(r_, j).value = None
+            ws.cell(r_, j).fill = PatternFill(fill_type=None)
     ws["B2"] = "Critérios: que títulos entram (e se compram) e como se ordenam"
     ws["B2"].font = Font(bold=True, size=14, color="1F4E78")
     for c_, t_ in (("B4", "Critério"), ("C4", "Ações"), ("D4", "ETFs"), ("E4", "Explicação")):
@@ -13661,6 +13679,11 @@ def folha_parametros(wb):
             "ms": "Reta de todo o histórico (mín. 3 anos).",
             "mt": "Inclinação e regularidade do último ano e dos 6 meses (acima de 1 = a subir bem; abaixo = a cair).",
             "mp": "Coluna «Nível de preço»: valor justo, PER, etc. (p. ex. 2 = fora as muito caras). Sem nível: não conta.",
+            "pj": "MÁXIMO: preço ÷ valor justo (lucros dos últimos 12 meses × P/E habitual de 3 anos). 100% = ao valor "
+                  "justo; 95% = pelo menos 5% abaixo; 120% = até 20% acima. O valor justo é uma estimativa: nas empresas em "
+                  "crescimento os lucros futuros são maiores do que os dos últimos 12 meses, por isso é normal o preço estar "
+                  "igual ou ligeiramente acima do valor justo sem estarem caras. Sem valor justo (ETFs, empresas sem lucros): "
+                  "não conta. Testa vários valores no Simulador (p. ex. 90%, 100%, 120%).",
             "mh": "Coluna «Nota pelo Negócio/Preço» (qualidade, saúde financeira, analistas, tendência e nível de "
                   "preço; nos ETFs, a das suas ações).",
             "mn": "Coluna «Qualidade do negócio (0-5)» (margens, rentabilidade do capital, etc.). Os ETFs não a têm: "
@@ -13680,20 +13703,20 @@ def folha_parametros(wb):
             c.fill, c.number_format = amarelo_, "0.0%" if pct else "0.00"
             c.alignment = Alignment(horizontal="center")
         ws.cell(r_, 5, expl[k]).font = Font(size=9, color="595959")
-    ws.cell(20, 2, PAR_TEND_TXT).font = Font(bold=True)
-    c = ws.cell(20, 3, PAR.get("x_tend") or None)
+    ws.cell(21, 2, PAR_TEND_TXT).font = Font(bold=True)
+    c = ws.cell(21, 3, PAR.get("x_tend") or None)
     c.fill, c.alignment = amarelo_, Alignment(horizontal="center")
-    ws.cell(20, 5, "Com x, a Rentabilidade (que ordena) é multiplicada pelo fator de tendência. Vazio = só a "
+    ws.cell(21, 5, "Com x, a Rentabilidade (que ordena) é multiplicada pelo fator de tendência. Vazio = só a "
                    "rentabilidade.").font = Font(size=9, color="595959")
-    ws["B22"] = ("Vazio = sem mínimo (ou máximo). Um critério sem dados (p. ex. 10 anos num título com 6) não conta. Os títulos que "
+    ws["B23"] = ("Vazio = sem mínimo (ou máximo). Um critério sem dados (p. ex. 10 anos num título com 6) não conta. Os títulos que "
                  "não cumprem nunca se compram (nem nas simulações); nas folhas Ações / ETFs o que fica à vista depende da "
                  "ordenação (coluna «À vista»): os que tens ficam sempre à vista; os começados por «.» só em «Todos (ordenados "
                  "pela Rentabilidade)». A RENTABILIDADE é a média dos rendimentos mensais, cada mês com metade do peso do mês "
                  "«meia-vida» anos mais recente: a meia-vida e a extensão estão nos parâmetros dos Ganhos, no topo das "
                  "folhas Ações / ETFs. Depois de mudar: ↻ RECALCULAR NOTAS DOS GANHOS (ou ▶ ATUALIZAR).")
-    ws["B22"].alignment = Alignment(wrap_text=True, vertical="top")
-    ws["B22"].font = Font(size=9)
-    ws.merge_cells("B22:E25")
+    ws["B23"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws["B23"].font = Font(size=9)
+    ws.merge_cells("B23:E26")
     ws.column_dimensions["B"].width, ws.column_dimensions["C"].width = 52, 11
     ws.column_dimensions["D"].width, ws.column_dimensions["E"].width = 11, 95
     return ws
@@ -14466,7 +14489,7 @@ def _sim_notas_painel_g(P, tipos, dias, sec, niveis, etf_hold, metricas=None):
     C["_usado"] = datetime.now().isoformat()
     hoje = pd.Timestamp(datetime.now().date())
     dias_ = [d for d in dias if d in P.index]
-    faltam = [d for d in dias_ if not (pd.Timestamp(d) < hoje and "m11" in (C.get(pd.Timestamp(d).date().isoformat()) or {}))]
+    faltam = [d for d in dias_ if not (pd.Timestamp(d) < hoje and "m13" in (C.get(pd.Timestamp(d).date().isoformat()) or {}))]
     if len(faltam) < len(dias_):
         print(f"   ({len(dias_) - len(faltam)} datas com as notas guardadas; {len(faltam)} calculadas)")
     novo = None
@@ -14479,14 +14502,14 @@ def _sim_notas_painel_g(P, tipos, dias, sec, niveis, etf_hold, metricas=None):
                 C[pd.Timestamp(d).date().isoformat()] = {
                     "n": {t: (None if pd.isna(v) else float(v)) for t, v in novo.loc[d].items()} if d in novo.index else {},
                     "v": ({t: (None if pd.isna(v) else float(v)) for t, v in niv_.loc[d].items()} if niv_ is not None else {}),
-                    "m11": {t: v for (d2, t), v in met_.items() if d2 == d}}
+                    "m13": {t: v for (d2, t), v in met_.items() if d2 == d}}
     out = pd.DataFrame(index=pd.DatetimeIndex(sorted(set(dias_))), columns=P.columns, dtype=float)
     for d in out.index:
         if metricas is not None:                          # V276: as métricas de cada data
             if novo is not None and d in novo.index:
                 metricas.update({(d2, t): v for (d2, t), v in met_.items() if d2 == d})
             else:
-                metricas.update({(d, t): v for t, v in ((C.get(pd.Timestamp(d).date().isoformat()) or {}).get("m11") or {}).items()})
+                metricas.update({(d, t): v for t, v in ((C.get(pd.Timestamp(d).date().isoformat()) or {}).get("m13") or {}).items()})
         if novo is not None and d in novo.index:
             out.loc[d] = novo.loc[d]
             if niveis is not None and d in niveis.index:
@@ -14759,7 +14782,7 @@ def _acertar_datas(dec, notas_df, g5map, dias, painel):
 
 
 SIM_MET = ("val1", "val5", "val10", "val_sempre", "fator_tend", "nivel_preco", "saude_n", "mom6", "vol1a", "rentab",
-           "nota_geral", "qual")   # V276: guardadas por data
+           "nota_geral", "qual", "nota", "preco_justo")   # V276: guardadas por data
 
 
 def _sim_notas_painel(P, tipos, dias, sec=None, niveis=None, decisoes=None, etf_hold=None, metricas=None):
@@ -15132,20 +15155,24 @@ def _sim_folha_detalhe(ws):
     ws.row_dimensions[r0 - 1].height = 48
     L = lambda j: get_column_letter(c0 + j)
     rng = lambda j: f"{L(j)}{r0}:{L(j)}{r1}"
-    for j in (5, 6, 7, 8, 9):                       # rentabilidades: verdes (como nas folhas, sem vermelhos)
+    for j in (5, 6, 7, 8, 9, 10):                   # rentabilidades: verdes (como nas folhas, sem vermelhos)
         ws.conditional_formatting.add(rng(j), CSR_(start_type="percentile", start_value=5, start_color="FFFFFF",
                                                    mid_type="percentile", mid_value=50, mid_color="A9D18E",
                                                    end_type="percentile", end_value=95, end_color="63BE7B"))
-    for j in (10, 11, 12, 13):                      # notas 0-5: as cores das notas
+    for j in (11, 12, 13, 14):                      # notas 0-5: as cores das notas
         for lim, cor in ((4.5, "63BE7B"), (3.75, "A9D18E"), (2.75, "E2EFDA"), (2.25, "F4B183"), (1.5, "FFEB9C"),
                          (-99, "F8696B")):
             ws.conditional_formatting.add(rng(j), FR_(formula=[f"AND(ISNUMBER({L(j)}{r0}),{L(j)}{r0}>={lim})"],
                                                        fill=PatternFill("solid", bgColor=cor), stopIfTrue=True))
     for txt_, cor, fc in (("✔", "C6EFCE", "006100"), ("✘", "FFC7CE", "9C0006")):
-        ws.conditional_formatting.add(rng(15), FR_(formula=[f'LEFT({L(15)}{r0},1)="{txt_}"'],
+        ws.conditional_formatting.add(rng(16), FR_(formula=[f'LEFT({L(16)}{r0},1)="{txt_}"'],
                                                    fill=PatternFill("solid", bgColor=cor), font=Font(color=fc)))
+    for cond, cor, fc in ((">=", "C6EFCE", "006100"), ("<", "FFC7CE", "9C0006")):   # justo acima / abaixo da compra
+        ws.conditional_formatting.add(rng(18), FR_(
+            formula=[f"AND(ISNUMBER({L(18)}{r0}),ISNUMBER({L(17)}{r0}),{L(18)}{r0}{cond}{L(17)}{r0})"],
+            fill=PatternFill("solid", bgColor=cor), font=Font(color=fc)))
     for cond, cor, fc in ((">0", "C6EFCE", "006100"), ("<0", "FFC7CE", "9C0006")):   # lucro verde / prejuízo vermelho
-        ws.conditional_formatting.add(rng(18), FR_(formula=[f"AND(ISNUMBER({L(18)}{r0}),{L(18)}{r0}{cond})"],
+        ws.conditional_formatting.add(rng(20), FR_(formula=[f"AND(ISNUMBER({L(20)}{r0}),{L(20)}{r0}{cond})"],
                                                    fill=PatternFill("solid", bgColor=cor), font=Font(color=fc, bold=True)))
 
 
@@ -15165,6 +15192,18 @@ def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
     hoje = {txt(d.get("ticker")).upper(): d for d in linhas if txt(d.get("ticker"))}
     fim = tab.ffill().iloc[-1]
     okdf = _SIM_LOCAL.get("det_okdf")
+    loc_ = _SIM_LOCAL.get("det_loc")
+
+    def justo_eur(dia, t, px_eur):                  # V298: valor justo (moeda da bolsa) passado a € com o câmbio do dia
+        vj = (hoje.get(t) or {}).get("justo")
+        if not isinstance(vj, (int, float)) or vj <= 0:
+            return None
+        try:
+            pl = loc_[t].loc[:dia].dropna()
+            pl = float(pl.iloc[-1]) if len(pl) else None
+        except Exception:
+            pl = None
+        return round(vj * px_eur / pl, 2) if pl else None
 
     def cumpria(dia, t):
         if okdf is None or t not in okdf.columns:
@@ -15196,9 +15235,9 @@ def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
         pf = float(fim[t]) if t in fim and pd.notna(fim[t]) else None
         d_h = hoje.get(t) or {}
         lin.append([dia.to_pydatetime(), nomes.get(t, t), t, "ETF" if tipos.get(t) == "ETF" else "Ação", round(parte, 2),
-                    r_, g("mom6"), g("val1"), g("val5"), g("val_sempre"), g("nivel_preco"), g("nota_geral"),
+                    r_, g("mom6"), g("val1"), g("val5"), g("val10"), g("val_sempre"), g("nivel_preco"), g("nota_geral"),
                     g("saude_n"), ng_, d_h.get("beta") if isinstance(d_h.get("beta"), (int, float)) else None,
-                    cumpria(dia, t), round(px, 4), round(pf, 4) if pf else None,
+                    cumpria(dia, t), round(px, 4), justo_eur(dia, t, px), round(pf, 4) if pf else None,
                     (pf / px - 1) if pf and px else None])
     if len(lin) > SIM_MAX_DET:
         print(f"   (detalhe: só as últimas {SIM_MAX_DET} de {len(lin)} compras)")
@@ -15206,11 +15245,15 @@ def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
     return (lin + vazio)[:SIM_MAX_DET]
 
 
-def met_acertar(met, linhas_hoje):
-    """V295: as métricas de cada data (critérios) vêm só das cotações: a Nota pelo Negócio/Preço sai muito mais alta
-    (sem qualidade, saúde, analistas nem nível de preço) e a saúde / qualidade faltam fora dos EUA — e o que falta
-    passava os mínimos. Acerto por título: a nota soma a diferença entre a de hoje (folha) e a da última data; a saúde,
-    a qualidade e o nível de preço que faltam ficam com os de hoje."""
+def met_acertar(met, linhas_hoje, P=None):
+    """V295/V297: as métricas de cada data (critérios) vêm só das cotações. Acerto por título com o que a folha tem:
+    · Nível de preço (ações): recalculado em cada data com o PREÇO DESSA DATA e os fundamentos de hoje (valor justo,
+      P/E, P/E futuro, FCF yield — os lucros mudam devagar, o preço não): preço face ao valor justo, PER e FCF yield
+      dessa data, com a mesma fórmula da folha.
+    · Nota pelo Negócio/Preço = a nota geral (sem o preço) dessa data, acertada pela da folha na data da folha, com o
+      nível de preço dessa data (pesos da folha Ponderações). ETFs: a nota acertada pela da folha.
+    · Saúde / qualidade que faltam (fora dos EUA): as de hoje."""
+    import pandas as pd
     if not met:
         return 0
     ims = {c: i for i, c in enumerate(SIM_MET)}
@@ -15219,29 +15262,88 @@ def met_acertar(met, linhas_hoje):
         t = txt(d.get("ticker")).upper()
         if t:
             hoje.setdefault(t, d)
-    ult = {}
-    for (dia, t), m in met.items():
-        v = m[ims["nota_geral"]] if m and len(m) > ims["nota_geral"] else None
-        if isinstance(v, (int, float)) and (t not in ult or dia > ult[t][0]):
-            ult[t] = (dia, float(v))
-    off = {}
-    for t, (_, v) in ult.items():
-        h = (hoje.get(t) or {}).get("nota_geral")
-        if isinstance(h, (int, float)):
-            off[t] = float(h) - v
-    n = 0
+    num = lambda x: float(x) if isinstance(x, (int, float)) else None
+    dias_t = {}
+    for (dia, t) in met:
+        dias_t.setdefault(t, []).append(dia)
+    off = {}                                         # a data a que a folha se refere (pode não estar atualizada)
+    for t, ds in dias_t.items():
+        d = hoje.get(t) or {}
+        etf_ = txt(d.get("tipo")) == "ETF"
+        k_ = "nota_geral" if etf_ else "nota"
+        h = num(d.get("_nota_sp", d.get("nota"))) if k_ == "nota" else num(d.get(k_))
+        if h is None:
+            continue
+        ph_ = txt(d.get("preco_hora"))
+        m_ = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", ph_) or re.search(r"(\d{1,2})/(\d{1,2})(?!/)", ph_)
+        alvo = max(ds)
+        if m_:
+            try:
+                ano_ = int(m_.group(3)) if m_.lastindex and m_.lastindex >= 3 else max(ds).year
+                alvo = pd.Timestamp(ano_, int(m_.group(2)), int(m_.group(1)))
+                if alvo > max(ds) + pd.Timedelta(days=3):
+                    alvo = pd.Timestamp(ano_ - 1, int(m_.group(2)), int(m_.group(1)))
+            except Exception:
+                alvo = max(ds)
+        for dr in sorted((x for x in ds if x <= alvo + pd.Timedelta(days=3)), reverse=True):
+            m = met.get((dr, t)) or []
+            v = m[ims[k_]] if len(m) > ims[k_] else None
+            if isinstance(v, (int, float)):
+                off[t] = h - float(v)
+                break
+
+    def nivel_em(d, preco_d):
+        p0 = num(d.get("preco"))
+        if not p0 or not preco_d or preco_d <= 0:
+            return None
+        k = preco_d / p0
+        dd = {"preco": preco_d, "saude": d.get("saude"), "pe_hab": num(d.get("pe_hab"))}
+        if num(d.get("justo")):
+            dd["justo"] = num(d["justo"])
+            dd["justo_pct"] = dd["justo"] / preco_d - 1
+        for c in ("pe", "pe_fwd"):
+            if num(d.get(c)) and num(d[c]) > 0:
+                dd[c] = num(d[c]) * k
+        if num(d.get("fcf_yield")) is not None:
+            dd["fcf_yield"] = num(d["fcf_yield"]) / k
+        try:
+            return nivel_preco(dd)[0]
+        except Exception:
+            return None
     for k, m in list(met.items()):
-        t = k[1]
+        dia, t = k
         d = hoje.get(t) or {}
         m = list(m or []) + [None] * (len(SIM_MET) - len(m or []))
-        v = m[ims["nota_geral"]]
-        if isinstance(v, (int, float)) and t in off:
-            m[ims["nota_geral"]] = min(5.0, max(0.0, float(v) + off[t]))
-        for c in ("saude_n", "qual", "nivel_preco"):
+        etf_ = txt(d.get("tipo")) == "ETF"
+        if not etf_ and P is not None and t in getattr(P, "columns", []):
+            try:
+                pr_ = P[t].loc[:dia].dropna()
+                pr_ = float(pr_.iloc[-1]) if len(pr_) else None
+            except Exception:
+                pr_ = None
+            nv_ = nivel_em(d, pr_)
+            if nv_ is not None:
+                m[ims["nivel_preco"]] = nv_
+            vj_ = num(d.get("justo"))                       # V298: preço dessa data ÷ valor justo
+            if vj_ and vj_ > 0 and pr_:
+                m[ims["preco_justo"]] = pr_ / vj_
+        if etf_:
+            v = m[ims["nota_geral"]]
+            if isinstance(v, (int, float)) and t in off:
+                m[ims["nota_geral"]] = min(5.0, max(0.0, float(v) + off[t]))
+        else:
+            v = m[ims["nota"]]
+            if isinstance(v, (int, float)) and t in off:
+                nsp = min(5.0, max(0.0, float(v) + off[t]))
+                m[ims["nota_geral"]] = nota_geral(nsp, m[ims["nivel_preco"]])
+            elif isinstance(m[ims["nota_geral"]], (int, float)) and num(d.get("nota_geral")) is not None:
+                m[ims["nota_geral"]] = num(d["nota_geral"])
+        for c in ("saude_n", "qual"):
             if not isinstance(m[ims[c]], (int, float)) and isinstance(d.get(c), (int, float)):
                 m[ims[c]] = float(d[c])
+        if not isinstance(m[ims["nivel_preco"]], (int, float)) and isinstance(d.get("nivel_preco"), (int, float)):
+            m[ims["nivel_preco"]] = float(d["nivel_preco"])
         met[k] = m
-        n += 1
     return len(off)
 
 
@@ -16012,6 +16114,7 @@ def simular():
         if id(d) in ids_e:
             d["tipo"] = "ETF"
         d["_neg_hoje"], d["_gan_hoje"] = neg_, d.get("g_n5")          # V230: para acertar as notas de cada data
+        d["_nota_sp"] = d.get("nota")                                 # V297: a nota sem o preço (critérios)
         rentab_calc(d)
         d["nota"] = (d.get("g_n5") if nota_u == SIM_NOTA[3] else neg_ if nota_u == SIM_NOTA[4] else
                      (d.get("rentab") if txt(d.get("entra")).startswith("✘") else None) if usa_nc else
@@ -16227,10 +16330,11 @@ def simular():
             print(f"   a calcular a nota pelo negócio/preço de {len(cols)} títulos em {len(dias_c)} datas ...")
             met_sim = {}                                  # V276: subidas, tendência, nível de preço, saúde (cada data)
             notas_neg = _sim_notas_painel_g(loc[cols + cols_h], tipos, dias_c, sec, niveis_p, hold, met_sim)[cols]
-            n_ac_ = met_acertar(met_sim, acoes + etfs)        # V295
+            n_ac_ = met_acertar(met_sim, acoes + etfs, loc)   # V295/V297
+            _SIM_LOCAL["det_loc"] = loc
             _SIM_LOCAL["det_met"] = met_sim
-            print(f"   critérios de cada data: Nota pelo Negócio/Preço acertada pela de hoje ({n_ac_} títulos); "
-                  "saúde / qualidade / nível que faltam = os de hoje")
+            print(f"   critérios de cada data: nível de preço com o preço de cada data (fundamentos de hoje); Nota pelo "
+                  f"Negócio/Preço acertada pela da folha ({n_ac_} títulos); saúde / qualidade que faltam = as de hoje")
         niveis_p = niveis_p.reindex(tab.index)
         # V208: a nota de cada data é a nota pelos ganhos (com os parâmetros das folhas Ações / ETFs, só com as cotações
         # até essa data); V212: calculada em todas as datas de compra
