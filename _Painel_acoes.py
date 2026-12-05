@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V322", "05/12/2026"
+VERSAO, DATA_VERSAO = "V324", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -6740,10 +6740,14 @@ def _ops_pywin32(livro, ops, guardar):
         if o["op"] == "ler":
             res.append(_como_linhas(rg.Value2))
         elif o["op"] == "formato":                    # V321: formato dos números (datas, %, €)
-            try:
-                rg.NumberFormat = o["fmt"]
+            try:                                      # V323: em inglês (LCID 1033), como os ficheiros das outras
+                ole_ = rg._oleobj_                    # folhas; o Excel mostra-o à portuguesa (dd-mm-aaaa, 1 234,56)
+                ole_.Invoke(ole_.GetIDsOfNames("NumberFormat"), 1033, 4, 0, o["fmt"])
             except Exception:
-                pass
+                try:
+                    rg.NumberFormat = o["fmt"]
+                except Exception:
+                    pass
             res.append(None)
         elif o["op"] == "fonte":                      # V235: tamanho, negrito e cor
             try:
@@ -15941,6 +15945,9 @@ def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
             pl = None
         return round(vj * px_eur / pl, 2) if pl else None
 
+    def justo_rel(px_eur, pj_):                     # V324: ETFs (e ações sem valor justo): preço ÷ (preço / justo)
+        return round(px_eur / pj_, 2) if isinstance(pj_, (int, float)) and pj_ > 0 and px_eur else None
+
     def cumpria(dia, t):
         if okdf is None or t not in okdf.columns:
             return ""
@@ -15973,7 +15980,8 @@ def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
         lin.append([dia.to_pydatetime(), nomes.get(t, t), t, "ETF" if tipos.get(t) == "ETF" else "Ação", round(parte, 2),
                     r_, g("mom6"), g("val1"), g("val5"), g("val10"), g("val_sempre"), g("nivel_preco"), g("nota_geral"),
                     g("saude_n"), ng_, d_h.get("beta") if isinstance(d_h.get("beta"), (int, float)) else None,
-                    cumpria(dia, t), round(px, 4), justo_eur(dia, t, px), round(pf, 4) if pf else None,
+                    cumpria(dia, t), round(px, 4), justo_eur(dia, t, px) or justo_rel(px, g("preco_justo")),
+                    round(pf, 4) if pf else None,
                     (pf / px - 1) if pf and px else None])
     if len(lin) > SIM_MAX_DET:
         print(f"   (detalhe: só as últimas {SIM_MAX_DET} de {len(lin)} compras)")
