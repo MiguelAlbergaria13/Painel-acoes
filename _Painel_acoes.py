@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V319", "05/12/2026"
+VERSAO, DATA_VERSAO = "V321", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2469,7 +2469,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L13"}   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L14"}   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -5858,7 +5858,7 @@ def _t212_nome_norm(n):
     return " ".join(ws_)
 
 
-def enviar_pie():
+def enviar_pie(modo="s"):
     """V304: 📤 ENVIAR PIES (folha Compra): cria na Trading 212 três pies (V317: + «Compra-Tudo-…», com ações e ETFs) com o resultado da compra — «Compra-Acoes-
     aaaammdd-hh:mm» e «Compra-ETFS-aaaammdd-hh:mm» — com as % de cada título no seu grupo. Só cria as pies (não compra nada): o
     dinheiro e a compra fazem-se na app da Trading 212. Pede confirmação antes de enviar."""
@@ -5893,7 +5893,7 @@ def enviar_pie():
     if not any(grupos.values()):
         print("A folha Compra não tem títulos com valor: carrega primeiro em ▶ CALCULAR COMPRA.")
         return
-    pies, falta = _t212_pies(grupos, lin_f)
+    pies, falta = _t212_pies(grupos, lin_f, modo)
     if not pies:
         print("Nenhum título encontrado na Trading 212: nada foi enviado.")
         return
@@ -5948,7 +5948,7 @@ def _t212_marcar_compra(ex, tab, lin_f):
     return nd
 
 
-def _t212_pies(grupos, lin_f):
+def _t212_pies(grupos, lin_f, modo="s"):
     """V308: {"Ação": [(ticker Yahoo, nome, peso)], "ETF": [...]} -> ([(nome da pie, {ticker T212: fração})], falta)."""
     insts = _t212_instrumentos()
     por_curto = {}
@@ -5961,11 +5961,12 @@ def _t212_pies(grupos, lin_f):
         quando = datetime.now()
     pies, falta = [], []
     # V317: primeiro a pie com tudo (ações + ETFs, pelo valor em €), depois a das ações e a dos ETFs
-    for tp, nome_p in (("Tudo", "Tudo"), ("Ação", "Acoes"), ("ETF", "ETFS")):
+    # V320: modo "u" = só a pie única (Compra-Tudo-…); modo "s" = as duas (Compra-Acoes-… e Compra-ETFS-…)
+    for tp, nome_p in ((("Tudo", "Tudo"),) if modo == "u" else (("Ação", "Acoes"), ("ETF", "ETFS"))):
         l_ = ([(x, "Ação") for x in grupos["Ação"]] + [(x, "ETF") for x in grupos["ETF"]] if tp == "Tudo"
               else [(x, tp) for x in grupos[tp]])
-        if not l_ or (tp == "Tudo" and not (grupos["Ação"] and grupos["ETF"])):
-            continue                               # só um dos grupos: a pie «Tudo» seria igual à desse grupo
+        if not l_:
+            continue
         sh = {}
         for (tk, nm, w), tp_ in l_:
             d = dict(lin_f.get(tk) or {"ticker": tk, "nome": nm, "codigo": tk.split(".")[0]})
@@ -5973,7 +5974,7 @@ def _t212_pies(grupos, lin_f):
             t2 = _t212_ticker(d, insts, por_curto)
             if t2:
                 sh[t2] = sh.get(t2, 0.0) + w
-            elif tp != "Tudo":
+            else:
                 falta.append(f"{nm} ({tk})")
         if not sh:
             continue
@@ -6034,13 +6035,14 @@ def pie_servidor(tipo, linhas, etfs):
     lin_f = {txt(d.get("ticker")).upper(): d for d in list(linhas) + list(etfs) if txt(d.get("ticker"))}
     for d in etfs:
         d.setdefault("tipo", "ETF")
+    modo = "u" if dados.get("m") == "u" else "s"   # V320
     grupos = {"Ação": [], "ETF": []}
     for k, tp in (("a", "Ação"), ("e", "ETF")):
         for tk, w in dados.get(k) or []:
             d = lin_f.get(str(tk).upper()) or {}
             if isinstance(w, (int, float)) and w > 0:
                 grupos[tp].append((str(tk).upper(), txt(d.get("nome")) or str(tk), float(w)))
-    pies, falta = _t212_pies(grupos, lin_f)
+    pies, falta = _t212_pies(grupos, lin_f, modo)
     if not pies:
         print("Nenhum título encontrado na Trading 212: nada foi enviado.")
         return None
@@ -6737,6 +6739,12 @@ def _ops_pywin32(livro, ops, guardar):
         rg = wb.Worksheets(o["folha"]).Range(o["rng"])
         if o["op"] == "ler":
             res.append(_como_linhas(rg.Value2))
+        elif o["op"] == "formato":                    # V321: formato dos números (datas, %, €)
+            try:
+                rg.NumberFormat = o["fmt"]
+            except Exception:
+                pass
+            res.append(None)
         elif o["op"] == "fonte":                      # V235: tamanho, negrito e cor
             try:
                 h_ = o.get("cor") or "000000"
@@ -6999,6 +7007,12 @@ def _ops_ficheiro(caminho, ops, guardar):
         elif o["op"] == "ler":
             v = folha(o["folha"])[o["rng"]]
             res.append([[c.value for c in r] for r in v] if isinstance(v, tuple) else [[v.value]])
+        elif o["op"] == "formato":                     # V321
+            cel = folha(o["folha"])[o["rng"]]
+            for r in (cel if isinstance(cel, tuple) else ((cel,),)):
+                for c in r:
+                    c.number_format = o["fmt"]
+            res.append(None)
         elif o["op"] == "fonte":                       # V235
             cel = folha(o["folha"])[o["rng"]]
             for r in (cel if isinstance(cel, tuple) else ((cel,),)):
@@ -8102,7 +8116,7 @@ function corDecF(d){const dc=d.dc||'';return /saúde frágil/i.test(dc)?'#F8CBAD
   dc.startsWith('Compra forte')?'#63BE7B':dc.startsWith('Compra média')?'#A9D18E':dc.startsWith('Compra')?'#E2EFDA':'#FFEB9C';}
 function compra(){                                // V302: como a folha Compra (critérios, Rentabilidade, N, fixos)
   const c=cmpCfg(),ck=v=>v?' checked':'',pc_=v=>v==null||v===''?'':num(v*100,1)+'%';
-  return `<div style="text-align:right;margin:-2px 0 6px"><button id="cxl" style="font-size:11.5px;background:none;border:1px solid var(--mu);border-radius:8px;padding:3px 8px;color:var(--mu)">↺ Usar as escolhas do Excel</button></div><button class="tab cpieb" style="margin:0 0 8px;background:#7030A0;color:#fff;font-weight:700;width:100%;padding:10px">📤 Enviar PIES (Trading 212)</button><div class="card" id="cf" style="font-size:13px"><div class="cfg">
+  return `<div style="text-align:right;margin:-2px 0 6px"><button id="cxl" style="font-size:11.5px;background:none;border:1px solid var(--mu);border-radius:8px;padding:3px 8px;color:var(--mu)">↺ Usar as escolhas do Excel</button></div><div style="display:flex;gap:6px;margin:0 0 8px"><button class="tab cpieb" data-m="u" style="flex:1;background:#7030A0;color:#fff;font-weight:700;padding:10px 4px">📤 Enviar PIE única (Trading 212)</button><button class="tab cpieb" data-m="s" style="flex:1;background:#8E5BB5;color:#fff;font-weight:700;padding:10px 4px">📤 Enviar PIES ações e ETFs</button></div><div class="card" id="cf" style="font-size:13px"><div class="cfg">
   <label>Ações: Rentabilidade mínima (%)<input id="ca" inputmode="decimal" value="${pc_(c.ra)}" placeholder="sem mínimo"></label>
   <label>ETFs: Rentabilidade mínima (%)<input id="ce" inputmode="decimal" value="${pc_(c.re)}" placeholder="sem mínimo"></label>
   <label>Ações: só as N melhores<input id="cna" inputmode="numeric" value="${c.na??''}" placeholder="todas"></label>
@@ -8125,17 +8139,17 @@ function compra(){                                // V302: como a folha Compra (
   ${[['a','Ações',D.a],['e','ETFs',D.e]].map(([k,nm,L])=>[0,1,2,3,4].map(i=>{const f=(c['f'+k]||[])[i]||[],t=String(f[0]||'').toUpperCase();
     return `<div style="display:flex;gap:6px;margin:3px 0;align-items:center"><span id="fn${k}${i}" class="nota" style="min-width:46px;font-size:12px;padding:5px 2px"></span><select id="fs${k}${i}" style="flex:1;min-width:0;font-size:13px"><option value="">${nm}: forçada ${i+1} —</option>${L.map(d=>`<option value="${esc(String(d.t||'').toUpperCase())}"${String(d.t||'').toUpperCase()===t?' selected':''}>${esc(d.n)}</option>`).join('')}</select><input id="fp${k}${i}" inputmode="decimal" placeholder="%" style="width:62px;background:#FFF2CC;border:0;border-radius:8px;text-align:center;font-weight:700;color:#1c1e21" value="${f[1]!=null&&f[1]>0?num(f[1]*100,1)+'%':''}"></div>`;}).join('')).join('')}
   <div id="cx" style="color:var(--mu);font-size:11px;margin-top:4px"></div>
-  <button class="tab cpieb" style="margin-top:8px;background:#7030A0;color:#fff;font-weight:700;width:100%">📤 Enviar PIES (Trading 212)</button></div><div id="cr"></div>`;
+  <div style="display:flex;gap:6px;margin-top:8px"><button class="tab cpieb" data-m="u" style="flex:1;background:#7030A0;color:#fff;font-weight:700">📤 Enviar PIE única</button><button class="tab cpieb" data-m="s" style="flex:1;background:#8E5BB5;color:#fff;font-weight:700">📤 Enviar PIES ações e ETFs</button></div></div><div id="cr"></div>`;
 }
 let PIE={a:[],e:[]};                                // V308: o resultado da compra, para a pie
-function enviarPie(){
+function enviarPie(modo){                          // V320: 'u' = pie única; 's' = ações e ETFs
   if(!(D.gh&&D.gh.t)){alert('Esta página não tem a ligação ao GitHub (o token do botão ↻), por isso não consegue pedir as pies. Põe o token do botão no PC e faz ▶ ATUALIZAR.');return;}
   calcCompra();                                    // V313: as % da compra que está à vista
   const tot=l=>l.reduce((s,x)=>s+x[1],0),fm=l=>l.slice().sort((a,b)=>b[1]-a[1]).map(x=>`  ${x[0]}  ${num(x[1]/tot(l)*100,1)}%`).join('\n');
   if(!PIE.a.length&&!PIE.e.length){alert('Não há títulos com valor na compra.');return;}
   const t=new Date(),z=n=>String(n).padStart(2,'0'),dt=`${t.getFullYear()}${z(t.getMonth()+1)}${z(t.getDate())}-${z(t.getHours())}:${z(t.getMinutes())}`;
-  if(!confirm(`Criar na Trading 212 (conta real):\n\n`+(PIE.a.length&&PIE.e.length?`Compra-Tudo-${dt}:\n${fm(PIE.a.concat(PIE.e))}\n\n`:'')+(PIE.a.length?`Compra-Acoes-${dt}:\n${fm(PIE.a)}\n\n`:'')+(PIE.e.length?`Compra-ETFS-${dt}:\n${fm(PIE.e)}\n\n`:'')+'Só cria as pies: não compra nada.'))return;
-  const j=JSON.stringify({a:PIE.a.map(x=>[x[0],Math.round(x[1]*100)/100]),e:PIE.e.map(x=>[x[0],Math.round(x[1]*100)/100])});   // V317: em €
+  if(!confirm(`Criar na Trading 212 (conta real):\n\n`+(modo==='u'?`Compra-Tudo-${dt}:\n${fm(PIE.a.concat(PIE.e))}\n\n`:(PIE.a.length?`Compra-Acoes-${dt}:\n${fm(PIE.a)}\n\n`:'')+(PIE.e.length?`Compra-ETFS-${dt}:\n${fm(PIE.e)}\n\n`:''))+'Só cria as pies: não compra nada.'))return;
+  const j=JSON.stringify({m:modo==='u'?'u':'s',a:PIE.a.map(x=>[x[0],Math.round(x[1]*100)/100]),e:PIE.e.map(x=>[x[0],Math.round(x[1]*100)/100])});   // V317: em €
   const hex=[...new TextEncoder().encode(j)].map(b=>b.toString(16).padStart(2,'0')).join('');
   if(window.pedirPie)window.pedirPie('pie:'+hex);else alert('Sem ligação ao GitHub nesta página.');
 }
@@ -8210,7 +8224,7 @@ function ligarCompra(){
   ['cs','ch','cvq','cvd','cvn','cd','cw'].forEach(id=>document.getElementById(id).addEventListener('change',calcCompra));
   const cxl_=document.getElementById('cxl');if(cxl_)cxl_.onclick=()=>{if(!confirm('Trocar as escolhas da Compra deste telemóvel pelas da folha Compra do Excel?'))return;
     try{localStorage.removeItem('cmp_cfg');localStorage.removeItem('cmp_x');}catch(e){}const el_=document.getElementById('cf');if(el_&&el_.parentNode){el_.parentNode.innerHTML=compra();ligarCompra();}};   // V316
-  document.querySelectorAll('.cpieb').forEach(bp_=>bp_.addEventListener('click',ev=>{ev.preventDefault();enviarPie();}));   // V313: em cima e em baixo
+  document.querySelectorAll('.cpieb').forEach(bp_=>bp_.addEventListener('click',ev=>{ev.preventDefault();enviarPie(bp_.dataset.m);}));   // V313: em cima e em baixo
   for(const k of ['a','e'])for(let i=0;i<5;i++){document.getElementById('fs'+k+i).addEventListener('change',calcCompra);
     const e=document.getElementById('fp'+k+i);e.addEventListener('input',calcCompra);
     e.addEventListener('focus',()=>{e.value=e.value.replace('%','').trim();});
@@ -10074,8 +10088,10 @@ def main():
         reordenar_folhas((2,) if etf_c else (1,))
     elif "://comprent" in arg:               # folha Comp Rent Títulos: ▶ CALCULAR
         calcular_comp_rent()
-    elif "://pie" in arg:                    # V304: folha Compra: 📤 ENVIAR PIE (Trading 212)
-        enviar_pie()
+    elif "://pieu" in arg:                   # V320: folha Compra: 📤 ENVIAR PIE ÚNICA (Trading 212)
+        enviar_pie("u")
+    elif "://pie" in arg:                    # V304/V320: folha Compra: 📤 ENVIAR PIES AÇÕES E ETFS
+        enviar_pie("s")
     elif "://acoesetf" in arg:               # V304: folha ETFs: ➕ AÇÕES DOS ETFs QUE FALTAM
         acrescentar_acoes_dos_etfs()
     elif "://compra" in arg:                 # folha Compra: ▶ CALCULAR COMPRA
@@ -11061,8 +11077,10 @@ def folha_compra(wb):
         ws[c_].font = Font(italic=True, size=9, color="808080")
     botao(ws, "K4", "▶ CALCULAR COMPRA", "painelacoes://compra", "548235", "375623", 14)
     ws.merge_cells("K4:M5")
-    botao(ws, "K9", "📤 ENVIAR PIES (Trading 212)", "painelacoes://pie", "7030A0", "4B1F6F", 12)   # V304/V306: as
-    ws.merge_cells("K9:M10")                      # colunas O e P estão escondidas
+    botao(ws, "K9", "📤 ENVIAR PIE ÚNICA (Trading 212)", "painelacoes://pieu", "7030A0", "4B1F6F", 11)   # V320: dois
+    ws.merge_cells("K9:M9")                       # botões (as colunas O e P estão escondidas)
+    botao(ws, "K10", "📤 ENVIAR PIES AÇÕES E ETFS", "painelacoes://pie", "8E5BB5", "4B1F6F", 11)
+    ws.merge_cells("K10:M10")
     ws["K7"] = ("Nota Global (Negócio/Preço + Ganhos, pesos na folha Ponderações): cores ≥ verde-escuro da Ponderações (E78/E79, 4 por omissão) · ≥ 3,5 "
                 "verde · ≥ 3 verde claro · ≥ 2,25 laranja · ≥ 1,5 amarelo · abaixo, vermelho")
     ws["K7"].font = Font(size=9, color="595959")
@@ -12083,7 +12101,7 @@ SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 20
 SIM_LIN_CART, SIM_MAX_CART = 16, 30          # carteira escolhida: B16:C45
 SIM_LIN_TIT, SIM_MAX_TIT = 16, 1000          # resultado por título: N16:T1015 (V250: eram 60; V258: 300)
 SIM_R0 = 15                                  # resumo do resultado: E15:F25
-SIM_LIN_DET, SIM_MAX_DET, SIM_COL_DET = 16, 3000, 27   # V296: compras por data (AA16:AU3015)
+SIM_LIN_DET, SIM_MAX_DET, SIM_COL_DET = 16, 20000, 27  # V296: compras por data (V321: AA16:AU20015, eram 3000)
 SIM_DET_CAB = [("Data", 11, "data"), ("Título", 28, "txt"), ("Ticker", 10, "txt"), ("Tipo", 6, "txt"),
                ("€ comprado", 11, "eur"), ("Rentabilidade ponderada (a que classifica)", 11, "pct"),
                ("6 meses", 8, "pct"), ("1 ano", 8, "pct"), ("5 anos", 8, "pct"), ("10 anos", 8, "pct"),
@@ -15861,13 +15879,12 @@ def _sim_folha_detalhe(ws):
         c.font, c.fill = Font(bold=True, color="FFFFFF", size=9), azul
         c.alignment = Alignment(wrap_text=True, horizontal="center", vertical="center")
         ws.column_dimensions[get_column_letter(c0 + j)].width = w
-        fmt = {"data": "dd/mm/yyyy", "eur": '"€" #,##0.00', "pct": "+0.0%;-0.0%;0.0%", "nota": "0.00", "num": "0.00"}.get(f)
+        fmt = SIM_DET_FMT.get(f)
+        cd_ = ws.column_dimensions[get_column_letter(c0 + j)]     # V321: formato da coluna (leve, 20000 linhas)
         if fmt:
-            for r in range(r0, r1 + 1):
-                ws.cell(r, c0 + j).number_format = fmt
+            cd_.number_format = fmt
         if f in ("nota", "num", "txt") and j > 2:
-            for r in range(r0, r1 + 1):
-                ws.cell(r, c0 + j).alignment = Alignment(horizontal="center")
+            cd_.alignment = Alignment(horizontal="center")
     ws.row_dimensions[r0 - 1].height = 48
     L = lambda j: get_column_letter(c0 + j)
     rng = lambda j: f"{L(j)}{r0}:{L(j)}{r1}"
@@ -15890,6 +15907,9 @@ def _sim_folha_detalhe(ws):
     for cond, cor, fc in ((">0", "C6EFCE", "006100"), ("<0", "FFC7CE", "9C0006")):   # lucro verde / prejuízo vermelho
         ws.conditional_formatting.add(rng(20), FR_(formula=[f"AND(ISNUMBER({L(20)}{r0}),{L(20)}{r0}{cond})"],
                                                    fill=PatternFill("solid", bgColor=cor), font=Font(color=fc, bold=True)))
+
+
+SIM_DET_FMT = {"data": "dd/mm/yyyy", "eur": '"€" #,##0.00', "pct": "+0.0%;-0.0%;0.0%", "nota": "0.00", "num": "0.00"}
 
 
 def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
@@ -17408,7 +17428,12 @@ def simular():
     ops = [{"op": "escrever", "folha": FOLHA_SIM, "rng": cel, "valores": [[v]]} for cel, v in resumo]
     c0d_, c1d_ = get_column_letter(SIM_COL_DET), get_column_letter(SIM_COL_DET + len(SIM_DET_CAB) - 1)
     ops += [{"op": "escrever", "folha": FOLHA_SIM, "rng": f"{c0d_}{SIM_LIN_DET}:{c1d_}{SIM_LIN_DET + SIM_MAX_DET - 1}",
-             "valores": det_w}]
+             "valores": det_w}]                    # apaga sempre as 20000 linhas (também as da simulação anterior)
+    for j_, (_h, _w, f_) in enumerate(SIM_DET_CAB):   # V321: e volta a pôr os formatos (datas em AA, %, €, notas)
+        if SIM_DET_FMT.get(f_):
+            cl_ = get_column_letter(SIM_COL_DET + j_)
+            ops.append({"op": "formato", "folha": FOLHA_SIM, "fmt": SIM_DET_FMT[f_],
+                        "rng": f"{cl_}{SIM_LIN_DET}:{cl_}{SIM_LIN_DET + SIM_MAX_DET - 1}"})
     ops += [{"op": "escrever", "folha": FOLHA_SIM, "rng": f"N{SIM_LIN_TIT}:T{SIM_LIN_TIT + SIM_MAX_TIT - 1}",
              "valores": tit_w},
             {"op": "escrever", "folha": FOLHA_SIM, "rng": f"U{SIM_LIN_SER}:Y{SIM_LIN_SER + SIM_MAX_SER - 1}",
