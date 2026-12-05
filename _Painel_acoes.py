@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V317", "05/12/2026"
+VERSAO, DATA_VERSAO = "V318", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -8007,7 +8007,10 @@ if(D.gh&&D.gh.t){
     try{
       const r=await fetch(`https://api.github.com/repos/${D.gh.o}/${D.gh.r}/actions/workflows/painel.yml/dispatches`,{method:'POST',
         headers:{'Authorization':'Bearer '+D.gh.t,'Accept':'application/vnd.github+json'},body:JSON.stringify({ref:'main',inputs:{tipo:b.dataset.a}})});
-      if(r.status!==204){try{sessionStorage.removeItem('pedido');}catch(e){} throw new Error('erro '+r.status);}
+      if(r.status!==204){try{sessionStorage.removeItem('pedido');}catch(e){}
+        let m_='';try{m_=((await r.json())||{}).message||'';}catch(e){}            // V318: a explicação do GitHub
+        const dica=r.status===401?' (token do botão inválido ou caducado: cria outro)':r.status===403?' (o token do botão não tem «Actions: Read and write» no repositório Painel-acoes)':r.status===404?' (repositório ou ficheiro painel.yml não encontrado, ou o token não vê o repositório)':'';
+        throw new Error('erro '+r.status+(m_?': '+m_:'')+dica);}
       av.textContent=qual==='pie'?'Pedido enviado: as pies são criadas na Trading 212 dentro de 2-4 min (o resultado aparece no topo da página quando ela recarregar).':'Atualização de tudo pedida (cerca de 10-15 min). A página recarrega sozinha quando os dados novos chegarem.';
       const ini=Date.now();
       const t=setInterval(async()=>{
