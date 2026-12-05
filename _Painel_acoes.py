@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V315", "05/12/2026"
+VERSAO, DATA_VERSAO = "V317", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -5810,17 +5810,56 @@ def _t212_ticker(d, insts, por_curto):
         return um[0]["ticker"]
     if len(cands) == 1:
         return cands[0]["ticker"]
-    nm = re.sub(r"[^a-z0-9]", "", txt(d.get("nome")).lower())[:14]
-    if _T212_NOMES.get("id") is not insts:         # V311: nomes normalizados uma só vez
-        _T212_NOMES.update(id=insts, l=[(re.sub(r"[^a-z0-9]", "", txt(c.get("name")).lower()), c) for c in insts])
-    pn = [c for n_, c in _T212_NOMES["l"] if nm and n_.startswith(nm)]
-    if len(pn) == 1:
-        return pn[0]["ticker"]
-    return None
+    if _T212_NOMES.get("id") is not insts:         # V311/V316: nomes normalizados uma só vez
+        _T212_NOMES.update(id=insts, l=[(_t212_nome_norm(c.get("name")), c) for c in insts])
+    nm = _t212_nome_norm(d.get("nome"))           # V316: pelo nome sem «Inc», «Corporation», «SA»... (ex.: MSF.DE -> MSFT)
+    if len(nm.replace(" ", "")) < 3:
+        return None
+    etf_ = txt(d.get("tipo")) == "ETF"
+    tw_ = nm.split()
+    def nivel(n_):
+        if n_ == nm:
+            return 2
+        if etf_ or not n_:
+            return 0
+        t2_ = n_.split()
+        if t2_[0] != tw_[0] or len(tw_[0]) < 3:
+            return 0
+        curto, longo = (t2_, tw_) if len(t2_) <= len(tw_) else (tw_, t2_)
+        return 1 if longo[:len(curto)] == curto else 0
+    pn = [(nivel(n_), c) for n_, c in _T212_NOMES["l"]]
+    pn = [(v, c) for v, c in pn if v]
+    if etf_:
+        pn = [(v, c) for v, c in pn if txt(c.get("type")).upper() == "ETF"]
+    else:
+        pn = [(v, c) for v, c in pn if txt(c.get("type")).upper() in ("STOCK", "")]
+    if not pn:
+        return None
+    mx = max(v for v, _ in pn)
+    pn = [c for v, c in pn if v == mx]
+    ordem_m = {moeda: 0, "USD": 1, "EUR": 2, "GBP": 3}
+    pn.sort(key=lambda c: ordem_m.get(txt(c.get("currencyCode")).upper().replace("GBX", "GBP"), 9))
+    if mx == 1 and len({_t212_nome_norm(c.get("name")) for c in pn}) > 1:
+        return None                                # vários nomes diferentes parecidos: não arrisca
+    return pn[0]["ticker"]
+
+
+_T212_SUFIXOS = {"inc", "incorporated", "corp", "corporation", "co", "company", "plc", "ag", "sa", "se", "nv", "spa",
+                 "ab", "asa", "oyj", "as", "kgaa", "ltd", "limited", "holding", "holdings", "group", "the", "class",
+                 "reg", "registered", "ord", "adr", "de", "cv", "sab", "bhd", "and", "com", "a", "b"}
+
+
+def _t212_nome_norm(n):
+    """V316: «Microsoft Corporation» -> «microsoft»; «ASML Holding N.V.» -> «asml»."""
+    import unicodedata
+    n = unicodedata.normalize("NFKD", txt(n)).encode("ascii", "ignore").decode().lower()
+    n = re.sub(r"\bs\.?\s?p\.?\s?a\.?\b|\bn\.v\.|\bs\.a\.|\bplc\.?", " ", n)
+    ws_ = [w for w in re.sub(r"[^a-z0-9&]+", " ", n.replace(".", "")).split() if w not in _T212_SUFIXOS]
+    return " ".join(ws_)
 
 
 def enviar_pie():
-    """V304: 📤 ENVIAR PIE (folha Compra): cria na Trading 212 duas pies com o resultado da compra — «Compra-Acoes-
+    """V304: 📤 ENVIAR PIES (folha Compra): cria na Trading 212 três pies (V317: + «Compra-Tudo-…», com ações e ETFs) com o resultado da compra — «Compra-Acoes-
     aaaammdd-hh:mm» e «Compra-ETFS-aaaammdd-hh:mm» — com as % de cada título no seu grupo. Só cria as pies (não compra nada): o
     dinheiro e a compra fazem-se na app da Trading 212. Pede confirmação antes de enviar."""
     ex = Excel(FICHEIRO)
@@ -5837,7 +5876,7 @@ def enviar_pie():
                          "▶ CALCULAR COMPRA.")
     for lin in r or []:
         lin = list(lin) + [None] * (len(CMP_CAB) - len(lin))
-        tk, tp, w = txt(lin[idx[CTK]]).upper(), txt(lin[idx[CTP]]), _num_ou(lin[idx[CPS]])
+        tk, tp, w = txt(lin[idx[CTK]]).upper(), txt(lin[idx[CTP]]), _num_ou(lin[idx[CVL]])   # V317: valor em €
         if not tk or tp not in grupos or not w or w <= 0:
             continue
         if txt(lin[idx[CQ]]).lower() == "x" or txt(lin[idx[CND]]).lower() == "x":
@@ -5921,18 +5960,20 @@ def _t212_pies(grupos, lin_f):
     except Exception:
         quando = datetime.now()
     pies, falta = [], []
-    for tp, nome_p in (("Ação", "Acoes"), ("ETF", "ETFS")):
-        l_ = grupos[tp]
-        if not l_:
-            continue
+    # V317: primeiro a pie com tudo (ações + ETFs, pelo valor em €), depois a das ações e a dos ETFs
+    for tp, nome_p in (("Tudo", "Tudo"), ("Ação", "Acoes"), ("ETF", "ETFS")):
+        l_ = ([(x, "Ação") for x in grupos["Ação"]] + [(x, "ETF") for x in grupos["ETF"]] if tp == "Tudo"
+              else [(x, tp) for x in grupos[tp]])
+        if not l_ or (tp == "Tudo" and not (grupos["Ação"] and grupos["ETF"])):
+            continue                               # só um dos grupos: a pie «Tudo» seria igual à desse grupo
         sh = {}
-        for tk, nm, w in l_:
+        for (tk, nm, w), tp_ in l_:
             d = dict(lin_f.get(tk) or {"ticker": tk, "nome": nm, "codigo": tk.split(".")[0]})
-            d["tipo"] = "ETF" if tp == "ETF" else "Ação"
+            d["tipo"] = "ETF" if tp_ == "ETF" else "Ação"
             t2 = _t212_ticker(d, insts, por_curto)
             if t2:
                 sh[t2] = sh.get(t2, 0.0) + w
-            else:
+            elif tp != "Tudo":
                 falta.append(f"{nm} ({tk})")
         if not sh:
             continue
@@ -8040,8 +8081,9 @@ function cartao(d){
 }
 // ---- separador Compra (como a folha Compra do Excel): quanto investir em cada título
 const CMP0={ra:0.10,re:0.10,na:null,ne:null,t:1000,p:60,s:0,h:1,vq:1,vd:1,vn:1,fa:[],fe:[],d:'notas',w:1};
-// valem sempre as escolhas guardadas mais recentes: as do telemóvel ou as da folha Compra (no último ▶ CALCULAR COMPRA)
-const tsX=D.cmp&&D.cmp.ts||0;
+// V316: as escolhas feitas no telemóvel ficam (as atualizações não as mudam); sem elas, as da folha Compra.
+// «↺ Usar as escolhas do Excel» apaga as do telemóvel.
+const tsX=0;
 const cmpCfg=()=>{let c=null;try{c=JSON.parse(localStorage.getItem('cmp_cfg')||'null');}catch(e){}
   if(c&&(c.ts||0)<tsX)c=null;
   const x=Object.assign({},CMP0,D.cmp||{},c||{});delete x.nq;delete x.nd;return x;};
@@ -8057,7 +8099,7 @@ function corDecF(d){const dc=d.dc||'';return /saúde frágil/i.test(dc)?'#F8CBAD
   dc.startsWith('Compra forte')?'#63BE7B':dc.startsWith('Compra média')?'#A9D18E':dc.startsWith('Compra')?'#E2EFDA':'#FFEB9C';}
 function compra(){                                // V302: como a folha Compra (critérios, Rentabilidade, N, fixos)
   const c=cmpCfg(),ck=v=>v?' checked':'',pc_=v=>v==null||v===''?'':num(v*100,1)+'%';
-  return `<button class="tab cpieb" style="margin:0 0 8px;background:#7030A0;color:#fff;font-weight:700;width:100%;padding:10px">📤 Enviar PIES (Trading 212)</button><div class="card" id="cf" style="font-size:13px"><div class="cfg">
+  return `<div style="text-align:right;margin:-2px 0 6px"><button id="cxl" style="font-size:11.5px;background:none;border:1px solid var(--mu);border-radius:8px;padding:3px 8px;color:var(--mu)">↺ Usar as escolhas do Excel</button></div><button class="tab cpieb" style="margin:0 0 8px;background:#7030A0;color:#fff;font-weight:700;width:100%;padding:10px">📤 Enviar PIES (Trading 212)</button><div class="card" id="cf" style="font-size:13px"><div class="cfg">
   <label>Ações: Rentabilidade mínima (%)<input id="ca" inputmode="decimal" value="${pc_(c.ra)}" placeholder="sem mínimo"></label>
   <label>ETFs: Rentabilidade mínima (%)<input id="ce" inputmode="decimal" value="${pc_(c.re)}" placeholder="sem mínimo"></label>
   <label>Ações: só as N melhores<input id="cna" inputmode="numeric" value="${c.na??''}" placeholder="todas"></label>
@@ -8089,8 +8131,8 @@ function enviarPie(){
   const tot=l=>l.reduce((s,x)=>s+x[1],0),fm=l=>l.slice().sort((a,b)=>b[1]-a[1]).map(x=>`  ${x[0]}  ${num(x[1]/tot(l)*100,1)}%`).join('\n');
   if(!PIE.a.length&&!PIE.e.length){alert('Não há títulos com valor na compra.');return;}
   const t=new Date(),z=n=>String(n).padStart(2,'0'),dt=`${t.getFullYear()}${z(t.getMonth()+1)}${z(t.getDate())}-${z(t.getHours())}:${z(t.getMinutes())}`;
-  if(!confirm(`Criar na Trading 212 (conta real):\n\n`+(PIE.a.length?`Compra-Acoes-${dt}:\n${fm(PIE.a)}\n\n`:'')+(PIE.e.length?`Compra-ETFS-${dt}:\n${fm(PIE.e)}\n\n`:'')+'Só cria as pies: não compra nada.'))return;
-  const j=JSON.stringify({a:PIE.a.map(x=>[x[0],Math.round(x[1]/tot(PIE.a)*10000)/10000]),e:PIE.e.map(x=>[x[0],Math.round(x[1]/tot(PIE.e)*10000)/10000])});
+  if(!confirm(`Criar na Trading 212 (conta real):\n\n`+(PIE.a.length&&PIE.e.length?`Compra-Tudo-${dt}:\n${fm(PIE.a.concat(PIE.e))}\n\n`:'')+(PIE.a.length?`Compra-Acoes-${dt}:\n${fm(PIE.a)}\n\n`:'')+(PIE.e.length?`Compra-ETFS-${dt}:\n${fm(PIE.e)}\n\n`:'')+'Só cria as pies: não compra nada.'))return;
+  const j=JSON.stringify({a:PIE.a.map(x=>[x[0],Math.round(x[1]*100)/100]),e:PIE.e.map(x=>[x[0],Math.round(x[1]*100)/100])});   // V317: em €
   const hex=[...new TextEncoder().encode(j)].map(b=>b.toString(16).padStart(2,'0')).join('');
   if(window.pedirPie)window.pedirPie('pie:'+hex);else alert('Sem ligação ao GitHub nesta página.');
 }
@@ -8163,6 +8205,8 @@ function ligarCompra(){
   ['ca','ce','cna','cne','ct','cp'].forEach(id=>{const e=document.getElementById(id);e.addEventListener('input',calcCompra);
     e.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();e.blur();}});});
   ['cs','ch','cvq','cvd','cvn','cd','cw'].forEach(id=>document.getElementById(id).addEventListener('change',calcCompra));
+  const cxl_=document.getElementById('cxl');if(cxl_)cxl_.onclick=()=>{if(!confirm('Trocar as escolhas da Compra deste telemóvel pelas da folha Compra do Excel?'))return;
+    try{localStorage.removeItem('cmp_cfg');localStorage.removeItem('cmp_x');}catch(e){}const el_=document.getElementById('cf');if(el_&&el_.parentNode){el_.parentNode.innerHTML=compra();ligarCompra();}};   // V316
   document.querySelectorAll('.cpieb').forEach(bp_=>bp_.addEventListener('click',ev=>{ev.preventDefault();enviarPie();}));   // V313: em cima e em baixo
   for(const k of ['a','e'])for(let i=0;i<5;i++){document.getElementById('fs'+k+i).addEventListener('change',calcCompra);
     const e=document.getElementById('fp'+k+i);e.addEventListener('input',calcCompra);
@@ -8270,7 +8314,8 @@ function mostrar(){
     if(o!=='rbtd') l=l.filter(d=>d.x||!d.dt);                        // V302: como no Excel: os «.» só em «Todos»
     if(o==='rbok') l=l.filter(d=>d.x||d.ok);
     if(o==='rbnc') l=l.filter(d=>d.x||!d.ok);
-    if(o.startsWith('rb')) return l.slice().sort((a,b)=>(b.rb??-9)-(a.rb??-9));
+    if(o.startsWith('rb')){const gr=d=>o==='rbok'?(d.ok?0:1):o==='rbnc'?(d.ok?1:0):0;   // V316: como na folha: os
+      return l.slice().sort((a,b)=>(gr(a)-gr(b))||((b.rb??-9)-(a.rb??-9)));}               // que tenho e não cumprem no fim
     if(o.includes(':')){const [k,dr]=o.split(':'),g=d=>{const v=k.startsWith('o.')?(d.or||{})[k.slice(2)]:d[k];return typeof v==='number'?v:null;};
       return l.slice().sort((a,b)=>{const x=g(a),y=g(b);if(x==null&&y==null)return (b.nt??-9)-(a.nt??-9);if(x==null)return 1;if(y==null)return -1;return dr==='a'?x-y:y-x;});}
     if(o==='ngg'){const mn=minimo(),G=d=>d.ng??d.nt??-9,ok=d=>d.g5!=null&&Math.round(d.g5*100)/100>=mn-1e-9;
@@ -11124,6 +11169,9 @@ def folha_compra(wb):
         ws.conditional_formatting.add(f"{CPR}{a0}:{CMX}{an}", Rule_(
             type="expression", dxf=DS_(numFmt=NF_(numFmtId=400 + i, formatCode=fmt_moeda(m))),
             formula=[f'${CMO}{a0}="{m}"']))
+    ws.conditional_formatting.add(f"{CQ}{a0}:{CPJ}{an}", FR(          # V316: marcados com x (A ou B): linha rosa
+        formula=[f'AND(${CTK}{a0}<>"",OR(LOWER(TRIM(${CQ}{a0}))="x",LOWER(TRIM(${CND}{a0}))="x"))'],
+        fill=PatternFill("solid", bgColor="FFC7CE"), font=Font(color="9C0006", strike=True), stopIfTrue=True))
     ws.conditional_formatting.add(f"{CQ}{a0}:{CND}{an}", FR(          # colunas A e B: amarelas nos títulos
         formula=[f'AND(${CTK}{a0}<>"",${CT}{a0}<>"Total ações",${CT}{a0}<>"Total ETFs")'],   # V253: não a TotalEnergies
         fill=PatternFill("solid", bgColor="FFF2CC")))
