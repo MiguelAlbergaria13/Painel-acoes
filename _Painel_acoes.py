@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V305", "05/12/2026"
+VERSAO, DATA_VERSAO = "V309", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2468,7 +2468,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L12"}   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L13"}   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -5729,11 +5729,16 @@ _APAG_MAO = {}
 FICH_T212 = os.path.join(PASTA_AUX, BASE + "_trading212.json")   # V305: na pasta Auxiliar (pedido do Miguel)
 FICH_T212_ANT = os.path.join(os.environ.get("APPDATA") or PASTA_AUX, "PainelAcoes", "trading212.json")   # V304
 T212_URL = "https://live.trading212.com/api/v0"
+T212_SRV = {}                                          # V308: a chave no servidor (do config.enc cifrado)
 
 
 def _t212_chaves():
     """V304/V305: a chave da API da Trading 212 (id + segredo) fica na pasta Auxiliar (_Painel_acoes_trading212.json);
     nunca vai para o livro, para o GitHub nem para a app. Na primeira vez pergunta-se numa janela."""
+    if T212_SRV.get("id") and T212_SRV.get("segredo"):     # V308: no servidor (vinda cifrada do PC)
+        return T212_SRV["id"], T212_SRV["segredo"]
+    if os.environ.get("PAINEL_SERVIDOR"):
+        raise SystemExit("Sem a chave da Trading 212 no servidor: faz um ▶ ATUALIZAR no PC (com a chave na pasta Auxiliar).")
     g = _ler_json(FICH_T212, {}) or _ler_json(FICH_T212_ANT, {})
     if g.get("id") and g.get("segredo"):
         return g["id"], g["segredo"]
@@ -5834,11 +5839,24 @@ def enviar_pie():
         for d in linhas_por_cabecalho(rr, i_ + 1):
             d.setdefault("tipo", "ETF" if i_ == 1 else "Ação")
             lin_f[txt(d.get("ticker")).upper()] = d
+    pies, falta = _t212_pies(grupos, lin_f)
+    if not pies:
+        print("Nenhum título encontrado na Trading 212: nada foi enviado.")
+        return
+    _t212_enviar(pies, falta, confirmar=True)
+
+
+def _t212_pies(grupos, lin_f):
+    """V308: {"Ação": [(ticker Yahoo, nome, peso)], "ETF": [...]} -> ([(nome da pie, {ticker T212: fração})], falta)."""
     insts = _t212_instrumentos()
     por_curto = {}
     for c in insts:
         por_curto.setdefault(txt(c.get("shortName")).upper(), []).append(c)
-    quando = datetime.now()
+    try:                                           # hora de Lisboa (também no servidor, que está em UTC)
+        from zoneinfo import ZoneInfo
+        quando = datetime.now(ZoneInfo("Europe/Lisbon"))
+    except Exception:
+        quando = datetime.now()
     pies, falta = [], []
     for tp, nome_p in (("Ação", "Acoes"), ("ETF", "ETFS")):
         l_ = grupos[tp]
@@ -5863,23 +5881,27 @@ def enviar_pie():
         k0 = max(sh, key=sh.get)
         sh[k0] = round(sh[k0] + 1 - sum(sh.values()), 4)   # soma exatamente 100%
         pies.append((f"Compra-{nome_p}-{quando:%Y%m%d-%H:%M}", sh))
-    if not pies:
-        print("Nenhum título encontrado na Trading 212: nada foi enviado.")
-        return
+    return pies, falta
+
+
+def _t212_enviar(pies, falta, confirmar=True):
     txt_c = "\n\n".join(f"{n}:\n" + "\n".join(f"  {k}  {v:.1%}" for k, v in sorted(sh.items(), key=lambda x: -x[1])[:25])
                          + (f"\n  … e mais {len(sh) - 25}" if len(sh) > 25 else "") for n, sh in pies)
     if falta:
         txt_c += "\n\nNão encontrados na Trading 212 (ficam de fora): " + ", ".join(falta[:15])
     print(txt_c)
-    try:
+    if not confirmar:                              # V308: a app já pediu a confirmação no telemóvel
+        ok = True
+    else:
+      try:
         from tkinter import Tk, messagebox
         w = Tk()
         w.withdraw()
         w.attributes("-topmost", True)
-        ok = messagebox.askyesno("Enviar PIE para a Trading 212", "Criar estas pies na Trading 212 (conta real)?\n\n"
+        ok = messagebox.askyesno("Enviar PIES para a Trading 212", "Criar estas pies na Trading 212 (conta real)?\n\n"
                                  + txt_c[:2500] + "\n\nSó cria as pies: não compra nada.", parent=w)
         w.destroy()
-    except Exception:
+      except Exception:
         ok = False
         print("Não consegui mostrar a janela de confirmação: nada foi enviado.")
     if not ok:
@@ -5895,6 +5917,30 @@ def enviar_pie():
     if falta:
         print("Atenção: ficaram de fora (não encontrados na Trading 212): " + ", ".join(falta))
     print("Abre a app da Trading 212 para pôr dinheiro nas pies e comprar.")
+    return [n for n, _ in pies]
+
+
+def pie_servidor(tipo, linhas, etfs):
+    """V308: pedido da app (📤 Enviar PIE): «pie:<hex de JSON {"a": [[ticker, peso], ...], "e": [...]}>»."""
+    try:
+        dados = json.loads(bytes.fromhex(tipo.split(":", 1)[1]).decode())
+    except Exception as e:
+        print("Pedido de pie inválido:", e)
+        return None
+    lin_f = {txt(d.get("ticker")).upper(): d for d in list(linhas) + list(etfs) if txt(d.get("ticker"))}
+    for d in etfs:
+        d.setdefault("tipo", "ETF")
+    grupos = {"Ação": [], "ETF": []}
+    for k, tp in (("a", "Ação"), ("e", "ETF")):
+        for tk, w in dados.get(k) or []:
+            d = lin_f.get(str(tk).upper()) or {}
+            if isinstance(w, (int, float)) and w > 0:
+                grupos[tp].append((str(tk).upper(), txt(d.get("nome")) or str(tk), float(w)))
+    pies, falta = _t212_pies(grupos, lin_f)
+    if not pies:
+        print("Nenhum título encontrado na Trading 212: nada foi enviado.")
+        return None
+    return _t212_enviar(pies, falta, confirmar=False)
 
 
 def apag_mao(recarregar=False):
@@ -7846,13 +7892,14 @@ if(D.gh&&D.gh.t){
     try{sessionStorage.setItem('pedido',Date.now());}catch(e){}
     pedir({dataset:{a:'completa'}});};
   const pedirTudo=window.pedirTudo;
-  async function pedir(b){
-    mn.style.display='none';av.style.display='block';av.textContent='A pedir a atualização…';
+  window.pedirPie=tipo=>pedir({dataset:{a:tipo}},'pie');   // V308
+  async function pedir(b,qual){
+    mn.style.display='none';av.style.display='block';av.textContent=qual==='pie'?'A enviar o pedido das pies…':'A pedir a atualização…';
     try{
       const r=await fetch(`https://api.github.com/repos/${D.gh.o}/${D.gh.r}/actions/workflows/painel.yml/dispatches`,{method:'POST',
         headers:{'Authorization':'Bearer '+D.gh.t,'Accept':'application/vnd.github+json'},body:JSON.stringify({ref:'main',inputs:{tipo:b.dataset.a}})});
       if(r.status!==204){try{sessionStorage.removeItem('pedido');}catch(e){} throw new Error('erro '+r.status);}
-      av.textContent='Atualização de tudo pedida (cerca de 10-15 min). A página recarrega sozinha quando os dados novos chegarem.';
+      av.textContent=qual==='pie'?'Pedido enviado: as pies são criadas na Trading 212 dentro de 2-4 min (o resultado aparece no topo da página quando ela recarregar).':'Atualização de tudo pedida (cerca de 10-15 min). A página recarrega sozinha quando os dados novos chegarem.';
       const ini=Date.now();
       const t=setInterval(async()=>{
         try{const v=(await (await fetch('versao.txt?'+Date.now(),{cache:'no-store'})).text()).trim();
@@ -7964,7 +8011,18 @@ function compra(){                                // V302: como a folha Compra (
   <div class="infx" id="i4">Entram sempre, mesmo sem cumprirem os critérios. Com %: essa % do valor do seu grupo. Sem %: entram como os outros (parte igual ou à Rentabilidade). Vale a escolha mais recente: a daqui ou a da folha Compra do Excel.</div>
   ${[['a','Ações',D.a],['e','ETFs',D.e]].map(([k,nm,L])=>[0,1,2,3,4].map(i=>{const f=(c['f'+k]||[])[i]||[],t=String(f[0]||'').toUpperCase();
     return `<div style="display:flex;gap:6px;margin:3px 0;align-items:center"><span id="fn${k}${i}" class="nota" style="min-width:46px;font-size:12px;padding:5px 2px"></span><select id="fs${k}${i}" style="flex:1;min-width:0;font-size:13px"><option value="">${nm}: forçada ${i+1} —</option>${L.map(d=>`<option value="${esc(String(d.t||'').toUpperCase())}"${String(d.t||'').toUpperCase()===t?' selected':''}>${esc(d.n)}</option>`).join('')}</select><input id="fp${k}${i}" inputmode="decimal" placeholder="%" style="width:62px;background:#FFF2CC;border:0;border-radius:8px;text-align:center;font-weight:700;color:#1c1e21" value="${f[1]!=null&&f[1]>0?num(f[1]*100,1)+'%':''}"></div>`;}).join('')).join('')}
-  <div id="cx" style="color:var(--mu);font-size:11px;margin-top:4px"></div></div><div id="cr"></div>`;
+  <div id="cx" style="color:var(--mu);font-size:11px;margin-top:4px"></div>
+  ${D.gh?'<button class="tab" id="cpie" style="margin-top:8px;background:#7030A0;color:#fff;font-weight:700;width:100%">📤 Enviar PIES (Trading 212)</button>':''}</div><div id="cr"></div>`;
+}
+let PIE={a:[],e:[]};                                // V308: o resultado da compra, para a pie
+function enviarPie(){
+  const tot=l=>l.reduce((s,x)=>s+x[1],0),fm=l=>l.slice().sort((a,b)=>b[1]-a[1]).map(x=>`  ${x[0]}  ${num(x[1]/tot(l)*100,1)}%`).join('\n');
+  if(!PIE.a.length&&!PIE.e.length){alert('Não há títulos com valor na compra.');return;}
+  const t=new Date(),z=n=>String(n).padStart(2,'0'),dt=`${t.getFullYear()}${z(t.getMonth()+1)}${z(t.getDate())}-${z(t.getHours())}:${z(t.getMinutes())}`;
+  if(!confirm(`Criar na Trading 212 (conta real):\n\n`+(PIE.a.length?`Compra-Acoes-${dt}:\n${fm(PIE.a)}\n\n`:'')+(PIE.e.length?`Compra-ETFS-${dt}:\n${fm(PIE.e)}\n\n`:'')+'Só cria as pies: não compra nada.'))return;
+  const j=JSON.stringify({a:PIE.a.map(x=>[x[0],Math.round(x[1]/tot(PIE.a)*10000)/10000]),e:PIE.e.map(x=>[x[0],Math.round(x[1]/tot(PIE.e)*10000)/10000])});
+  const hex=[...new TextEncoder().encode(j)].map(b=>b.toString(16).padStart(2,'0')).join('');
+  if(window.pedirPie)window.pedirPie('pie:'+hex);else alert('Sem ligação ao GitHub nesta página.');
 }
 function calcCompra(){
   const g=id=>document.getElementById(id),pP=v=>{const x=nPt(v);return x==null?null:(Math.abs(x)>1.5?x/100:x);},
@@ -7999,6 +8057,7 @@ function calcCompra(){
     return out.concat(cand);};
   const grupos=semP?[['Ações e ETFs',sel(D.a,c.ra,c.na,c.fa||[]).concat(sel(D.e,c.re,c.ne,c.fe||[])),c.t]]:
     [['Ações',sel(D.a,c.ra,c.na,c.fa||[]),c.t*c.p/100],['ETFs',sel(D.e,c.re,c.ne,c.fe||[]),c.t*(1-c.p/100)]];
+  PIE={a:[],e:[]};
   for(const [nome,esc_,val] of grupos){
     const T=d=>String(d.t||'').toUpperCase(),acha=d=>!q||(d.n+' '+d.c+' '+d.t).toLowerCase().includes(q);
     const espF=d=>!c.w&&d.fixo==null&&(d.dc||'').includes(': esperar');
@@ -8019,7 +8078,7 @@ function calcCompra(){
       <div class="lv3"><div>Preço de Mercado<b class="pm${(d.dc||'').includes(': esperar')?'':' big'}">${pr(d.p)} ${esc(d.m)}</b></div><div>Preço compra (Limite)<b class="cmx${(d.dc||'').includes(': esperar')?' big esp':''}">${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
       <div>Nº de ações<b>${na==null?'–':num(na,2)}</b></div></div>
       <div class="cbt"><button data-k="nq" data-t="${esc(T(d))}" class="${nq.has(T(d))?'on':''}">Não quero</button><button data-k="nd" data-t="${esc(T(d))}" class="${nd.has(T(d))?'on':''}">Não disponível</button></div></div>`;});
-    esc_.forEach(d=>{tv+=wd(d)*val;});
+    esc_.forEach(d=>{tv+=wd(d)*val;const v_=wd(d)*val;if(v_>=0.005&&d.t)(eTk.has(String(d.t).toUpperCase())?PIE.e:PIE.a).push([String(d.t).toUpperCase(),v_]);});
     const nesc=esc_.filter(d=>!vis(d)).length;
     h+=`<h2 class="sec">${nome} (${esc_.filter(d=>!fora(d)).length}) · ${eur(tv)}${sfx>0?` <span style="font-size:11px;font-weight:400;color:var(--mu)">· 📌 forçadas ${num(Math.min(1,sfx)*100,1)}%</span>`:''}${nesc?` <span style="font-size:11px;font-weight:400;color:var(--mu)">· ${nesc} escondido${nesc>1?'s':''}</span>`:''}</h2>`+(esc_.length?cards.join(''):
       `<div class="card" style="color:var(--mu)">Nenhum título cumpre os critérios: os ${eur(val)} ficam por investir (revê a folha Critérios ou a Rentabilidade mínima).</div>`);
@@ -8034,6 +8093,7 @@ function ligarCompra(){
   ['ca','ce','cna','cne','ct','cp'].forEach(id=>{const e=document.getElementById(id);e.addEventListener('input',calcCompra);
     e.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();e.blur();}});});
   ['cs','ch','cvq','cvd','cvn','cd','cw'].forEach(id=>document.getElementById(id).addEventListener('change',calcCompra));
+  const bp_=document.getElementById('cpie');if(bp_)bp_.addEventListener('click',ev=>{ev.preventDefault();enviarPie();});
   for(const k of ['a','e'])for(let i=0;i<5;i++){document.getElementById('fs'+k+i).addEventListener('change',calcCompra);
     const e=document.getElementById('fp'+k+i);e.addEventListener('input',calcCompra);
     e.addEventListener('focus',()=>{e.value=e.value.replace('%','').trim();});
@@ -9713,6 +9773,22 @@ def atualizar_servidor(tipo):
         apag_mao(True)
     NCOMP_SRV.clear()
     NCOMP_SRV.update(t.upper() for t in cfg.get("ncomp") or [])
+    T212_SRV.clear()
+    T212_SRV.update(cfg.get("t212") or {})
+    os.environ["PAINEL_SERVIDOR"] = "1"
+    nota_pie = ""
+    if tipo.startswith("pie:"):                   # V308: 📤 Enviar PIE pedido na app
+        fd0 = os.path.join(PASTA, "dados.enc")
+        if os.path.exists(fd0):
+            with open(fd0, encoding="utf-8") as f:
+                dd0 = json.loads(_decifrar(f.read().strip(), senha))
+            try:
+                nomes_p = pie_servidor(tipo, dd0["a"], dd0["e"])
+                nota_pie = (" · pies criadas na Trading 212: " + ", ".join(nomes_p)) if nomes_p else " · pie: nada enviado"
+            except SystemExit as e:
+                nota_pie = f" · pie: {e}"
+                print(e)
+        tipo = "precos"                            # e a página continua (preços)
     LP_MIN, REF = cfg.get("lp_min", LP_MIN), None
     usar_pesos(cfg.get("pesos"), "do PC")
     if cfg.get("token_botao"):
@@ -9741,7 +9817,7 @@ def atualizar_servidor(tipo):
         pontuar_etfs(etfs)
         ponderar_etfs(linhas, etfs, _ler_json(FICH_COMP, {}))
         texto = (f"Preços automáticos de {datetime.now(): %d/%m/%Y %H:%M} UTC ({len(precos)} títulos); notas da "
-                 f"atualização completa de {dd.get('quando', '?')}")
+                 f"atualização completa de {dd.get('quando', '?')}" + nota_pie)
         quando = dd.get("quando", "?")
     else:
         if tipo not in ("completa", "precos") and os.path.exists(fd):     # parcial: assinalados ou NG ≥ x
@@ -10196,6 +10272,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                     qtd=estado.get("qtd", {}), pcompra=estado.get("pcompra", {}), corr=estado.get("corr", {}),
                     modo=modo_atual(), lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []),
                     par=json.loads(json.dumps(PAR)), apag_mao=dict(apag_mao()),       # V302: critérios e apagados
+                    t212=_ler_json(FICH_T212, {}) if e_dono() else {},                 # V308: para a app (cifrada)
                     ncomp=sorted({txt(d.get("ticker")).upper() for ls in estado.get("linhas_ant", {}).values()
                                   for d in ls if txt(d.get("ncomp"))}))
         g_no_atualizar(linhas, etfs, estado, so, dias_ext if any(per.values()) else 0)   # V190: nota pelos ganhos (descarrega 10 anos de cotações)
@@ -10835,8 +10912,8 @@ def folha_compra(wb):
         ws[c_].font = Font(italic=True, size=9, color="808080")
     botao(ws, "K4", "▶ CALCULAR COMPRA", "painelacoes://compra", "548235", "375623", 14)
     ws.merge_cells("K4:M5")
-    botao(ws, "O4", "📤 ENVIAR PIE (Trading 212)", "painelacoes://pie", "7030A0", "4B1F6F", 11)   # V304
-    ws.merge_cells("O4:P5")
+    botao(ws, "K9", "📤 ENVIAR PIES (Trading 212)", "painelacoes://pie", "7030A0", "4B1F6F", 12)   # V304/V306: as
+    ws.merge_cells("K9:M10")                      # colunas O e P estão escondidas
     ws["K7"] = ("Nota Global (Negócio/Preço + Ganhos, pesos na folha Ponderações): cores ≥ verde-escuro da Ponderações (E78/E79, 4 por omissão) · ≥ 3,5 "
                 "verde · ≥ 3 verde claro · ≥ 2,25 laranja · ≥ 1,5 amarelo · abaixo, vermelho")
     ws["K7"].font = Font(size=9, color="595959")
@@ -11750,7 +11827,7 @@ def calcular_historico():
 
 FOLHA_SIM = "Simulador"
 FICH_SIM = os.path.join(PASTA_AUX, "_Painel_acoes_simulador.json")   # escolhas e último resultado do simulador
-SIM_PERIODOS = ["Nenhum", "Semanal", "Mensal", "Trimestral", "Semestral", "Anual"]
+SIM_PERIODOS = ["Nenhum", "Diário", "Semanal", "Mensal", "Trimestral", "Semestral", "Anual"]   # V307: + diário
 SIM_COMPRAR = ["0 · Respeitando os critérios de escolha e de compra",
                "1 · Os meus títulos (com x)",            # V221: «nota» = a escolhida em F10 (Nota Global por omissão)
                "2 · Os N melhores pela nota de hoje",
@@ -15428,6 +15505,8 @@ def _sim_cotacoes_eur(tickers, moedas, ini, fim, ajustado=True):
 def _sim_datas_reforco(ini, fim, per):
     from datetime import timedelta
     import pandas as pd
+    if per == "Diário":                             # V307: todos os dias úteis (o dia de bolsa seguinte, se fechada)
+        return [x.to_pydatetime() for x in pd.bdate_range(pd.Timestamp(ini) + pd.Timedelta(days=1), pd.Timestamp(fim))]
     passo = {"Semanal": None, "Mensal": 1, "Trimestral": 3, "Semestral": 6, "Anual": 12}.get(per, -1)
     out, d, k = [], ini, 0
     if passo == -1:
