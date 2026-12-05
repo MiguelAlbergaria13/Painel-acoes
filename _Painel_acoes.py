@@ -295,7 +295,7 @@ RAZOAVEL_SIGMAS = 1.0
 COLS = [("sel", "Atualizar (x)", 3, "txt", "sel"),
         ("ncomp", "Não comprar / Repetido (x)", 4, "txt", "sel"),   # V302: era «Não comprar (x)»     # V262: x = nunca se compra (Compra, Simulador); linha a rosa
         ("det", "Detido (x)", 4, "txt", "det"),
-        ("corr", "Plataforma", 13, "txt", "det"),       # V242: na coluna C (vem da folha Os meus títulos)
+        ("corr", "Plataforma", 13, "txt", "det"),       # V242: na coluna C (vem da folha Ordens)
         ("qtd", "Nº de ações detidas", 7, "qtd", "det"), ("pcompra", "Preço médio de compra (por ação)", 8, "preco", "det"),
         ("valor_eur", "Valor detido (€)", 12, "eur", "det"), ("lp_eur", "Lucro / prejuízo (€)", 8, "eur", "det"),
         ("lp_pct", "Lucro / prejuízo (%)", 7, "pct", "det"),
@@ -486,7 +486,7 @@ _movc = [(k_, h_, 11 if f_ == "pct" else 9, f_, "rent") for k_, h_, w_, f_, g_ i
 _i = [c[0] for c in COLS].index("nota_glob")
 COLS = [c for c in COLS[:_i] if c[0] not in _mov] + R_COLS + _movc + [c for c in COLS[_i:] if c[0] not in _mov]
 G_KEYS = [c[0] for c in G_COLS + G_COLS2]
-CORRETORAS = ["T212", "TRep", "T212+TRep", "TRD212", "IBKR", "TRD212+IBKR"]   # V237: + as da folha Os meus títulos
+CORRETORAS = ["T212", "TRep", "T212+TRep", "TRD212", "IBKR", "TRD212+IBKR"]   # V237: + as da folha Ordens
 FONTE9 = {"corr", "qtd", "pcompra", "valor_eur", "lp_eur", "lp_pct", "preco_hora", "sinal", "saude", "lp_txt"}
 SIMBOLO = {"EUR": "€", "USD": "$", "GBP": "£", "GBp": "p", "CHF": "CHF", "JPY": "¥", "DKK": "DKK", "SEK": "SEK",
            "NOK": "NOK", "CAD": "C$", "AUD": "A$", "HKD": "HK$", "ARS": "ARS", "BRL": "R$", "TWD": "NT$", "KRW": "₩",
@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V313", "05/12/2026"
+VERSAO, DATA_VERSAO = "V315", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1104,7 +1104,8 @@ def folha_carteira(wb, linhas, etfs):
 
 QUADRO = None         # dados da janela da posição (depois de cada ▶ ATUALIZAR)
 FICH_POS = os.path.join(PASTA_AUX, "_Painel_acoes_posicao.json")
-FOLHA_MOV = "Os meus títulos"                     # V302: era «Posição»
+FOLHA_MOV = "Ordens"                              # V314: era «Os meus títulos» (V302: era «Posição»)
+FOLHA_MOV_ANT2 = "Os meus títulos"                # V314: nome de V302-V313 (lido se ainda existir)
 FOLHA_MOV_ANT = "Posição"                         # V237: compras e vendas (daqui vêm os x, o nº e o preço médio)
 FICH_MOV = os.path.join(PASTA_AUX, BASE + "_movimentos.json")
 MOV_CAB = ["Plataforma", "Operação", "Título", "Tipo", "Ticker", "Data", "Quantidade", "Valor (€)", "Preço por ação (€)",
@@ -1150,7 +1151,7 @@ def _mov_data(v):
 
 
 def mov_ler_linhas(rows, nomes):
-    """Linhas lidas de B6:I… da folha Os meus títulos -> [{plat, op, nome, ticker, tipo, data, qtd, valor}]."""
+    """Linhas lidas de B6:I… da folha Ordens -> [{plat, op, nome, ticker, tipo, data, qtd, valor}]."""
     por_nome = {m: (t, tp) for m, t, tp in nomes}
     por_tk = {t: (m, tp) for m, t, tp in nomes}
     so_nome = {}
@@ -1278,7 +1279,7 @@ def pos_serie(movs, moedas):
 
 
 def folha_movimentos(wb, linhas, etfs, movs):
-    """V237: folha Os meus títulos: compras e vendas (plataforma, operação, título, data, quantidade, valor)."""
+    """V237: folha Ordens: compras e vendas (plataforma, operação, título, data, quantidade, valor)."""
     from openpyxl.worksheet.datavalidation import DataValidation
     ws = wb.create_sheet(FOLHA_MOV)
     nomes = mov_nomes([(d.get("nome"), d.get("ticker"), "Ação") for d in linhas]
@@ -1375,7 +1376,7 @@ def dados_posicao(linhas, etfs):
     desp["total"] = desp["acoes"] + desp["etfs"]
     tit.sort(key=lambda x: -x[3])
     serie, tirs = [], {}
-    try:                                               # V237: Resultado e TIR ao longo do tempo (folha Os meus títulos)
+    try:                                               # V237: Resultado e TIR ao longo do tempo (folha Ordens)
         movs = mov_guardados() or []
         if movs:
             moedas = {txt(d.get("ticker")).upper(): txt(d.get("moeda")) for d in list(linhas) + list(etfs)}
@@ -1645,9 +1646,9 @@ def ver_posicao():
         ls = []
         for idx, tab in zip((1, 2), r):
             ls.append(linhas_por_cabecalho(tab, idx))
-        try:                                            # V237: as compras e vendas como estão na folha Os meus títulos
+        try:                                            # V237: as compras e vendas como estão na folha Ordens
             rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0}:K{MOV_L0 + MOV_MAX - 1}"}]) or
-                  _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0}:K{MOV_L0 + MOV_MAX - 1}"}])
+                  _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0}:K{MOV_L0 + MOV_MAX - 1}"}]) or _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT2, "rng": f"B{MOV_L0}:K{MOV_L0 + MOV_MAX - 1}"}])
                   or [[]])
             nomes = mov_nomes([(d.get("nome"), d.get("ticker"), "Ação") for d in ls[0]]
                               + [(d.get("nome"), d.get("ticker"), "ETF") for d in ls[1]])
@@ -1716,7 +1717,7 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         print("   aviso: calibração da nota pelo negócio/preço:", e)
     mov_tk = estado.get("mov_tk")
     for d in list(linhas) + list(etfs):
-        if mov_tk:                                    # V237: tudo vem da folha Os meus títulos
+        if mov_tk:                                    # V237: tudo vem da folha Ordens
             q_, pm_, pl_ = mov_tk.get(txt(d.get("ticker")).upper(), (0, None, ""))
             if q_ and q_ > 1e-9:
                 d["det"], d["qtd"], d["pcompra"], d["corr"] = "x", q_, pm_, pl_ or d.get("corr")
@@ -1760,7 +1761,7 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
     except Exception as e:
         import traceback
         traceback.print_exc()
-        print("   aviso: folha Os meus títulos não criada:", e)
+        print("   aviso: folha Ordens não criada:", e)
     try:
         if not PESOS_LIDOS[0]:                        # V247: nunca escrever as de omissão por cima das do utilizador
             carregar_pesos(Excel(FICHEIRO) if os.name == "nt" or os.path.exists(FICHEIRO) else None)
@@ -7273,7 +7274,7 @@ def ler_estado():
                     estado.setdefault("tit_mov", []).extend(
                         (_nome_de(v[jn]), txt(v[jt]).upper(), (txt(v[jtp]) if jtp is not None else "") or ("Ação" if idx == 1 else "ETF"))
                         for v in linhas_t)
-                    for v in t[0][1:]:                  # V237: sementes da folha Os meus títulos (o que já está nas folhas)
+                    for v in t[0][1:]:                  # V237: sementes da folha Ordens (o que já está nas folhas)
                         if txt(v[jt]) and jq is not None and jp is not None and qtd_detida(v[jq]) and qtd_detida(v[jp]):
                             estado.setdefault("sem_mov", []).append(
                                 {"plat": {"T212": "TRD212", "T212+TRep": "TRD212"}.get(txt(v[jc]) if jc is not None else "", ""),
@@ -7305,10 +7306,10 @@ def ler_estado():
                 estado["pcompra"] = {**ler_qtd("pcompra"), **estado.get("pcompra", {})}
                 estado["corr"] = {**ler_qtd("corr"), **estado.get("corr", {})}
                 print("Aviso: não consegui ler os x de uma das folhas; mantenho também os detidos guardados.")
-            # V237: compras e vendas da folha Os meus títulos -> x, nº, preço médio e corretora
+            # V237: compras e vendas da folha Ordens -> x, nº, preço médio e corretora
             nomes_m = mov_nomes(estado.get("tit_mov") or [])
             rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]) or
-                  _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]))
+                  _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]) or _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT2, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]))
             if rm and txt(rm[0][0][0]) == MOV_CAB[0]:
                 movs = mov_ler_linhas(rm[0][1:], nomes_m)
                 mov_gravar(movs)
@@ -7375,6 +7376,11 @@ def ler_estado():
                 if r and txt(r[0][0][0]) == CAB_P[-1]:
                     estado["proc"][pf] = {c: r[k + 1][0][0] for k, c in enumerate(cels)}
         ler_apagados_folha(ex)                     # V302
+        guardar_opcoes_compra(ex)                  # V314: as escolhas da folha Compra como estão
+        try:
+            carregar_par(ex)                       # V314: e os critérios da folha Critérios
+        except BaseException as e_:
+            print("   aviso: folha Critérios:", e_)
         try:
             acrescentados = ler_acrescentados(ex)
         except SystemExit:
@@ -7717,7 +7723,7 @@ def atualizar_precos(reclassificar=False, ganhos=False):
         apagados_foto(folhas[1][1], folhas[2][1])
     try:                                          # V243: também aqui os x, nº, preço médio e plataforma da Posição
         rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]) or
-              _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]))
+              _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]) or _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT2, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]))
         if rm and txt(rm[0][0][0]) == MOV_CAB[0]:
             nomes_ = mov_nomes([(d.get("nome"), d.get("ticker"), "Ação" if idx == 1 else "ETF")
                                 for idx, (_, ls) in folhas.items() for d in ls])
@@ -7733,7 +7739,7 @@ def atualizar_precos(reclassificar=False, ganhos=False):
                         else:
                             d["det"], d["qtd"], d["pcompra"], d["corr"] = "", None, None, None
     except Exception as e:
-        print("   aviso: folha Os meus títulos:", e)
+        print("   aviso: folha Ordens:", e)
     tickers = sorted({txt(d["ticker"]) for _, ls in folhas.values() for d in ls})
     precos = {} if reclassificar else precos_agora(tickers)
     ops, n_ok = [], 0
@@ -8203,7 +8209,7 @@ function barras(t){
   return `<section class="gr"><h3>Cada título: valor de compra, + lucro (verde) / − prejuízo (vermelho)</h3><svg viewBox="0 0 ${W+40} ${H}" width="100%" role="img" aria-label="Lucro e prejuízo por título">${g}</svg></section>`;
 }
 let ESCG=0;try{ESCG=+localStorage.getItem('escg')||0;}catch(e){}
-function evolucao(){                           // V243: Resultado e TIR da folha Os meus títulos
+function evolucao(){                           // V243: Resultado e TIR da folha Ordens
   const P=D.ps;if(!P||!P.s||P.s.length<2)return '';
   const S=P.s,n=S.length,W=360,H=200,x0=40,x1=W-6,y0=22,y1=H-18,VD='#2e7d32',VM='#c62828';
   let vs=[0];S.forEach(p=>{if(p[1]!=null)vs.push(p[1]);if(p[2]!=null)vs.push(p[2]);});
@@ -8238,7 +8244,7 @@ function graficos(){
   const ev_=evolucao();
   const t=D.a.map(d=>({...d,tp:'Ação'})).concat(D.e.map(d=>({...d,tp:'ETF'}))).filter(d=>d.ce!=null&&d.vd!=null)
     .map(d=>({n:d.n,c:d.ce,a:d.vd,tp:d.tp})).sort((x,y)=>y.c-x.c);
-  if(!t.length)return ev_+'<p class="vazio">Regista as compras na folha Os meus títulos para ver os gráficos.</p>';
+  if(!t.length)return ev_+'<p class="vazio">Regista as compras na folha Ordens para ver os gráficos.</p>';
   const ca=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.c,0), ce=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.c,0);
   const va=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.a,0), ve=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.a,0);
   return ev_+tarte(t.map(x=>({n:x.n,v:x.c})),'Carteira por valor de compra (€ e %)')
@@ -8549,6 +8555,18 @@ def _config_github():
                               "não o pedem.")
                 except Exception:
                     pass
+    for fb_ in (os.path.join(PASTA_AUX, BASE + "_token_botao.txt"), os.path.join(PASTA, BASE + "_token_botao.txt")):
+        if cfg.get("token") and os.path.exists(fb_):   # V315: só o token do botão (Actions), sem repetir o resto
+            try:
+                with open(fb_, encoding="utf-8-sig") as f:
+                    tb_ = next((x.strip() for x in f.read().splitlines() if x.strip()), "")
+                if len(tb_) >= 20:
+                    cfg = dict(cfg, token_botao=tb_)
+                    _gravar_cfg_gh(cfg)
+                    print(f"Token do botão lido de {os.path.basename(fb_)} (guardado; o ficheiro de texto foi apagado).")
+                os.remove(fb_)
+            except Exception as e_:
+                print("   aviso: token do botão não lido:", e_)
     # alternativa à janela preta: ficheiro _Painel_github.txt na pasta do painel, com o token na 1.ª linha e a
     # palavra-passe na 2.ª; o script guarda-os fora do OneDrive e apaga o ficheiro
     ftxt = os.path.join(PASTA_AUX, BASE + "_github.txt")
@@ -8883,7 +8901,7 @@ def pagina_html(linhas, etfs, texto):
             dados["cmp"] = {k: v for k, v in dados["cmp"].items() if v is not None}
     except Exception:
         pass
-    try:                                       # V243: Resultado e TIR ao longo do tempo (folha Os meus títulos)
+    try:                                       # V243: Resultado e TIR ao longo do tempo (folha Ordens)
         pq_ = _ler_json(FICH_POS, {}) or {}
         if pq_.get("serie"):
             dados["ps"] = {"s": pq_["serie"], "t": pq_.get("tir") or {}}
@@ -10899,6 +10917,9 @@ def folha_compra(wb):
     p = {**COMPRA_PADRAO, **{k: v for k, v in gj0_.items() if v not in (None, "")}}
     if "pct_a" in gj0_ and gj0_["pct_a"] in (None, ""):   # V236: sem % = sem divisão entre ações e ETFs
         p["pct_a"] = None
+    for k_ in ("so_compra", "detidos", "esperar", "rodar"):   # V314: caixa sem x fica sem x (não volta ao de omissão)
+        if k_ in gj0_:
+            p[k_] = "x" if txt(gj0_[k_]).lower() == "x" else ""
     ws = wb.create_sheet(FOLHA_COMPRA, 2)
     ws["A1"] = "Compra: quanto investir em cada título"
     ws["A1"].font = Font(size=14, bold=True)
@@ -11195,9 +11216,9 @@ def _num_ou(v, padrao=None):
         return padrao
 
 
-def calcular_compra():
-    """▶ CALCULAR COMPRA (folha Compra)."""
-    ex = Excel(FICHEIRO)
+def _compra_ler_opcoes(ex):
+    """V314: as escolhas da folha Compra como estão (D4:D10, G4:H7, fixos, x das colunas A e B) -> (p, excluir,
+    indisp, cab_fx, versao_ok, g). Usado no ▶ CALCULAR COMPRA e antes de cada ▶ ATUALIZAR (para não se perderem)."""
     r = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "D4:D10"}, {"op": "ler", "folha": FOLHA_COMPRA, "rng": "C10"}])
     vals = [lin[0] for lin in r[0]]
     nova_esp = len(r) > 1 and txt(r[1][0][0]) == CMP_ESP_TXT   # V226: folha já com «Contar com os esperar»
@@ -11246,9 +11267,7 @@ def calcular_compra():
         cab_t2 = txt(ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{CT2}{CMP_L0 - 1}"}])[0][0][0])
     except Exception:
         cab_t2 = ""
-    if cab_t != CMP_CAB[0] or cab_p != "% do grupo" or cab_t2 != CMP_T212_CAB:   # V166/V167/V310: outra versão
-        raise SystemExit("A folha Compra é de outra versão do script: carrega primeiro em ▶ ATUALIZAR e depois em "
-                         "▶ CALCULAR COMPRA (as tuas escolhas ficam guardadas).")
+    versao_ok = not (cab_t != CMP_CAB[0] or cab_p != "% do grupo" or cab_t2 != CMP_T212_CAB)   # V166/V167/V310
     if cab_fx in ("Ticker", CMP_FIX_TK):          # V163: ticker escrito; V164: nome escolhido na lista (C/G)
         nv = cab_fx == CMP_FIX_TK
         rf = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{'C' if nv else 'D'}{CMP_FIX_L}:F{fl}"},
@@ -11281,6 +11300,26 @@ def calcular_compra():
             excluir = (excluir - vistos) | {txt(l_[2]).upper() for l_ in t_ if txt(l_[2]) and txt(l_[0]).lower() == "x"}
     except Exception:
         pass
+    return p, excluir, indisp, cab_fx, versao_ok, g
+
+
+def guardar_opcoes_compra(ex):
+    """V314: antes de refazer o livro, guarda as escolhas atuais da folha Compra (mesmo sem ▶ CALCULAR COMPRA)."""
+    try:
+        p, excluir, indisp, _cf, _ok, g = _compra_ler_opcoes(ex)
+    except BaseException as e_:
+        registo(f"aviso: escolhas da folha Compra não lidas ({e_})")
+        return
+    _gravar_json(FICH_COMPRA, {**g, **p, "excluir": sorted(excluir), "indisp": sorted(indisp)})
+
+
+def calcular_compra():
+    """▶ CALCULAR COMPRA (folha Compra)."""
+    ex = Excel(FICHEIRO)
+    p, excluir, indisp, cab_fx, versao_ok, g = _compra_ler_opcoes(ex)
+    if not versao_ok:
+        raise SystemExit("A folha Compra é de outra versão do script: carrega primeiro em ▶ ATUALIZAR e depois em "
+                         "▶ CALCULAR COMPRA (as tuas escolhas ficam guardadas).")
     ultima = get_column_letter(len(COLS))
     r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for idx in (1, 2)])
     acoes, etfs = (list(linhas_por_cabecalho(tab, i)) for i, tab in zip((1, 2), r))
