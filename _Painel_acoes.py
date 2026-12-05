@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V311", "05/12/2026"
+VERSAO, DATA_VERSAO = "V313", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -8013,7 +8013,7 @@ function cartao(d){
   let h=`<div class="card${d.ds?' ds':''}"><div class="top"><div class="nota" style="background:${corR(d.rb)};color:#1c1e21;font-size:15px" title="Rentabilidade (%/ano; a que ordena e escolhe) · em baixo: Nota Global e Nota pelos Ganhos">${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%'}${GL!=null?pq('global',GL,corGL(GL,d.lf)):''}${G5!=null?pq('ganhos',G5,corG5(G5,d.lf)):''}</div>
   <div class="nm"><b>${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/quote/${encodeURIComponent(d.t)}/" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}</b><span>${esc(d.c)} · ${esc(d.t)}</span></div>
   <div class="px">${pr(d.p)} ${esc(d.m)}<span>sinal ${d.pt==null?'–':num(d.pt,d.pt%1?1:0)}</span></div></div>
-  ${(d.be!=null||(d.pr!=null&&d.pr>0))?`<span style="float:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:4px">${d.pr!=null&&d.pr>0?`<span class="dec" title="PER (preço / lucro dos últimos 12 meses)" style="background:${d.pr<=15?'#C6E5B3':d.pr>40?'#F8A5A6':d.pr>25?'#FCE4D6':'#eceff3'};color:#1c1e21">PE ${num(d.pr,d.pr>=100?0:1)}</span>`:''}${d.be!=null?`<span class="dec" title="Beta: volatilidade face ao S&amp;P 500" style="background:${d.be<0.8?'#C6E5B3':d.be>1.5?'#F8A5A6':d.be>1.2?'#FCE4D6':'#eceff3'};color:#1c1e21">β ${num(d.be,2)}</span>`:''}</span>`:''}<span class="dec" title="✔ cumpre os critérios da folha Critérios" style="background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'};font-weight:700">${d.ok?'✔ critérios':'✘ critérios'}</span>${d.pj!=null?` <span class="dec" title="Preço / valor justo (ETFs: das suas ações ou pela tendência de 5 anos)" style="background:${d.pj<=1?'#C6EFCE':'#FCE4D6'};color:#1c1e21">preço/justo ${num(d.pj*100,0)}%</span>`:''}${d.t2?` <span class="dec" title="Não está na lista de instrumentos da Trading 212" style="background:#FCE4D6;color:#C00000;font-weight:700">Não disp. Trading 212</span>`:''} <span class="dec" style="background:${corDec};${dc.includes(': esperar')?'color:#7030A0;font-weight:700':''}">${esc(dc)}</span>${d.gn!=null?` <span class="dec" style="background:#eceff3" title="Rentabilidade anual da base da nota pelos ganhos (sem os fatores preço e volatilidade)">ganhos <small>${d.gn>=0?'+':''}${num(d.gn*100,1)}%/ano</small></span>`:''}${d.np!=null?` <span class="dec" style="background:${d.nc||'#eceff3'};color:${/muito/.test(d.nr||'')?'#fff':'#1c1e21'}">${num(d.np,2)} ${esc(d.nr||'')}</span>`:''}${d.qn!=null?`<div class="pos"><div>Nº${d.br?' · '+d.br:''}<b>${num(d.qn,2)}</b></div><div>Preço médio<b>${d.pc!=null?pr(d.pc):'–'}</b></div>
+  ${(d.be!=null||(d.pr!=null&&d.pr>0))?`<span style="float:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:4px">${d.pr!=null&&d.pr>0?`<span class="dec" title="PER (preço / lucro dos últimos 12 meses)" style="background:${d.pr<=15?'#C6E5B3':d.pr>40?'#F8A5A6':d.pr>25?'#FCE4D6':'#eceff3'};color:#1c1e21">PE ${num(d.pr,d.pr>=100?0:1)}</span>`:''}${d.be!=null?`<span class="dec" title="Beta: volatilidade face ao S&amp;P 500" style="background:${d.be<0.8?'#C6E5B3':d.be>1.5?'#F8A5A6':d.be>1.2?'#FCE4D6':'#eceff3'};color:#1c1e21">β ${num(d.be,2)}</span>`:''}</span>`:''}<span class="dec" title="✔ cumpre os critérios da folha Critérios" style="background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'};font-weight:700">${d.ok?'✔ critérios':'✘ critérios'}</span>${d.pj!=null?` <span class="dec" title="Preço / valor justo (ETFs: das suas ações ou pela tendência de 5 anos)" style="background:${d.pj<=1?'#C6EFCE':'#FCE4D6'};color:#1c1e21">preço/justo ${num(d.pj*100,0)}%</span>`:''}${d.t2?` <span class="dec" title="Não disponível na Trading 212" style="background:#C00000;color:#fff;font-weight:700">Não Disp. Trading 212</span>`:''} <span class="dec" style="background:${corDec};${dc.includes(': esperar')?'color:#7030A0;font-weight:700':''}">${esc(dc)}</span>${d.gn!=null?` <span class="dec" style="background:#eceff3" title="Rentabilidade anual da base da nota pelos ganhos (sem os fatores preço e volatilidade)">ganhos <small>${d.gn>=0?'+':''}${num(d.gn*100,1)}%/ano</small></span>`:''}${d.np!=null?` <span class="dec" style="background:${d.nc||'#eceff3'};color:${/muito/.test(d.nr||'')?'#fff':'#1c1e21'}">${num(d.np,2)} ${esc(d.nr||'')}</span>`:''}${d.qn!=null?`<div class="pos"><div>Nº${d.br?' · '+d.br:''}<b>${num(d.qn,2)}</b></div><div>Preço médio<b>${d.pc!=null?pr(d.pc):'–'}</b></div>
   <div>Valor total<b>${d.vd!=null?eur(d.vd):'–'}${d.lpp!=null?` <span style="color:${d.lpp>=0?'#1e8e3e':'#d93025'}">(${pct2(d.lpp)})</span>`:''}</b></div>
   <div>Lucro / prejuízo<b>${d.le!=null?`<span style="color:${d.le>=0?'#1e8e3e':'#d93025'}">${d.le>=0?'+':'−'}${eur(Math.abs(d.le))}</span>`:'–'}</b></div></div>`:''}
   <div class="lv"><div class="rt">Compra</div><div>Preço compra (Limite)<b>${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
@@ -8051,7 +8051,7 @@ function corDecF(d){const dc=d.dc||'';return /saúde frágil/i.test(dc)?'#F8CBAD
   dc.startsWith('Compra forte')?'#63BE7B':dc.startsWith('Compra média')?'#A9D18E':dc.startsWith('Compra')?'#E2EFDA':'#FFEB9C';}
 function compra(){                                // V302: como a folha Compra (critérios, Rentabilidade, N, fixos)
   const c=cmpCfg(),ck=v=>v?' checked':'',pc_=v=>v==null||v===''?'':num(v*100,1)+'%';
-  return `<div class="card" id="cf" style="font-size:13px"><div class="cfg">
+  return `<button class="tab cpieb" style="margin:0 0 8px;background:#7030A0;color:#fff;font-weight:700;width:100%;padding:10px">📤 Enviar PIES (Trading 212)</button><div class="card" id="cf" style="font-size:13px"><div class="cfg">
   <label>Ações: Rentabilidade mínima (%)<input id="ca" inputmode="decimal" value="${pc_(c.ra)}" placeholder="sem mínimo"></label>
   <label>ETFs: Rentabilidade mínima (%)<input id="ce" inputmode="decimal" value="${pc_(c.re)}" placeholder="sem mínimo"></label>
   <label>Ações: só as N melhores<input id="cna" inputmode="numeric" value="${c.na??''}" placeholder="todas"></label>
@@ -8074,10 +8074,12 @@ function compra(){                                // V302: como a folha Compra (
   ${[['a','Ações',D.a],['e','ETFs',D.e]].map(([k,nm,L])=>[0,1,2,3,4].map(i=>{const f=(c['f'+k]||[])[i]||[],t=String(f[0]||'').toUpperCase();
     return `<div style="display:flex;gap:6px;margin:3px 0;align-items:center"><span id="fn${k}${i}" class="nota" style="min-width:46px;font-size:12px;padding:5px 2px"></span><select id="fs${k}${i}" style="flex:1;min-width:0;font-size:13px"><option value="">${nm}: forçada ${i+1} —</option>${L.map(d=>`<option value="${esc(String(d.t||'').toUpperCase())}"${String(d.t||'').toUpperCase()===t?' selected':''}>${esc(d.n)}</option>`).join('')}</select><input id="fp${k}${i}" inputmode="decimal" placeholder="%" style="width:62px;background:#FFF2CC;border:0;border-radius:8px;text-align:center;font-weight:700;color:#1c1e21" value="${f[1]!=null&&f[1]>0?num(f[1]*100,1)+'%':''}"></div>`;}).join('')).join('')}
   <div id="cx" style="color:var(--mu);font-size:11px;margin-top:4px"></div>
-  ${D.gh?'<button class="tab" id="cpie" style="margin-top:8px;background:#7030A0;color:#fff;font-weight:700;width:100%">📤 Enviar PIES (Trading 212)</button>':''}</div><div id="cr"></div>`;
+  <button class="tab cpieb" style="margin-top:8px;background:#7030A0;color:#fff;font-weight:700;width:100%">📤 Enviar PIES (Trading 212)</button></div><div id="cr"></div>`;
 }
 let PIE={a:[],e:[]};                                // V308: o resultado da compra, para a pie
 function enviarPie(){
+  if(!(D.gh&&D.gh.t)){alert('Esta página não tem a ligação ao GitHub (o token do botão ↻), por isso não consegue pedir as pies. Põe o token do botão no PC e faz ▶ ATUALIZAR.');return;}
+  calcCompra();                                    // V313: as % da compra que está à vista
   const tot=l=>l.reduce((s,x)=>s+x[1],0),fm=l=>l.slice().sort((a,b)=>b[1]-a[1]).map(x=>`  ${x[0]}  ${num(x[1]/tot(l)*100,1)}%`).join('\n');
   if(!PIE.a.length&&!PIE.e.length){alert('Não há títulos com valor na compra.');return;}
   const t=new Date(),z=n=>String(n).padStart(2,'0'),dt=`${t.getFullYear()}${z(t.getMonth()+1)}${z(t.getDate())}-${z(t.getHours())}:${z(t.getMinutes())}`;
@@ -8135,7 +8137,7 @@ function calcCompra(){
       const f=fora(d),w=wd(d),v=w*val,pe=d.p!=null&&d.fx!=null?d.p*d.fx:null,na=pe&&v>0?v/pe:null;
       return `<div class="card cmp${f?' fora':''}"><div class="top"><div class="nota" style="background:${corR(d.rb)};font-size:15px" title="Rentabilidade (%/ano; a que ordena e dá os montantes)">${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%'}<small style="display:block;font-size:9.5px;font-weight:700;margin-top:2px;border-radius:4px;background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'}">${d.ok?'✔ critérios':'✘ critérios'}</small>${d.pj!=null?`<small style="display:block;font-size:9.5px;margin-top:1px;border-radius:4px;background:${d.pj<=1?'#C6EFCE':'#FCE4D6'}">preço/justo ${num(d.pj*100,0)}%</small>`:''}</div>
       <div class="nm"><b>${d.forc?'📌 ':''}${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}${d.forc?` <small style="font-weight:400;color:var(--mu)">(forçada${d.fixo!=null?' '+num(d.fixo*100,0)+'%':''})</small>`:''}</b><span>${esc(d.c)} · ${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:inherit">${esc(d.t)} 📈</a>`:''}</span></div>
-      <div class="px">${eur(v)}<span>${num(w*100,1)}% ${semP?'do total':'do grupo'}</span>${d.t2?`<span style="display:block;margin-top:2px;padding:1px 5px;border-radius:4px;background:#FCE4D6;color:#C00000;font-size:10.5px;font-weight:700">Não disp. Trading 212</span>`:''}</div></div>
+      <div class="px">${eur(v)}<span>${num(w*100,1)}% ${semP?'do total':'do grupo'}</span>${d.t2?`<span style="display:block;margin-top:2px;padding:1px 5px;border-radius:4px;background:#C00000;color:#fff;font-size:10.5px;font-weight:700">Não Disp. Trading 212</span>`:''}</div></div>
       <span class="dec" style="background:${corDecF(d)};${dc_(d)}">${esc(d.dc)}${d.dc0?` <small style="font-weight:400">(no painel: ${esc(d.dc0)})</small>`:''}</span>
       <div class="lv3"><div>Preço de Mercado<b class="pm${(d.dc||'').includes(': esperar')?'':' big'}">${pr(d.p)} ${esc(d.m)}</b></div><div>Preço compra (Limite)<b class="cmx${(d.dc||'').includes(': esperar')?' big esp':''}">${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
       <div>Nº de ações<b>${na==null?'–':num(na,2)}</b></div></div>
@@ -8155,7 +8157,7 @@ function ligarCompra(){
   ['ca','ce','cna','cne','ct','cp'].forEach(id=>{const e=document.getElementById(id);e.addEventListener('input',calcCompra);
     e.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();e.blur();}});});
   ['cs','ch','cvq','cvd','cvn','cd','cw'].forEach(id=>document.getElementById(id).addEventListener('change',calcCompra));
-  const bp_=document.getElementById('cpie');if(bp_)bp_.addEventListener('click',ev=>{ev.preventDefault();enviarPie();});
+  document.querySelectorAll('.cpieb').forEach(bp_=>bp_.addEventListener('click',ev=>{ev.preventDefault();enviarPie();}));   // V313: em cima e em baixo
   for(const k of ['a','e'])for(let i=0;i<5;i++){document.getElementById('fs'+k+i).addEventListener('change',calcCompra);
     const e=document.getElementById('fp'+k+i);e.addEventListener('input',calcCompra);
     e.addEventListener('focus',()=>{e.value=e.value.replace('%','').trim();});
@@ -10872,7 +10874,7 @@ CMP_FIX_L = 13                  # 1.ª linha dos fixos (ações: C nome, D ticke
 CMP_FIX_TK = "Ticker (automático)"   # V164: o nome escolhe-se numa lista; o ticker vem sozinho
 CMP_MAX = 600                   # V258: eram 150
 CMP_T212_CAB = "Trading 212"    # V310: coluna F (revista em cada ▶ CALCULAR COMPRA / 📤 ENVIAR PIES)
-CMP_T212_NAO = "Não disp. Trading 212"
+CMP_T212_NAO = "Não Disp."   # V312: era «Não disp. Trading 212»
 CMP_CAB = ("Não quero (x)", "Não disponível (x)", "Título", "Ticker", "Tipo", CMP_T212_CAB, "Rentabilidade (%/ano)", "Decisão", "Preço de Mercado",
            "Compra máxima (ordem limite)", "Compra máxima / atual (%)", "Peso no grupo (%)", "Valor a investir (€)",
            "Nº de ações (aprox.)", "Tenho", "Câmbio para €", "Moeda", "Escala", "Visível", "Fixo", "Fixo: % do grupo",
@@ -11080,7 +11082,8 @@ def folha_compra(wb):
     ws.column_dimensions[CPJ].width = 11                     # V302: preço / valor justo (ETFs: das suas ações)
     from openpyxl.formatting.rule import FormulaRule as FRt2_
     ws.conditional_formatting.add(f"{CT2}{CMP_L0}:{CT2}{CMP_L0 + CMP_MAX - 1}", FRt2_(     # V310: vermelho claro
-        formula=[f'{CT2}{CMP_L0}="{CMP_T212_NAO}"'], fill=PatternFill("solid", bgColor="FCE4D6"), stopIfTrue=True))
+        formula=[f'{CT2}{CMP_L0}="{CMP_T212_NAO}"'], fill=PatternFill("solid", bgColor="C00000"),
+        font=Font(color="FFFFFF", bold=True), stopIfTrue=True))                         # V312: vermelho forte
     from openpyxl.formatting.rule import FormulaRule as FRpj_
     for cond_, cor_ in (("<=1", "C6EFCE"), (">1", "FCE4D6")):
         ws.conditional_formatting.add(f"{CPJ}{CMP_L0}:{CPJ}{CMP_L0 + CMP_MAX - 1}", FRpj_(
