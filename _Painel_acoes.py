@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V318", "05/12/2026"
+VERSAO, DATA_VERSAO = "V319", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -8902,7 +8902,7 @@ def pagina_html(linhas, etfs, texto):
         rentab_calc(d)                             # V302: Rentabilidade, critérios e preço / valor justo
         return {"rb": num(d.get("rentab")), "t2": 1 if txt(d.get("ticker")).upper() in nd_t2 else 0, "ok": 1 if txt(d.get("entra")).startswith("✔") else 0,
                 "pj": num(d.get("preco_justo")), "m6": num(d.get("mom6")), "vo": num(d.get("vol1a")),
-                "dt": 1 if txt(d.get("ticker")).startswith(".") else 0,
+                "dt": 1 if e_ponto(d) else 0,
                 "n": txt(d.get("nome")), "c": txt(d.get("codigo")), "t": txt(d.get("ticker")), "m": txt(d.get("moeda")),
                 "p": num(d.get("preco")), "nt": num(d.get("nota")), "ng": num(d.get("nota_geral")), "dc": txt(d.get("decisao")), "pt": num(d.get("pont")),
                 "gn": num(d.get("g_nota")), "g5": num(d.get("g_n5")), "gl": num(d.get("nota_glob")), "lf": lim_forte(e_etf(d)),
@@ -11415,9 +11415,9 @@ def calcular_compra():
         acoes = [d for d in acoes if txt(d.get("ticker")).upper() not in nc_]
         etfs = [d for d in etfs if txt(d.get("ticker")).upper() not in nc_]
         print(f"   {len(nc_)} título(s) com x em «Não comprar» ficam de fora.")
-    n_pt = sum(1 for d in acoes + etfs if txt(d.get("ticker")).startswith("."))   # V283: os «.» nunca se compram;
-    acoes = [d for d in acoes if not txt(d.get("ticker")).startswith(".")]         # as linhas escondidas pela
-    etfs = [d for d in etfs if not txt(d.get("ticker")).startswith(".")]           # ordenação contam (critérios)
+    n_pt = sum(1 for d in acoes + etfs if e_ponto(d))   # V283: os «.» nunca se compram;
+    acoes = [d for d in acoes if not e_ponto(d)]         # as linhas escondidas pela
+    etfs = [d for d in etfs if not e_ponto(d)]           # ordenação contam (critérios)
     if n_pt:
         print(f"   {n_pt} título(s) começados por «.» ficam de fora.")
     n0_ = len(acoes) + len(etfs)                  # V261: e os de outras moedas (mesmo que o filtro tenha sido tirado)
@@ -14300,6 +14300,11 @@ def crit_atual(etf):
     return c_ if c_ in [c[0] for c in CRITERIOS_ORD] else CRITERIOS_ORD[0][0]
 
 
+def e_ponto(d):
+    """V319: título «.»: o Ticker ou a Bolsa começam por «.» (p. ex. Bolsa «.KQ», «.T»: bolsa sem nome conhecido)."""
+    return txt(d.get("ticker")).strip().startswith(".") or txt(d.get("bolsa")).strip().startswith(".")
+
+
 def vis_calc(d, criterio=None):
     """V283: «sim» = a linha fica à vista. Os que tenho: sempre. Os começados por «.» (coluna Ticker): só em «Todos
     (ordenados pela Rentabilidade)». Os de outras moedas: nunca. «Cumprem»/«Não cumprem»: pelos mínimos."""
@@ -14313,7 +14318,7 @@ def vis_calc(d, criterio=None):
     c_ = criterio or crit_atual(etf)
     c_ = ORD_ANTIGOS.get(c_, c_)
     k = next((k_ for n_, k_, _ in CRITERIOS_ORD if n_ == c_), "")
-    if txt(d.get("ticker")).startswith(".") and k != "rentab_todos":
+    if e_ponto(d) and k != "rentab_todos":       # V319: também a Bolsa começada por «.»
         return ""
     if not moeda_ok(d, _moedas_ja()["e" if etf else "a"]):
         return ""
@@ -16798,7 +16803,7 @@ def simular():
         if forc_sim:
             print("   escolhas forçadas (folha Compra), entram sempre: " + ", ".join(
                 f"{t_} ({v_:.0%} do grupo)" if v_ else f"{t_} (como os outros)" for t_, v_ in forc_sim.items()))
-    ocu_ = {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ticker")).startswith(".")}   # V283
+    ocu_ = {txt(d.get("ticker")).upper() for d in acoes + etfs if e_ponto(d)}   # V283
     n0_ = len(acoes) + len(etfs)
     ocu_ |= {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ncomp")).lower() == "x"}   # V262
     nc_sim = {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ncomp"))}   # V302: x na coluna B: nunca
