@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V302", "04/12/2026"
+VERSAO, DATA_VERSAO = "V303", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1982,8 +1982,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws.merge_cells("A2:D2")
     botao(ws, "A2", "▶ ATUALIZAR TUDO", f"{PROTOCOLO}://atualizar/tudo", "1F3B57", "0F2236", 11)
     ws.row_dimensions[2].height = 24
-    ws.merge_cells("M2:N2")                       # V302
-    botao(ws, "M2", "✖ APAGAR MARCADOS (x col. A)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
+    ws.merge_cells("R2:S2")                       # V302/V303: longe do ↕ ORDENAR
+    botao(ws, "R2", "✖ APAGAR MARCADOS (x col. A)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
     # linha 3: ▶ ATUALIZAR · o que atualizar · Ordenar por · ↕ ORDENAR · data
     ws.merge_cells("A3:D3")
     botao(ws, "A3", "▶ ATUALIZAR " + ("AÇÕES" if ranking else "ETFs"),
@@ -2351,6 +2351,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
                 ws.cell(L0 + 1 + linhas.index(d_), COL["vis"]).value = "sim"
             else:
                 ws.cell(L0 + 1 + linhas.index(d_), COL["vis"]).value = None
+                ws.row_dimensions[L0 + 1 + linhas.index(d_)].hidden = True   # V303: o filtro «À vista» já aplicado
         ws.auto_filter.add_filter_column(COL["vis"] - 1, ["sim"])
         for k_, w_ in (("rentab", 11), ("entra", 9), ("vis", 5), ("mom6", 10), ("val1", 10), ("val5", 10), ("val10", 10), ("val_sempre", 10),
                        ("fator_tend", 8)):           # V277: cabem percentagens acima de 100%
@@ -5805,7 +5806,7 @@ def apagar_marcados(idx):
                  "valores": [[t] + (list(v) + [None] * 3)[:3] for t, v in lst_]}])
     except BaseException:
         print("   (a folha Apagados aparece no próximo ▶ ATUALIZAR)")
-    print(f"Apagados: {', '.join(sorted(tks))}. Saem já da vista; no próximo ▶ ATUALIZAR deixam de estar na folha.")
+    print(f"Apagados: {', '.join(sorted(tks))}. Saem já da folha e não voltam (folha Apagados).")
     ordenar(idx)
 APAGADOS = set()          # V251: tickers cujas linhas o utilizador apagou das folhas: não voltam no ▶ ATUALIZAR
 
@@ -6883,6 +6884,10 @@ def ordenar(idx):
     while n < len(dados) and txt(dados[n][i_tk]):
         n += 1
     linhas = [linha_lida([k for k, *_ in COLS], dados[i]) for i in range(n)]
+    ap_ = apag_mao()                                     # V303: os apagados (✖ APAGAR MARCADOS) saem já da folha
+    n_ap = len(linhas)
+    linhas = [d for d in linhas if txt(d.get("ticker")).upper() not in ap_ or e_detido(d.get("det"))]
+    n_ap -= len(linhas)
     try:
         carregar_par(ex)                                 # V280: os mínimos atuais da folha Critérios
     except BaseException as e_:
@@ -6897,6 +6902,7 @@ def ordenar(idx):
     guardar_crit(idx, criterio)
     linhas.sort(key=chave_ordem(criterio))
     valores = com_links([[vazio_esp(d.get(k)) for k, *_ in COLS] for d in linhas], L0 + 1)
+    valores += [[None] * len(COLS) for _ in range(n_ap)]       # V303: limpa as linhas dos apagados
     com_filtros(ex, [{"op": "escrever", "folha": idx, "rng": f"A{L0 + 1}:{ultima}{L0 + n}", "valores": valores},
                      {"op": "escrever", "folha": idx, "rng": C_ORD_EST, "valores": [[
                          f"Ordenado por: {criterio} ({datetime.now():%d/%m/%Y %H:%M})"]]}], [idx])
@@ -7686,6 +7692,7 @@ const pct2=v=>v==null?'':(v>0?'+':'')+num(v*100,2)+'%';
 const pr=v=>v==null?'–':num(v,v>=1000?0:2);
 const eur=v=>'€ '+num(v,2);
 const esc=s=>(s==null?'':String(s)).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const corR=v=>v==null?'#d0d3d8':v>=0.3?'#63BE7B':v>=0.15?'#A9D18E':v>0?'#E2EFDA':'#eceff3';   // V302/V303: Rentabilidade
 function cartao(d){
   const dc=d.dc||'';
   const corDec=dc.includes(': esperar')?corDecF(d):dc.startsWith('Compra')?corDecF(d):d.pt===1?'#F8696B':d.pt===2.5?'#F4B183':corDecF(d);
@@ -7694,10 +7701,10 @@ function cartao(d){
   const [cn,fn]=d.ca?azul(d.np):[corNG(NG),'inherit'];
   const G5=d.g5, GL=d.gl!=null?d.gl:NG;   // V221: em grande a Nota Global; em baixo Ganhos e Negócio/Preço
   const pq=(t,v,c)=>`<small style="display:block;font-size:9.5px;font-weight:700;margin-top:2px;border-radius:4px;padding:0 2px;background:${c}">${t} ${num(v,2)}</small>`;
-  let h=`<div class="card${d.ds?' ds':''}"><div class="top"><div class="nota" style="background:${GL!=null?corGL(GL,d.lf):cn};color:#1c1e21" title="Nota Global (Negócio/Preço + Ganhos) · em baixo: Nota pelos Ganhos e Nota pelo Negócio/Preço${d.np!=null?' · nível de preço '+num(d.np,2)+'/5':''}">${GL==null?'–':num(GL,2)}${G5!=null?pq('ganhos',G5,corG5(G5,d.lf)):''}${NG!=null?pq('negócio',NG,d.ca?cn:corNG(NG)):''}</div>
+  let h=`<div class="card${d.ds?' ds':''}"><div class="top"><div class="nota" style="background:${corR(d.rb)};color:#1c1e21;font-size:15px" title="Rentabilidade (%/ano; a que ordena e escolhe) · em baixo: Nota Global e Nota pelos Ganhos">${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%'}${GL!=null?pq('global',GL,corGL(GL,d.lf)):''}${G5!=null?pq('ganhos',G5,corG5(G5,d.lf)):''}</div>
   <div class="nm"><b>${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/quote/${encodeURIComponent(d.t)}/" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}</b><span>${esc(d.c)} · ${esc(d.t)}</span></div>
   <div class="px">${pr(d.p)} ${esc(d.m)}<span>sinal ${d.pt==null?'–':num(d.pt,d.pt%1?1:0)}</span></div></div>
-  ${(d.be!=null||(d.pr!=null&&d.pr>0))?`<span style="float:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:4px">${d.pr!=null&&d.pr>0?`<span class="dec" title="PER (preço / lucro dos últimos 12 meses)" style="background:${d.pr<=15?'#C6E5B3':d.pr>40?'#F8A5A6':d.pr>25?'#FCE4D6':'#eceff3'};color:#1c1e21">PE ${num(d.pr,d.pr>=100?0:1)}</span>`:''}${d.be!=null?`<span class="dec" title="Beta: volatilidade face ao S&amp;P 500" style="background:${d.be<0.8?'#C6E5B3':d.be>1.5?'#F8A5A6':d.be>1.2?'#FCE4D6':'#eceff3'};color:#1c1e21">β ${num(d.be,2)}</span>`:''}</span>`:''}<span class="dec" title="Rentabilidade (a que ordena) · ✔ cumpre os critérios da folha Critérios" style="background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'};font-weight:700">${d.ok?'✔':'✘'} ${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%/ano'}</span>${d.pj!=null?` <span class="dec" title="Preço / valor justo (ETFs: das suas ações ou pela tendência de 5 anos)" style="background:${d.pj<=1?'#C6EFCE':'#FCE4D6'};color:#1c1e21">preço/justo ${num(d.pj*100,0)}%</span>`:''} <span class="dec" style="background:${corDec};${dc.includes(': esperar')?'color:#7030A0;font-weight:700':''}">${esc(dc)}</span>${d.gn!=null?` <span class="dec" style="background:#eceff3" title="Rentabilidade anual da base da nota pelos ganhos (sem os fatores preço e volatilidade)">ganhos <small>${d.gn>=0?'+':''}${num(d.gn*100,1)}%/ano</small></span>`:''}${d.np!=null?` <span class="dec" style="background:${d.nc||'#eceff3'};color:${/muito/.test(d.nr||'')?'#fff':'#1c1e21'}">${num(d.np,2)} ${esc(d.nr||'')}</span>`:''}${d.qn!=null?`<div class="pos"><div>Nº${d.br?' · '+d.br:''}<b>${num(d.qn,2)}</b></div><div>Preço médio<b>${d.pc!=null?pr(d.pc):'–'}</b></div>
+  ${(d.be!=null||(d.pr!=null&&d.pr>0))?`<span style="float:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:4px">${d.pr!=null&&d.pr>0?`<span class="dec" title="PER (preço / lucro dos últimos 12 meses)" style="background:${d.pr<=15?'#C6E5B3':d.pr>40?'#F8A5A6':d.pr>25?'#FCE4D6':'#eceff3'};color:#1c1e21">PE ${num(d.pr,d.pr>=100?0:1)}</span>`:''}${d.be!=null?`<span class="dec" title="Beta: volatilidade face ao S&amp;P 500" style="background:${d.be<0.8?'#C6E5B3':d.be>1.5?'#F8A5A6':d.be>1.2?'#FCE4D6':'#eceff3'};color:#1c1e21">β ${num(d.be,2)}</span>`:''}</span>`:''}<span class="dec" title="✔ cumpre os critérios da folha Critérios" style="background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'};font-weight:700">${d.ok?'✔ critérios':'✘ critérios'}</span>${d.pj!=null?` <span class="dec" title="Preço / valor justo (ETFs: das suas ações ou pela tendência de 5 anos)" style="background:${d.pj<=1?'#C6EFCE':'#FCE4D6'};color:#1c1e21">preço/justo ${num(d.pj*100,0)}%</span>`:''} <span class="dec" style="background:${corDec};${dc.includes(': esperar')?'color:#7030A0;font-weight:700':''}">${esc(dc)}</span>${d.gn!=null?` <span class="dec" style="background:#eceff3" title="Rentabilidade anual da base da nota pelos ganhos (sem os fatores preço e volatilidade)">ganhos <small>${d.gn>=0?'+':''}${num(d.gn*100,1)}%/ano</small></span>`:''}${d.np!=null?` <span class="dec" style="background:${d.nc||'#eceff3'};color:${/muito/.test(d.nr||'')?'#fff':'#1c1e21'}">${num(d.np,2)} ${esc(d.nr||'')}</span>`:''}${d.qn!=null?`<div class="pos"><div>Nº${d.br?' · '+d.br:''}<b>${num(d.qn,2)}</b></div><div>Preço médio<b>${d.pc!=null?pr(d.pc):'–'}</b></div>
   <div>Valor total<b>${d.vd!=null?eur(d.vd):'–'}${d.lpp!=null?` <span style="color:${d.lpp>=0?'#1e8e3e':'#d93025'}">(${pct2(d.lpp)})</span>`:''}</b></div>
   <div>Lucro / prejuízo<b>${d.le!=null?`<span style="color:${d.le>=0?'#1e8e3e':'#d93025'}">${d.le>=0?'+':'−'}${eur(Math.abs(d.le))}</span>`:'–'}</b></div></div>`:''}
   <div class="lv"><div class="rt">Compra</div><div>Preço compra (Limite)<b>${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
@@ -7759,7 +7766,6 @@ function compra(){                                // V302: como a folha Compra (
     return `<div style="display:flex;gap:6px;margin:3px 0;align-items:center"><span id="fn${k}${i}" class="nota" style="min-width:46px;font-size:12px;padding:5px 2px"></span><select id="fs${k}${i}" style="flex:1;min-width:0;font-size:13px"><option value="">${nm}: forçada ${i+1} —</option>${L.map(d=>`<option value="${esc(String(d.t||'').toUpperCase())}"${String(d.t||'').toUpperCase()===t?' selected':''}>${esc(d.n)}</option>`).join('')}</select><input id="fp${k}${i}" inputmode="decimal" placeholder="%" style="width:62px;background:#FFF2CC;border:0;border-radius:8px;text-align:center;font-weight:700;color:#1c1e21" value="${f[1]!=null&&f[1]>0?num(f[1]*100,1)+'%':''}"></div>`;}).join('')).join('')}
   <div id="cx" style="color:var(--mu);font-size:11px;margin-top:4px"></div></div><div id="cr"></div>`;
 }
-const corR=v=>v==null?'#d0d3d8':v>=0.3?'#63BE7B':v>=0.15?'#A9D18E':v>0?'#E2EFDA':'#eceff3';   // V302: Rentabilidade (sem vermelhos)
 function calcCompra(){
   const g=id=>document.getElementById(id),pP=v=>{const x=nPt(v);return x==null?null:(Math.abs(x)>1.5?x/100:x);},
     nN=v=>{const x=nPt(v);return x==null||x<1?null:Math.round(x);};
