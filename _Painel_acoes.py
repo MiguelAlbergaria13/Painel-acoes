@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V303", "05/12/2026"
+VERSAO, DATA_VERSAO = "V305", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1984,6 +1984,9 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws.row_dimensions[2].height = 24
     ws.merge_cells("R2:S2")                       # V302/V303: longe do ↕ ORDENAR
     botao(ws, "R2", "✖ APAGAR MARCADOS (x col. A)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
+    if not ranking:                               # V304: folha ETFs
+        ws.merge_cells("W2:Y2")
+        botao(ws, "W2", "➕ AÇÕES DOS ETFs QUE FALTAM", f"{PROTOCOLO}://acoesetf", "548235", "375623", 9)
     # linha 3: ▶ ATUALIZAR · o que atualizar · Ordenar por · ↕ ORDENAR · data
     ws.merge_cells("A3:D3")
     botao(ws, "A3", "▶ ATUALIZAR " + ("AÇÕES" if ranking else "ETFs"),
@@ -5274,6 +5277,32 @@ def acoes_em_falta(linhas, etfs, comp):
     return falta
 
 
+FORCAR_SO_A = None    # V304: atualizar só estes tickers nas Ações (os outros ficam com os preços de agora)
+
+
+def acrescentar_acoes_dos_etfs():
+    """V304: ➕ AÇÕES DOS ETFs QUE FALTAM (folha ETFs): as ações das composições dos ETFs que não estão na folha Ações
+    (e não foram apagadas) entram nas Ações; descarrega-se só essas (as outras ficam como estão, com os preços de agora)."""
+    global FORCAR_SO_A
+    ex = Excel(FICHEIRO)
+    ultima = get_column_letter(len(COLS))
+    rr = ex.ops([{"op": "ler", "folha": k, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for k in (1, 2)])
+    linhas, etfs = linhas_por_cabecalho(rr[0], 1), linhas_por_cabecalho(rr[1], 2)
+    comp = _ler_json(FICH_COMP, {})
+    ap_ = apag_mao()
+    falta = [x for x in acoes_em_falta(linhas, etfs, comp) if x[2].upper() not in ap_ and x[1].upper() not in ap_]
+    if not falta:
+        print("Todas as ações das composições dos ETFs já estão na folha Ações (ou foram apagadas / não têm dados).")
+        return
+    print(f"{len(falta)} ação(ões) dos ETFs não estão na folha Ações: " + ", ".join(x[0] for x in falta[:20])
+          + (" …" if len(falta) > 20 else ""))
+    dos = [tuple(x) for x in _ler_json(FICH_ACOES_ETF, [])]
+    ja = {x[2].upper() for x in dos}
+    _gravar_json(FICH_ACOES_ETF, [list(x) for x in dos] + [list(x) for x in falta if x[2].upper() not in ja])
+    FORCAR_SO_A = {x[2].upper() for x in falta} | {x[0] for x in falta}
+    atualizar_tudo("acoes")
+
+
 def ponderar_etfs(linhas, etfs, comp):
     """Nota ponderada das ações de cada ETF (notas gerais da folha Ações, pesadas pelo peso no ETF), descrição e
     composição; recalcula a nota geral dos ETFs."""
@@ -5695,6 +5724,177 @@ def incluir_novos(novos):
 FICH_APAG = os.path.join(PASTA_AUX, BASE + "_titulos_apagados.json")   # V251
 FOLHA_APAG = "Apagados"                                # V302: os apagados com ✖ APAGAR MARCADOS
 _APAG_MAO = {}
+
+
+FICH_T212 = os.path.join(PASTA_AUX, BASE + "_trading212.json")   # V305: na pasta Auxiliar (pedido do Miguel)
+FICH_T212_ANT = os.path.join(os.environ.get("APPDATA") or PASTA_AUX, "PainelAcoes", "trading212.json")   # V304
+T212_URL = "https://live.trading212.com/api/v0"
+
+
+def _t212_chaves():
+    """V304/V305: a chave da API da Trading 212 (id + segredo) fica na pasta Auxiliar (_Painel_acoes_trading212.json);
+    nunca vai para o livro, para o GitHub nem para a app. Na primeira vez pergunta-se numa janela."""
+    g = _ler_json(FICH_T212, {}) or _ler_json(FICH_T212_ANT, {})
+    if g.get("id") and g.get("segredo"):
+        return g["id"], g["segredo"]
+    try:
+        from tkinter import Tk, simpledialog
+        w = Tk()
+        w.withdraw()
+        w.attributes("-topmost", True)
+        i_ = simpledialog.askstring("Trading 212", "Chave da API (o ID / «API key»):", parent=w)
+        s_ = simpledialog.askstring("Trading 212", "Segredo da API («API secret»):", parent=w, show="•") if i_ else None
+        w.destroy()
+    except Exception:
+        i_ = s_ = None
+    if not (i_ and s_):
+        raise SystemExit("Sem a chave da Trading 212: nada foi enviado.")
+    os.makedirs(os.path.dirname(FICH_T212), exist_ok=True)
+    _gravar_json(FICH_T212, {"id": i_.strip(), "segredo": s_.strip()})
+    print(f"   chave guardada só neste PC: {FICH_T212}")
+    return i_.strip(), s_.strip()
+
+
+def _t212(metodo, caminho, corpo=None):
+    import base64
+    import urllib.request
+    import urllib.error
+    i_, s_ = _t212_chaves()
+    cab = {"Authorization": "Basic " + base64.b64encode(f"{i_}:{s_}".encode()).decode(), "Content-Type": "application/json"}
+    req = urllib.request.Request(T212_URL + caminho, data=json.dumps(corpo).encode() if corpo is not None else None,
+                                 headers=cab, method=metodo)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            t = r.read().decode() or "null"
+            return json.loads(t)
+    except urllib.error.HTTPError as e:
+        corpo_e = e.read().decode(errors="replace")[:400]
+        if e.code in (401, 403):
+            raise SystemExit(f"Trading 212 recusou a chave ({e.code}). Se a mudaste, apaga {FICH_T212} e tenta outra vez. "
+                             f"A chave tem de ter as permissões «pies:write» e «metadata». {corpo_e}")
+        raise SystemExit(f"Trading 212: erro {e.code} em {caminho}: {corpo_e}")
+
+
+def _t212_instrumentos():
+    """Lista de instrumentos da Trading 212 (guardada 1 dia)."""
+    f = os.path.join(PASTA_AUX, BASE + "_t212_instrumentos.json")
+    g = _ler_json(f, {})
+    if g.get("dia") == datetime.now().strftime("%Y-%m-%d") and g.get("l"):
+        return g["l"]
+    print("   a ler a lista de instrumentos da Trading 212...")
+    l_ = _t212("GET", "/equity/metadata/instruments") or []
+    _gravar_json(f, {"dia": datetime.now().strftime("%Y-%m-%d"), "l": l_})
+    return l_
+
+
+def _t212_ticker(d, insts, por_curto):
+    """Ticker da Trading 212 de um título do painel: pelo código + moeda; senão pelo código (se for único); senão
+    pelo nome."""
+    cod = txt(d.get("codigo")).upper().split(".")[0]
+    tk = txt(d.get("ticker")).upper()
+    moeda = txt(d.get("moeda")).upper().replace("GBX", "GBP")
+    cands = por_curto.get(cod) or por_curto.get(tk.split(".")[0]) or []
+    if txt(d.get("tipo")) == "ETF":
+        cands = [c for c in cands if txt(c.get("type")).upper() == "ETF"] or cands
+    um = [c for c in cands if txt(c.get("currencyCode")).upper().replace("GBX", "GBP") == moeda]
+    if len(um) >= 1:
+        return um[0]["ticker"]
+    if len(cands) == 1:
+        return cands[0]["ticker"]
+    nm = re.sub(r"[^a-z0-9]", "", txt(d.get("nome")).lower())[:14]
+    pn = [c for c in insts if nm and re.sub(r"[^a-z0-9]", "", txt(c.get("name")).lower()).startswith(nm)]
+    if len(pn) == 1:
+        return pn[0]["ticker"]
+    return None
+
+
+def enviar_pie():
+    """V304: 📤 ENVIAR PIE (folha Compra): cria na Trading 212 duas pies com o resultado da compra — «Compra-Acoes-
+    aaaammdd-hh:mm» e «Compra-ETFS-aaaammdd-hh:mm» — com as % de cada título no seu grupo. Só cria as pies (não compra nada): o
+    dinheiro e a compra fazem-se na app da Trading 212. Pede confirmação antes de enviar."""
+    ex = Excel(FICHEIRO)
+    ult = get_column_letter(len(CMP_CAB))
+    r = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"A{CMP_L0}:{ult}{CMP_L0 + CMP_MAX - 1}"}])[0]
+    idx = {c: i for i, c in enumerate("ABCDEFGHIJKLMNOPQRSTU")}
+    grupos = {"Ação": [], "ETF": []}
+    for lin in r or []:
+        lin = list(lin) + [None] * (len(CMP_CAB) - len(lin))
+        tk, tp, w = txt(lin[idx[CTK]]).upper(), txt(lin[idx[CTP]]), _num_ou(lin[idx[CPS]])
+        if not tk or tp not in grupos or not w or w <= 0:
+            continue
+        if txt(lin[idx[CQ]]).lower() == "x" or txt(lin[idx[CND]]).lower() == "x":
+            continue
+        grupos[tp].append((tk, txt(lin[idx[CT]]), float(w)))
+    if not any(grupos.values()):
+        print("A folha Compra não tem títulos com valor: carrega primeiro em ▶ CALCULAR COMPRA.")
+        return
+    lin_f = {}                                     # dados das folhas (código, moeda, nome) para encontrar na Trading 212
+    ultima = get_column_letter(len(COLS))
+    for i_, rr in enumerate(ex.ops([{"op": "ler", "folha": k, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for k in (1, 2)])):
+        for d in linhas_por_cabecalho(rr, i_ + 1):
+            d.setdefault("tipo", "ETF" if i_ == 1 else "Ação")
+            lin_f[txt(d.get("ticker")).upper()] = d
+    insts = _t212_instrumentos()
+    por_curto = {}
+    for c in insts:
+        por_curto.setdefault(txt(c.get("shortName")).upper(), []).append(c)
+    quando = datetime.now()
+    pies, falta = [], []
+    for tp, nome_p in (("Ação", "Acoes"), ("ETF", "ETFS")):
+        l_ = grupos[tp]
+        if not l_:
+            continue
+        sh = {}
+        for tk, nm, w in l_:
+            d = dict(lin_f.get(tk) or {"ticker": tk, "nome": nm, "codigo": tk.split(".")[0]})
+            d["tipo"] = "ETF" if tp == "ETF" else "Ação"
+            t2 = _t212_ticker(d, insts, por_curto)
+            if t2:
+                sh[t2] = sh.get(t2, 0.0) + w
+            else:
+                falta.append(f"{nm} ({tk})")
+        if not sh:
+            continue
+        if len(sh) > 50:
+            print(f"   {nome_p}: mais de 50 títulos ({len(sh)}): ficam os 50 maiores.")
+            sh = dict(sorted(sh.items(), key=lambda x: -x[1])[:50])
+        tot = sum(sh.values())
+        sh = {k: round(v / tot, 4) for k, v in sh.items()}
+        k0 = max(sh, key=sh.get)
+        sh[k0] = round(sh[k0] + 1 - sum(sh.values()), 4)   # soma exatamente 100%
+        pies.append((f"Compra-{nome_p}-{quando:%Y%m%d-%H:%M}", sh))
+    if not pies:
+        print("Nenhum título encontrado na Trading 212: nada foi enviado.")
+        return
+    txt_c = "\n\n".join(f"{n}:\n" + "\n".join(f"  {k}  {v:.1%}" for k, v in sorted(sh.items(), key=lambda x: -x[1])[:25])
+                         + (f"\n  … e mais {len(sh) - 25}" if len(sh) > 25 else "") for n, sh in pies)
+    if falta:
+        txt_c += "\n\nNão encontrados na Trading 212 (ficam de fora): " + ", ".join(falta[:15])
+    print(txt_c)
+    try:
+        from tkinter import Tk, messagebox
+        w = Tk()
+        w.withdraw()
+        w.attributes("-topmost", True)
+        ok = messagebox.askyesno("Enviar PIE para a Trading 212", "Criar estas pies na Trading 212 (conta real)?\n\n"
+                                 + txt_c[:2500] + "\n\nSó cria as pies: não compra nada.", parent=w)
+        w.destroy()
+    except Exception:
+        ok = False
+        print("Não consegui mostrar a janela de confirmação: nada foi enviado.")
+    if not ok:
+        print("Cancelado: nada foi enviado.")
+        return
+    for i_, (nome_p, sh) in enumerate(pies):
+        if i_:
+            time.sleep(6)                          # a Trading 212 limita os pedidos às pies
+        res = _t212("POST", "/equity/pies", {"name": nome_p[:50], "instrumentShares": sh, "dividendCashAction": "REINVEST",
+                                             "icon": "Home"})
+        print(f"Pie criada na Trading 212: {nome_p} ({len(sh)} títulos)" +
+              (f" · id {res.get('settings', {}).get('id')}" if isinstance(res, dict) else ""))
+    if falta:
+        print("Atenção: ficaram de fora (não encontrados na Trading 212): " + ", ".join(falta))
+    print("Abre a app da Trading 212 para pôr dinheiro nas pies e comprar.")
 
 
 def apag_mao(recarregar=False):
@@ -9655,6 +9855,10 @@ def main():
         reordenar_folhas((2,) if etf_c else (1,))
     elif "://comprent" in arg:               # folha Comp Rent Títulos: ▶ CALCULAR
         calcular_comp_rent()
+    elif "://pie" in arg:                    # V304: folha Compra: 📤 ENVIAR PIE (Trading 212)
+        enviar_pie()
+    elif "://acoesetf" in arg:               # V304: folha ETFs: ➕ AÇÕES DOS ETFs QUE FALTAM
+        acrescentar_acoes_dos_etfs()
     elif "://compra" in arg:                 # folha Compra: ▶ CALCULAR COMPRA
         calcular_compra()
     elif "simular" in arg:                   # folha Simulador: ▶ SIMULAR (calcula à parte)
@@ -9834,6 +10038,9 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         if servidor is not None and servidor.get("_sel"):
             esc_a, esc_e = servidor["_sel"]
         per = {1: False, 2: False}                  # V249: atualização extensiva periódica (os outros: só preços)
+        if FORCAR_SO_A is not None and so == "acoes":   # V304: só as ações dos ETFs que faltavam
+            esc_a = set(FORCAR_SO_A)
+            per[1] = True
         dias_ext = 0 if forcar else int(PESOS.get("ext_dias", 2) or 0)
         if servidor is None and dias_ext > 0:
             for idx, nome_ in ((1, "Ações"), (2, "ETFs")):
@@ -9856,7 +10063,8 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             fa, fe = _acr_em_falta(acrescentados, ant, so, fa, fe)
         dos_etfs = [tuple(x) for x in _ler_json(FICH_ACOES_ETF, [])]       # ações acrescentadas pelas composições
         if univ and dos_etfs:                    # ações dos ETFs que apagou da folha: não voltam a ser acrescentadas
-            apag = [x for x in dos_etfs if x[0] not in univ and x[2].upper() not in univ]
+            apag = [x for x in dos_etfs if x[0] not in univ and x[2].upper() not in univ
+                    and x[2].upper() not in (FORCAR_SO_A or ())]          # V304: as que se acabam de acrescentar
             if apag:
                 dos_etfs = [x for x in dos_etfs if x not in apag]
                 _gravar_json(FICH_ACOES_ETF, [list(x) for x in dos_etfs])
@@ -10627,6 +10835,8 @@ def folha_compra(wb):
         ws[c_].font = Font(italic=True, size=9, color="808080")
     botao(ws, "K4", "▶ CALCULAR COMPRA", "painelacoes://compra", "548235", "375623", 14)
     ws.merge_cells("K4:M5")
+    botao(ws, "O4", "📤 ENVIAR PIE (Trading 212)", "painelacoes://pie", "7030A0", "4B1F6F", 11)   # V304
+    ws.merge_cells("O4:P5")
     ws["K7"] = ("Nota Global (Negócio/Preço + Ganhos, pesos na folha Ponderações): cores ≥ verde-escuro da Ponderações (E78/E79, 4 por omissão) · ≥ 3,5 "
                 "verde · ≥ 3 verde claro · ≥ 2,25 laranja · ≥ 1,5 amarelo · abaixo, vermelho")
     ws["K7"].font = Font(size=9, color="595959")
