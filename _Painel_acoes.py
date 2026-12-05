@@ -799,7 +799,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V309", "05/12/2026"
+VERSAO, DATA_VERSAO = "V311", "05/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -5792,6 +5792,9 @@ def _t212_instrumentos():
     return l_
 
 
+_T212_NOMES = {}
+
+
 def _t212_ticker(d, insts, por_curto):
     """Ticker da Trading 212 de um título do painel: pelo código + moeda; senão pelo código (se for único); senão
     pelo nome."""
@@ -5807,7 +5810,9 @@ def _t212_ticker(d, insts, por_curto):
     if len(cands) == 1:
         return cands[0]["ticker"]
     nm = re.sub(r"[^a-z0-9]", "", txt(d.get("nome")).lower())[:14]
-    pn = [c for c in insts if nm and re.sub(r"[^a-z0-9]", "", txt(c.get("name")).lower()).startswith(nm)]
+    if _T212_NOMES.get("id") is not insts:         # V311: nomes normalizados uma só vez
+        _T212_NOMES.update(id=insts, l=[(re.sub(r"[^a-z0-9]", "", txt(c.get("name")).lower()), c) for c in insts])
+    pn = [c for n_, c in _T212_NOMES["l"] if nm and n_.startswith(nm)]
     if len(pn) == 1:
         return pn[0]["ticker"]
     return None
@@ -5820,8 +5825,15 @@ def enviar_pie():
     ex = Excel(FICHEIRO)
     ult = get_column_letter(len(CMP_CAB))
     r = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"A{CMP_L0}:{ult}{CMP_L0 + CMP_MAX - 1}"}])[0]
-    idx = {c: i for i, c in enumerate("ABCDEFGHIJKLMNOPQRSTU")}
+    idx = {get_column_letter(i + 1): i for i in range(len(CMP_CAB))}
     grupos = {"Ação": [], "ETF": []}
+    try:
+        cab_t2 = txt(ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{CT2}{CMP_L0 - 1}"}])[0][0][0])
+    except Exception:
+        cab_t2 = ""
+    if cab_t2 != CMP_T212_CAB:
+        raise SystemExit("A folha Compra é de outra versão do script: carrega primeiro em ▶ ATUALIZAR e depois em "
+                         "▶ CALCULAR COMPRA.")
     for lin in r or []:
         lin = list(lin) + [None] * (len(CMP_CAB) - len(lin))
         tk, tp, w = txt(lin[idx[CTK]]).upper(), txt(lin[idx[CTP]]), _num_ou(lin[idx[CPS]])
@@ -5830,20 +5842,70 @@ def enviar_pie():
         if txt(lin[idx[CQ]]).lower() == "x" or txt(lin[idx[CND]]).lower() == "x":
             continue
         grupos[tp].append((tk, txt(lin[idx[CT]]), float(w)))
-    if not any(grupos.values()):
-        print("A folha Compra não tem títulos com valor: carrega primeiro em ▶ CALCULAR COMPRA.")
-        return
     lin_f = {}                                     # dados das folhas (código, moeda, nome) para encontrar na Trading 212
     ultima = get_column_letter(len(COLS))
     for i_, rr in enumerate(ex.ops([{"op": "ler", "folha": k, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for k in (1, 2)])):
         for d in linhas_por_cabecalho(rr, i_ + 1):
             d.setdefault("tipo", "ETF" if i_ == 1 else "Ação")
             lin_f[txt(d.get("ticker")).upper()] = d
+    _t212_chaves()                                 # pede a chave se ainda não houver
+    _t212_marcar_compra(ex, r, lin_f)              # V310: coluna F revista (não disponíveis na Trading 212)
+    if not any(grupos.values()):
+        print("A folha Compra não tem títulos com valor: carrega primeiro em ▶ CALCULAR COMPRA.")
+        return
     pies, falta = _t212_pies(grupos, lin_f)
     if not pies:
         print("Nenhum título encontrado na Trading 212: nada foi enviado.")
         return
     _t212_enviar(pies, falta, confirmar=True)
+
+
+def _t212_tem_chave():
+    """V310: há chave guardada (sem perguntar)."""
+    if T212_SRV.get("id") and T212_SRV.get("segredo"):
+        return True
+    g = _ler_json(FICH_T212, {}) or _ler_json(FICH_T212_ANT, {})
+    return bool(g.get("id") and g.get("segredo"))
+
+
+def _t212_nao_disp(lst):
+    """V310: [dados do título (ticker, codigo, moeda, nome, tipo)] -> conjunto dos tickers que não estão na Trading 212.
+    None se não houver chave / não se conseguir ler a lista."""
+    try:
+        insts = _t212_instrumentos()
+    except BaseException as e_:
+        print("   Trading 212: não consegui ler a lista de instrumentos:", e_)
+        return None
+    if not insts:
+        return None
+    por_curto = {}
+    for c in insts:
+        por_curto.setdefault(txt(c.get("shortName")).upper(), []).append(c)
+    return {txt(d.get("ticker")).upper() for d in lst if txt(d.get("ticker")) and not _t212_ticker(d, insts, por_curto)}
+
+
+def _t212_marcar_compra(ex, tab, lin_f):
+    """V310: escreve «Não disp. Trading 212» na coluna F da tabela da folha Compra (já aberta no Excel)."""
+    idx = {get_column_letter(i + 1): i for i in range(len(CMP_CAB))}
+    tks, lst = [], []
+    for lin in tab or []:
+        lin = list(lin) + [None] * (len(CMP_CAB) - len(lin))
+        tk, tp = txt(lin[idx[CTK]]).upper(), txt(lin[idx[CTP]])
+        tks.append(tk if tk and tp else "")
+        if tk and tp:
+            d = dict(lin_f.get(tk) or {"ticker": tk, "nome": txt(lin[idx[CT]]), "codigo": tk.split(".")[0],
+                                       "moeda": txt(lin[idx[CMO]])})
+            d["tipo"] = "ETF" if tp.startswith("ETF") else "Ação"
+            lst.append(d)
+    nd = _t212_nao_disp(lst)
+    if nd is None:
+        return None
+    vals = [[CMP_T212_NAO if t and t in nd else None] for t in tks] + [[None]] * (CMP_MAX - len(tks))
+    ex.ops([{"op": "escrever", "folha": FOLHA_COMPRA, "rng": f"{CT2}{CMP_L0}:{CT2}{CMP_L0 + CMP_MAX - 1}",
+             "valores": vals[:CMP_MAX]}], guardar=True)
+    if nd:
+        print(f"   Trading 212: {len(nd)} título(s) não disponível(is) (coluna F a vermelho).")
+    return nd
 
 
 def _t212_pies(grupos, lin_f):
@@ -7951,7 +8013,7 @@ function cartao(d){
   let h=`<div class="card${d.ds?' ds':''}"><div class="top"><div class="nota" style="background:${corR(d.rb)};color:#1c1e21;font-size:15px" title="Rentabilidade (%/ano; a que ordena e escolhe) · em baixo: Nota Global e Nota pelos Ganhos">${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%'}${GL!=null?pq('global',GL,corGL(GL,d.lf)):''}${G5!=null?pq('ganhos',G5,corG5(G5,d.lf)):''}</div>
   <div class="nm"><b>${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/quote/${encodeURIComponent(d.t)}/" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}</b><span>${esc(d.c)} · ${esc(d.t)}</span></div>
   <div class="px">${pr(d.p)} ${esc(d.m)}<span>sinal ${d.pt==null?'–':num(d.pt,d.pt%1?1:0)}</span></div></div>
-  ${(d.be!=null||(d.pr!=null&&d.pr>0))?`<span style="float:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:4px">${d.pr!=null&&d.pr>0?`<span class="dec" title="PER (preço / lucro dos últimos 12 meses)" style="background:${d.pr<=15?'#C6E5B3':d.pr>40?'#F8A5A6':d.pr>25?'#FCE4D6':'#eceff3'};color:#1c1e21">PE ${num(d.pr,d.pr>=100?0:1)}</span>`:''}${d.be!=null?`<span class="dec" title="Beta: volatilidade face ao S&amp;P 500" style="background:${d.be<0.8?'#C6E5B3':d.be>1.5?'#F8A5A6':d.be>1.2?'#FCE4D6':'#eceff3'};color:#1c1e21">β ${num(d.be,2)}</span>`:''}</span>`:''}<span class="dec" title="✔ cumpre os critérios da folha Critérios" style="background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'};font-weight:700">${d.ok?'✔ critérios':'✘ critérios'}</span>${d.pj!=null?` <span class="dec" title="Preço / valor justo (ETFs: das suas ações ou pela tendência de 5 anos)" style="background:${d.pj<=1?'#C6EFCE':'#FCE4D6'};color:#1c1e21">preço/justo ${num(d.pj*100,0)}%</span>`:''} <span class="dec" style="background:${corDec};${dc.includes(': esperar')?'color:#7030A0;font-weight:700':''}">${esc(dc)}</span>${d.gn!=null?` <span class="dec" style="background:#eceff3" title="Rentabilidade anual da base da nota pelos ganhos (sem os fatores preço e volatilidade)">ganhos <small>${d.gn>=0?'+':''}${num(d.gn*100,1)}%/ano</small></span>`:''}${d.np!=null?` <span class="dec" style="background:${d.nc||'#eceff3'};color:${/muito/.test(d.nr||'')?'#fff':'#1c1e21'}">${num(d.np,2)} ${esc(d.nr||'')}</span>`:''}${d.qn!=null?`<div class="pos"><div>Nº${d.br?' · '+d.br:''}<b>${num(d.qn,2)}</b></div><div>Preço médio<b>${d.pc!=null?pr(d.pc):'–'}</b></div>
+  ${(d.be!=null||(d.pr!=null&&d.pr>0))?`<span style="float:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:4px">${d.pr!=null&&d.pr>0?`<span class="dec" title="PER (preço / lucro dos últimos 12 meses)" style="background:${d.pr<=15?'#C6E5B3':d.pr>40?'#F8A5A6':d.pr>25?'#FCE4D6':'#eceff3'};color:#1c1e21">PE ${num(d.pr,d.pr>=100?0:1)}</span>`:''}${d.be!=null?`<span class="dec" title="Beta: volatilidade face ao S&amp;P 500" style="background:${d.be<0.8?'#C6E5B3':d.be>1.5?'#F8A5A6':d.be>1.2?'#FCE4D6':'#eceff3'};color:#1c1e21">β ${num(d.be,2)}</span>`:''}</span>`:''}<span class="dec" title="✔ cumpre os critérios da folha Critérios" style="background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'};font-weight:700">${d.ok?'✔ critérios':'✘ critérios'}</span>${d.pj!=null?` <span class="dec" title="Preço / valor justo (ETFs: das suas ações ou pela tendência de 5 anos)" style="background:${d.pj<=1?'#C6EFCE':'#FCE4D6'};color:#1c1e21">preço/justo ${num(d.pj*100,0)}%</span>`:''}${d.t2?` <span class="dec" title="Não está na lista de instrumentos da Trading 212" style="background:#FCE4D6;color:#C00000;font-weight:700">Não disp. Trading 212</span>`:''} <span class="dec" style="background:${corDec};${dc.includes(': esperar')?'color:#7030A0;font-weight:700':''}">${esc(dc)}</span>${d.gn!=null?` <span class="dec" style="background:#eceff3" title="Rentabilidade anual da base da nota pelos ganhos (sem os fatores preço e volatilidade)">ganhos <small>${d.gn>=0?'+':''}${num(d.gn*100,1)}%/ano</small></span>`:''}${d.np!=null?` <span class="dec" style="background:${d.nc||'#eceff3'};color:${/muito/.test(d.nr||'')?'#fff':'#1c1e21'}">${num(d.np,2)} ${esc(d.nr||'')}</span>`:''}${d.qn!=null?`<div class="pos"><div>Nº${d.br?' · '+d.br:''}<b>${num(d.qn,2)}</b></div><div>Preço médio<b>${d.pc!=null?pr(d.pc):'–'}</b></div>
   <div>Valor total<b>${d.vd!=null?eur(d.vd):'–'}${d.lpp!=null?` <span style="color:${d.lpp>=0?'#1e8e3e':'#d93025'}">(${pct2(d.lpp)})</span>`:''}</b></div>
   <div>Lucro / prejuízo<b>${d.le!=null?`<span style="color:${d.le>=0?'#1e8e3e':'#d93025'}">${d.le>=0?'+':'−'}${eur(Math.abs(d.le))}</span>`:'–'}</b></div></div>`:''}
   <div class="lv"><div class="rt">Compra</div><div>Preço compra (Limite)<b>${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
@@ -8073,7 +8135,7 @@ function calcCompra(){
       const f=fora(d),w=wd(d),v=w*val,pe=d.p!=null&&d.fx!=null?d.p*d.fx:null,na=pe&&v>0?v/pe:null;
       return `<div class="card cmp${f?' fora':''}"><div class="top"><div class="nota" style="background:${corR(d.rb)};font-size:15px" title="Rentabilidade (%/ano; a que ordena e dá os montantes)">${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%'}<small style="display:block;font-size:9.5px;font-weight:700;margin-top:2px;border-radius:4px;background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'}">${d.ok?'✔ critérios':'✘ critérios'}</small>${d.pj!=null?`<small style="display:block;font-size:9.5px;margin-top:1px;border-radius:4px;background:${d.pj<=1?'#C6EFCE':'#FCE4D6'}">preço/justo ${num(d.pj*100,0)}%</small>`:''}</div>
       <div class="nm"><b>${d.forc?'📌 ':''}${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}${d.forc?` <small style="font-weight:400;color:var(--mu)">(forçada${d.fixo!=null?' '+num(d.fixo*100,0)+'%':''})</small>`:''}</b><span>${esc(d.c)} · ${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:inherit">${esc(d.t)} 📈</a>`:''}</span></div>
-      <div class="px">${eur(v)}<span>${num(w*100,1)}% ${semP?'do total':'do grupo'}</span></div></div>
+      <div class="px">${eur(v)}<span>${num(w*100,1)}% ${semP?'do total':'do grupo'}</span>${d.t2?`<span style="display:block;margin-top:2px;padding:1px 5px;border-radius:4px;background:#FCE4D6;color:#C00000;font-size:10.5px;font-weight:700">Não disp. Trading 212</span>`:''}</div></div>
       <span class="dec" style="background:${corDecF(d)};${dc_(d)}">${esc(d.dc)}${d.dc0?` <small style="font-weight:400">(no painel: ${esc(d.dc0)})</small>`:''}</span>
       <div class="lv3"><div>Preço de Mercado<b class="pm${(d.dc||'').includes(': esperar')?'':' big'}">${pr(d.p)} ${esc(d.m)}</b></div><div>Preço compra (Limite)<b class="cmx${(d.dc||'').includes(': esperar')?' big esp':''}">${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
       <div>Nº de ações<b>${na==null?'–':num(na,2)}</b></div></div>
@@ -8755,9 +8817,22 @@ def pagina_html(linhas, etfs, texto):
     def num(v):
         return float(v) if isinstance(v, (int, float)) and v == v else None
 
+    nd_t2 = set()                                  # V311: não disponíveis na Trading 212 (só com a chave)
+    if _t212_tem_chave():
+        try:
+            lst_t2 = []
+            for i_, l_ in enumerate((linhas, etfs)):
+                for d in l_:
+                    d2 = dict(d)
+                    d2["tipo"] = "ETF" if i_ == 1 else "Ação"
+                    lst_t2.append(d2)
+            nd_t2 = _t212_nao_disp(lst_t2) or set()
+        except BaseException as e_:
+            print("   Trading 212 (app):", e_)
+
     def item(d):
         rentab_calc(d)                             # V302: Rentabilidade, critérios e preço / valor justo
-        return {"rb": num(d.get("rentab")), "ok": 1 if txt(d.get("entra")).startswith("✔") else 0,
+        return {"rb": num(d.get("rentab")), "t2": 1 if txt(d.get("ticker")).upper() in nd_t2 else 0, "ok": 1 if txt(d.get("entra")).startswith("✔") else 0,
                 "pj": num(d.get("preco_justo")), "m6": num(d.get("mom6")), "vo": num(d.get("vol1a")),
                 "dt": 1 if txt(d.get("ticker")).startswith(".") else 0,
                 "n": txt(d.get("nome")), "c": txt(d.get("codigo")), "t": txt(d.get("ticker")), "m": txt(d.get("moeda")),
@@ -10796,12 +10871,15 @@ CMP_NFIX = 5                    # V163: títulos fixos por grupo (ticker + % do 
 CMP_FIX_L = 13                  # 1.ª linha dos fixos (ações: C nome, D ticker, E %; ETFs: G nome, H ticker, I %)
 CMP_FIX_TK = "Ticker (automático)"   # V164: o nome escolhe-se numa lista; o ticker vem sozinho
 CMP_MAX = 600                   # V258: eram 150
-CMP_CAB = ("Não quero (x)", "Não disponível (x)", "Título", "Ticker", "Tipo", "Rentabilidade (%/ano)", "Decisão", "Preço de Mercado",
+CMP_T212_CAB = "Trading 212"    # V310: coluna F (revista em cada ▶ CALCULAR COMPRA / 📤 ENVIAR PIES)
+CMP_T212_NAO = "Não disp. Trading 212"
+CMP_CAB = ("Não quero (x)", "Não disponível (x)", "Título", "Ticker", "Tipo", CMP_T212_CAB, "Rentabilidade (%/ano)", "Decisão", "Preço de Mercado",
            "Compra máxima (ordem limite)", "Compra máxima / atual (%)", "Peso no grupo (%)", "Valor a investir (€)",
            "Nº de ações (aprox.)", "Tenho", "Câmbio para €", "Moeda", "Escala", "Visível", "Fixo", "Fixo: % do grupo",
            "Preço / valor justo (%)")   # V302
 # colunas da tabela (letras)
-CQ, CND, CT, CTK, CTP, CNT, CDC, CPR, CMX, CMXP, CPS, CVL, CNA, CTEM, CFX, CMO, CESC, CVIS, CFIX, CFIXP, CPJ = "ABCDEFGHIJKLMNOPQRSTU"
+CQ, CND, CT, CTK, CTP, CT2, CNT, CDC, CPR, CMX, CMXP, CPS, CVL, CNA, CTEM, CFX, CMO, CESC, CVIS, CFIX, CFIXP, CPJ = \
+    "ABCDEFGHIJKLMNOPQRSTUV"   # V310: F = Trading 212
 
 
 def _nota_txt_formula(cel, lims=None):
@@ -10994,9 +11072,15 @@ def folha_compra(wb):
         for col in (CQ, CND, CTEM):
             ws[f"{col}{r}"].alignment = Alignment(horizontal="center")
         _cmp_fontes(ws, r, None)                                  # V235: por omissão 11 sem negrito
-    for col, w in zip("ABCDEFGHIJKLMN", (5, 8, 34, 11, 7, 8, 30, 12, 12, 10, 9, 13, 10, 7)):
+    for col, w in zip("ABCDEFGHIJKLMNO", (5, 8, 34, 11, 7, 12, 8, 30, 12, 12, 10, 9, 13, 10, 7)):
         ws.column_dimensions[col].width = w
+    for r in range(CMP_L0, CMP_L0 + CMP_MAX):      # V310: Trading 212
+        ws[f"{CT2}{r}"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws[f"{CT2}{r}"].font = Font(size=9, color="C00000")
     ws.column_dimensions[CPJ].width = 11                     # V302: preço / valor justo (ETFs: das suas ações)
+    from openpyxl.formatting.rule import FormulaRule as FRt2_
+    ws.conditional_formatting.add(f"{CT2}{CMP_L0}:{CT2}{CMP_L0 + CMP_MAX - 1}", FRt2_(     # V310: vermelho claro
+        formula=[f'{CT2}{CMP_L0}="{CMP_T212_NAO}"'], fill=PatternFill("solid", bgColor="FCE4D6"), stopIfTrue=True))
     from openpyxl.formatting.rule import FormulaRule as FRpj_
     for cond_, cor_ in (("<=1", "C6EFCE"), (">1", "FCE4D6")):
         ws.conditional_formatting.add(f"{CPJ}{CMP_L0}:{CPJ}{CMP_L0 + CMP_MAX - 1}", FRpj_(
@@ -11061,7 +11145,7 @@ def folha_compra(wb):
             formula=[f'LEFT({dcl},{len(txt_)})="{txt_}"'], fill=PatternFill("solid", bgColor=cor), font=Font(bold=b_),
             stopIfTrue=True))
     gj = _ler_json(FICH_COMPRA, {})
-    res = (gj.get("linhas2") or []) if gj.get("l0") == CMP_L0 and gj.get("cv") == 2 else []   # V223: cv 2 = fixos corrigidos     # V163: resultados de antes (outra linha) não
+    res = (gj.get("linhas2") or []) if gj.get("l0") == CMP_L0 and gj.get("cv") == 3 else []   # V223: cv 2 = fixos corrigidos     # V163: resultados de antes (outra linha) não
     for i, lin in enumerate(res[:CMP_MAX]):
         for j, v in enumerate(_link_linha(lin, 2, 3, CTK, CMP_L0 + i), 1):
             c_ = ws.cell(CMP_L0 + i, j, v)
@@ -11074,9 +11158,9 @@ def folha_compra(wb):
 def _cmp_esp(lin):
     """V235: True se a linha da Compra é «esperar», False se é compra, None se não é título."""
     lin = list(lin or [])
-    if len(lin) < 7 or not txt(lin[3]) or not isinstance(lin[7] if len(lin) > 7 else None, (int, float)):
-        return None
-    return ": esperar" in txt(lin[6])
+    if len(lin) < 8 or not txt(lin[3]) or not isinstance(lin[8] if len(lin) > 8 else None, (int, float)):
+        return None                                # V310: + coluna F (Trading 212)
+    return ": esperar" in txt(lin[7])
 
 
 def _cmp_fontes(ws, r, esp):
@@ -11155,7 +11239,11 @@ def calcular_compra():
         cab_p = txt(ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"F{CMP_FIX_L - 1}"}])[0][0][0])
     except Exception:
         cab_p = ""
-    if cab_t != CMP_CAB[0] or cab_p != "% do grupo":   # V166/V167: folha Compra de outra versão
+    try:
+        cab_t2 = txt(ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{CT2}{CMP_L0 - 1}"}])[0][0][0])
+    except Exception:
+        cab_t2 = ""
+    if cab_t != CMP_CAB[0] or cab_p != "% do grupo" or cab_t2 != CMP_T212_CAB:   # V166/V167/V310: outra versão
         raise SystemExit("A folha Compra é de outra versão do script: carrega primeiro em ▶ ATUALIZAR e depois em "
                          "▶ CALCULAR COMPRA (as tuas escolhas ficam guardadas).")
     if cab_fx in ("Ticker", CMP_FIX_TK):          # V163: ticker escrito; V164: nome escolhido na lista (C/G)
@@ -11399,7 +11487,22 @@ def calcular_compra():
         linhas.append([""] * len(CMP_CAB))
     for a in avisos:
         linhas.append(["", "", a] + [""] * (len(CMP_CAB) - 3))
-    _gravar_json(FICH_COMPRA, {**p, "excluir": sorted(excluir), "indisp": sorted(indisp), "linhas2": linhas[:CMP_MAX], "cv": 2,
+    nd_ = None                                    # V310: coluna F = Trading 212 (só com a chave guardada)
+    if _t212_tem_chave():
+        lst_ = []
+        for lin in linhas:
+            if len(lin) > 4 and txt(lin[3]) and txt(lin[4]):
+                d_ = dict(next((x for x in todos_cmp[0] + todos_cmp[1] if txt(x.get("ticker")).upper() == txt(lin[3]).upper()),
+                               None) or {"ticker": txt(lin[3]), "nome": txt(lin[2]), "codigo": txt(lin[3]).split(".")[0]})
+                d_["tipo"] = "ETF" if txt(lin[4]).startswith("ETF") else "Ação"
+                lst_.append(d_)
+        nd_ = _t212_nao_disp(lst_)
+    for i_, lin in enumerate(linhas):
+        v_ = CMP_T212_NAO if nd_ and len(lin) > 4 and txt(lin[3]) and txt(lin[4]) and txt(lin[3]).upper() in nd_ else ""
+        linhas[i_] = (list(lin[:5]) + [v_] + list(lin[5:]))[:len(CMP_CAB)]
+    if nd_:
+        print(f"   Trading 212: {len(nd_)} título(s) não disponível(is) (coluna F a vermelho).")
+    _gravar_json(FICH_COMPRA, {**p, "excluir": sorted(excluir), "indisp": sorted(indisp), "linhas2": linhas[:CMP_MAX], "cv": 3,
                                "l0": CMP_L0, "ts": int(time.time() * 1000)})          # a app usa as escolhas mais recentes
     vazio = [[None] * len(CMP_CAB) for _ in range(CMP_MAX)]
     for i, lin in enumerate(linhas[:CMP_MAX]):
