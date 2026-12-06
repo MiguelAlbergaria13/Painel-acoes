@@ -418,7 +418,7 @@ COLS = _cols + [("moeda_alt", "Moeda alternativa", 6, "txt", "ind"),
                 ("desat", "Não atualizado na última atualização parcial (1)", 5, "geral", "ind"),
                 ("dt_ext", "Atualização extensiva dos dados (data; apagar = atualizar no próximo ▶ ATUALIZAR)", 11, "txt", "ind"),
                 ("dt_res", "Próximos resultados (data)", 11, "txt", "ind")]          # V249
-OCULTAS = ("pj_tend", "moeda_alt", "fx_alt", "desat", "lp10", "lp5", "val3", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "vol1a", "rec_media", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
+OCULTAS = ("vis", "pj_tend", "moeda_alt", "fx_alt", "desat", "lp10", "lp5", "val3", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "vol1a", "rec_media", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
            "compra", "compra_alt", "compra_pct")     # compra razoável (trigger): já não se usa; fica só a compra máxima   # corr: corretora (escondida por agora; os valores ficam)
 # larguras mais estreitas e letra 9 em algumas colunas
 _LARG = {"decisao": 30, "preco_hora": 10, "pont": 7, "etf_acoes": 7, "etf_desc": 24, "etf_comp": 30, "qual": 6, "saude_n": 6,
@@ -479,7 +479,8 @@ COLS = [c for c in COLS[:_i] if c[0] != "nota_geral"] + [_nglob, _dec] + G_COLS 
 # V276 (nova abordagem): Rentabilidade (ordena) + «cumpre os mínimos» + as subidas e o fator de tendência à vista
 R_COLS = [("rentab", "Rentabilidade (%/ano: média dos rendimentos mensais ponderada pela meia-vida; ordena)", 12, "pct", "rent"),
           ("entra", "Cumpre os critérios (folha Critérios)", 7, "txt", "rent"),
-          ("vis", "À vista (filtro da ordenação: sim)", 5, "txt", "rent")]                     # V283
+          ("vis", "À vista (filtro da ordenação: sim)", 5, "txt", "rent"),                     # V283 (V325: escondida)
+          ("falha", "Critérios que falham (nº da linha na folha Critérios)", 24, "txt", "rent")]   # V325
 _mov = ["mom6", "val1", "val5", "val10", "val_sempre", "fator_tend"]   # V278: e os 6 meses
 _movc = [next(c for c in COLS if c[0] == k_) for k_ in _mov]
 _movc = [(k_, h_, 11 if f_ == "pct" else 9, f_, "rent") for k_, h_, w_, f_, g_ in _movc]   # V276: cabem +100%
@@ -799,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V324", "05/12/2026"
+VERSAO, DATA_VERSAO = "V325", "06/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1812,6 +1813,14 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
             wb.move_sheet(nome, offset=len(wb.sheetnames) - 1 - wb.sheetnames.index(nome))
     frente = [n_ for n_ in (FOLHA_A2, FOLHA_E2) if n_ in wb.sheetnames]
     wb._sheets = [wb[n_] for n_ in frente] + [w_ for w_ in wb._sheets if w_.title not in frente]
+    try:                                           # V325: … Carteira, Simulador, Proc ações, Proc ETFs, Comp Rent Títulos …
+        seq_ = [n_ for n_ in (FOLHA_SIM, NOME_PROC[FOLHA_PROC], NOME_PROC[FOLHA_PROC_ETF], FOLHA_CRT) if n_ in wb.sheetnames]
+        if seq_ and "Carteira" in wb.sheetnames:
+            resto_ = [w_ for w_ in wb._sheets if w_.title not in seq_]
+            k_ = [w_.title for w_ in resto_].index("Carteira") + 1
+            wb._sheets = resto_[:k_] + [wb[n_] for n_ in seq_] + resto_[k_:]
+    except Exception as e_:
+        print("   aviso: ordem das folhas:", e_)
     wb.active = 0
     for ws in wb.worksheets:
         marcar_versao(ws)
@@ -1983,7 +1992,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws.merge_cells("A2:D2")
     botao(ws, "A2", "▶ ATUALIZAR TUDO", f"{PROTOCOLO}://atualizar/tudo", "1F3B57", "0F2236", 11)
     ws.row_dimensions[2].height = 24
-    ws.merge_cells("R2:S2")                       # V302/V303: longe do ↕ ORDENAR
+    ws.merge_cells("R2:T2")                       # V302/V303: longe do ↕ ORDENAR (V325: + uma coluna)
     botao(ws, "R2", "✖ APAGAR MARCADOS (x col. A)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
     if not ranking:                               # V304: folha ETFs
         ws.merge_cells("W2:Y2")
@@ -2342,7 +2351,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     # colunas sem uso nesta folha: na Ações, as dos ETFs; na ETFs, as que nenhum ETF preenche
     for j, (k, *_) in enumerate(COLS, start=1):
         vazia = all(not txt(d.get(k)) for d in linhas)
-        if k in OCULTAS or (ranking and k in SO_ETF) or (not ranking and vazia and k not in ("sel", "ncomp", "det", "corr", "nome", "ticker", "preco", "qtd", "pcompra",
+        if k in OCULTAS or (ranking and k in SO_ETF) or (not ranking and vazia and k not in ("sel", "ncomp", "det", "corr", "nome", "ticker", "preco", "qtd", "pcompra", "falha",
                                                                                     "valor_eur", "lp_eur", "lp_pct")):
             ws.column_dimensions[let(j)].hidden = True
     ws.freeze_panes = None                         # V190: sem painéis fixos
@@ -2357,7 +2366,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
                 ws.cell(L0 + 1 + linhas.index(d_), COL["vis"]).value = None
                 ws.row_dimensions[L0 + 1 + linhas.index(d_)].hidden = True   # V303: o filtro «À vista» já aplicado
         ws.auto_filter.add_filter_column(COL["vis"] - 1, ["sim"])
-        for k_, w_ in (("rentab", 11), ("entra", 9), ("vis", 5), ("mom6", 10), ("val1", 10), ("val5", 10), ("val10", 10), ("val_sempre", 10),
+        for k_, w_ in (("rentab", 11), ("entra", 9), ("vis", 5), ("falha", 24), ("mom6", 10), ("val1", 10), ("val5", 10), ("val10", 10), ("val_sempre", 10),
                        ("fator_tend", 8)):           # V277: cabem percentagens acima de 100%
             ws.column_dimensions[let(COL[k_])].width = w_
         from openpyxl.formatting.rule import ColorScaleRule as _CSR
@@ -11050,7 +11059,7 @@ def folha_compra(wb):
         ws[f"H{r_}"].fill, ws[f"H{r_}"].border, ws[f"H{r_}"].number_format = amarelo, borda, "0"
         ws[f"H{r_}"].font, ws[f"H{r_}"].alignment = Font(bold=True, size=12), Alignment(horizontal="center")
     ws["G6"] = CMP_ROD_TXT                                                  # V275
-    ws["G6"].font, ws["G6"].alignment = Font(bold=True, size=9), Alignment(horizontal="right", wrap_text=True)
+    ws["G6"].font, ws["G6"].alignment = Font(bold=True, size=9), Alignment(horizontal="right", wrap_text=False)   # V325
     ws["H6"] = p.get("rodar") or None
     ws["H6"].fill, ws["H6"].border = amarelo, borda
     ws["H6"].font, ws["H6"].alignment = Font(bold=True, size=12), Alignment(horizontal="center")
@@ -14231,6 +14240,10 @@ PAR_LINHAS = [("m6", "mom6", "Subida em 6 meses: mínimo (%)", True),           
               ("vx", "vol1a", "Volatilidade do último ano: MÁXIMO (%)", True),          # V279: máximo
               ("bx", "beta", "Beta: MÁXIMO (1 = oscila como o mercado)", False)]       # V280: máximo
 PAR_MAX = {"vx", "bx", "pj"}
+PAR_CURTO = {"m6": "Sub 6 meses", "m1": "Sub 1 ano", "m5": "Sub méd 5 anos", "m10": "Sub méd 10 anos",   # V325
+             "ms": "Sub méd sempre", "mt": "Fator tend.", "mp": "Nível preço", "pj": "Preço/justo",
+             "mh": "Nota Neg./Preço", "mn": "Qualidade", "mq": "Saúde Finan.", "mg": "Nota Global", "mr": "Rentab.",
+             "vx": "Volatilidade", "bx": "Beta"}
 PAR_CAMPO_E = {}                                      # V282: (campo diferente nos ETFs, se for preciso)                                      # V279: critérios que são máximos (o valor tem de ser ≤)
 PAR_PADRAO = {   # V302: por defeito = os critérios do Miguel em 04/12/2026
     "a": {"m6": -0.15, "m1": 0.10, "m5": 0.10, "m10": 0.10, "ms": 0.10, "mt": 0.8, "mp": 3, "pj": 0.95, "mh": 3, "mn": None,
@@ -14291,14 +14304,17 @@ def rentab_calc(d):
         d["preco_justo"] = None
     t = "e" if txt(d.get("tipo")) == "ETF" else "a"
     ok = b is not None
-    for k, campo, _, _ in PAR_LINHAS:
+    falhas = [] if ok else ["sem Rentabilidade"]
+    for i_, (k, campo, _, _) in enumerate(PAR_LINHAS):
         if t == "e":
             campo = PAR_CAMPO_E.get(k, campo)
         mn, v = PAR[t].get(k), num(campo)
         if k == "mr":
             v = b
-        if ok and mn is not None and v is not None and ((v > mn + 1e-12) if k in PAR_MAX else (v < mn - 1e-12)):
+        if mn is not None and v is not None and ((v > mn + 1e-12) if k in PAR_MAX else (v < mn - 1e-12)):
             ok = False
+            falhas.append(f"{5 + i_}. {PAR_CURTO.get(k, k)}")   # V325: nº da linha na folha Critérios
+    d["falha"] = " | ".join(falhas) or None
     tenho = e_detido(d.get("det"))
     d["entra"] = ("✔" if ok else "✘") + (" (tenho)" if tenho else "")   # V283: ✔/✘, e «(tenho)» nos meus
     d["vis"] = vis_calc(d)
