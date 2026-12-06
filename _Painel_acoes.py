@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V329", "06/12/2026"
+VERSAO, DATA_VERSAO = "V330", "06/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -15250,49 +15250,69 @@ def g_notas_datas(grupo, todos_nm, etf_, dias, pre=None, campo="g_n5"):
 
 
 def _sim_notas_painel_g(P, tipos, dias, sec, niveis, etf_hold, metricas=None):
-    """V258: _sim_notas_painel com as datas passadas guardadas (por títulos e ponderações): só as datas novas."""
+    """V258: _sim_notas_painel com as datas passadas guardadas.
+    V330: guardadas por DIA e por TÍTULO: primeiro vê o que já está no ficheiro de dados (Auxiliar) e só calcula os
+    pares dia × título que faltam (um título novo, ou um ETF cuja composição mudou, não obriga a refazer os outros)."""
     import pandas as pd
     cache = _sim_cache()
-    chave = _sim_chave("n", sorted(P.columns), {t: tipos.get(t) for t in P.columns}, PESOS, etf_hold,
-                       sorted((sec or {}).keys()) if isinstance(sec, dict) else None)
+    chave = _sim_chave("n2", PESOS, SIM_MET)
     C = cache["k"].setdefault(chave, {})
     C["_usado"] = datetime.now().isoformat()
     hoje = pd.Timestamp(datetime.now().date())
-    dias_ = [d for d in dias if d in P.index]
-    faltam = [d for d in dias_ if not (pd.Timestamp(d) < hoje and "m14" in (C.get(pd.Timestamp(d).date().isoformat()) or {}))]
-    if len(faltam) < len(dias_):
-        print(f"   ({len(dias_) - len(faltam)} datas com as notas guardadas; {len(faltam)} calculadas)")
-    novo = None
-    niv_ = pd.DataFrame(index=pd.DatetimeIndex(faltam), columns=niveis.columns, dtype=float) if niveis is not None else None
-    if faltam:
+    hold = etf_hold or {}
+    sig = {t: _sim_chave("s", tipos.get(t), bool(isinstance(sec, dict) and t in sec),
+                         hold.get(t) if tipos.get(t) == "ETF" else None) for t in P.columns}
+    dias_ = sorted({d for d in dias if d in P.index})
+    falta = {}
+    for d in dias_:
+        g_ = (C.get(pd.Timestamp(d).date().isoformat()) or {}) if pd.Timestamp(d) < hoje else {}
+        m_ = [t for t in P.columns if (g_.get(t) or {}).get("s") != sig[t]]
+        if m_:
+            falta[d] = m_
+    n_par = sum(len(v) for v in falta.values())
+    print(f"   notas por dia e título: {len(dias_) * len(P.columns) - n_par} já guardadas, {n_par} a calcular")
+    if falta:
+        precisa = set()
+        for m_ in falta.values():
+            precisa.update(m_)
+        for t in list(precisa):                       # um ETF precisa das notas das ações que tem
+            if tipos.get(t) == "ETF":
+                h_ = hold.get(t)
+                for a_ in (h_.keys() if isinstance(h_, dict) else (x[0] if isinstance(x, (list, tuple)) else x
+                                                                     for x in (h_ or []))):
+                    if a_ in P.columns:
+                        precisa.add(a_)
+        cols = [c for c in P.columns if c in precisa]
+        dias_f = sorted(falta)
+        niv_ = pd.DataFrame(index=pd.DatetimeIndex(dias_f), columns=cols, dtype=float) if niveis is not None else None
         met_ = {}
-        novo = _sim_notas_painel(P, tipos, faltam, sec, niv_, None, etf_hold, met_)
-        for d in faltam:
+        novo = _sim_notas_painel(P[cols], tipos, dias_f, sec, niv_, None, etf_hold, met_)
+        for d in dias_f:
+            k_ = pd.Timestamp(d).date().isoformat()
+            g_ = dict(C.get(k_) or {}) if pd.Timestamp(d) < hoje else {}
+            for t in cols:
+                v_ = novo.at[d, t] if (d in novo.index and t in novo.columns) else None
+                vv_ = niv_.at[d, t] if (niv_ is not None and d in niv_.index) else None
+                g_[t] = {"s": sig[t], "n": None if v_ is None or pd.isna(v_) else float(v_),
+                         "v": None if vv_ is None or pd.isna(vv_) else float(vv_), "m": met_.get((d, t))}
             if pd.Timestamp(d) < hoje:
-                C[pd.Timestamp(d).date().isoformat()] = {
-                    "n": {t: (None if pd.isna(v) else float(v)) for t, v in novo.loc[d].items()} if d in novo.index else {},
-                    "v": ({t: (None if pd.isna(v) else float(v)) for t, v in niv_.loc[d].items()} if niv_ is not None else {}),
-                    "m14": {t: v for (d2, t), v in met_.items() if d2 == d}}
-    out = pd.DataFrame(index=pd.DatetimeIndex(sorted(set(dias_))), columns=P.columns, dtype=float)
-    for d in out.index:
-        if metricas is not None:                          # V276: as métricas de cada data
-            if novo is not None and d in novo.index:
-                metricas.update({(d2, t): v for (d2, t), v in met_.items() if d2 == d})
+                C[k_] = g_
             else:
-                metricas.update({(d, t): v for t, v in ((C.get(pd.Timestamp(d).date().isoformat()) or {}).get("m14") or {}).items()})
-        if novo is not None and d in novo.index:
-            out.loc[d] = novo.loc[d]
-            if niveis is not None and d in niveis.index:
-                niveis.loc[d] = niv_.loc[d].reindex(niveis.columns)
-        else:
-            g_ = C.get(pd.Timestamp(d).date().isoformat()) or {}
-            for t, v in (g_.get("n") or {}).items():
-                if t in out.columns and v is not None:
-                    out.at[d, t] = v
-            if niveis is not None and d in niveis.index:
-                for t, v in (g_.get("v") or {}).items():
-                    if t in niveis.columns and v is not None:
-                        niveis.at[d, t] = v
+                C.setdefault("_hoje", {})[k_] = g_
+    out = pd.DataFrame(index=pd.DatetimeIndex(dias_), columns=P.columns, dtype=float)
+    for d in out.index:
+        k_ = pd.Timestamp(d).date().isoformat()
+        g_ = (C.get("_hoje") or {}).get(k_) if pd.Timestamp(d) >= hoje else C.get(k_)
+        for t, e in (g_ or {}).items():
+            if t not in out.columns or not isinstance(e, dict):
+                continue
+            if e.get("n") is not None:
+                out.at[d, t] = e["n"]
+            if niveis is not None and d in niveis.index and t in niveis.columns and e.get("v") is not None:
+                niveis.at[d, t] = e["v"]
+            if metricas is not None and e.get("m") is not None:
+                metricas[(d, t)] = list(e["m"])          # cópia: o acerto por data não mexe no guardado
+    C.pop("_hoje", None)
     _sim_cache_gravar(cache)
     return out
 
@@ -15693,33 +15713,115 @@ def _sim_notas_painel(P, tipos, dias, sec=None, niveis=None, decisoes=None, etf_
     return out
 
 
+def _cot_cache(tickers, ini, fim, modo):
+    """V330: fechos diários guardados no PC (Auxiliar/_cache_cotacoes), por título: só vai à internet buscar o que falta
+    (datas antes do que está guardado ou os dias novos desde a última vez). modo: "aj" (com dividendos reinvestidos),
+    "sa" (sem ajuste) ou "fx" (câmbios). -> {ticker: Series (datas sem hora)}."""
+    import pandas as pd
+    import pickle
+    import hashlib
+    from datetime import timedelta
+    pasta = os.path.join(PASTA_AUX, "_cache_cotacoes")
+    os.makedirs(pasta, exist_ok=True)
+    hoje = datetime.now().date()
+    ini_d, fim_d = pd.Timestamp(ini).date(), min(pd.Timestamp(fim).date(), hoje)
+    fich = lambda t: os.path.join(pasta, f"{modo}_" + re.sub(r"[^A-Za-z0-9._=-]", "_", t) + "_"
+                                  + hashlib.md5(t.encode()).hexdigest()[:6] + ".pkl")
+    def serie(df):
+        if df is None or not len(df) or "Close" not in df:
+            return None
+        s_ = df["Close"].dropna()
+        if not isinstance(s_.index, pd.DatetimeIndex) or not len(s_):
+            return None
+        if getattr(s_.index, "tz", None) is not None:
+            s_.index = s_.index.tz_localize(None)
+        s_.index = s_.index.normalize()
+        return s_[~s_.index.duplicated(keep="last")].astype(float)
+    def baixar(tks, d0, d1):
+        if not tks:
+            return {}
+        yf = _yf()
+        kw = dict(start=d0.strftime("%Y-%m-%d"), end=(d1 + timedelta(days=1)).strftime("%Y-%m-%d"), interval="1d")
+        try:
+            if modo == "aj":
+                h = _yf_ajustado(yf, tks, **kw)
+            else:
+                h = _por_ticker(yf.download(tks, group_by="ticker", auto_adjust=(modo == "fx"), progress=False,
+                                            threads=True, **kw), tks)
+        except Exception as e_:
+            print("   aviso: cotações:", e_)
+            return {}
+        return {t: serie(h.get(t)) for t in tks}
+    guard, cheio, cauda = {}, [], []
+    for t in sorted(set(tickers)):
+        g = None
+        try:
+            with open(fich(t), "rb") as f:
+                g = pickle.load(f)
+        except Exception:
+            g = None
+        if not g or g.get("s") is None or not len(g["s"]) or ini_d < g["ini"] - timedelta(days=3):
+            cheio.append(t)
+            continue
+        guard[t] = g
+        ult = g["s"].index[-1].date()
+        # dias novos: se o fim pedido passa do último dia guardado (mais de 4 dias, fins de semana e feriados) ou se é
+        # até hoje / ontem e ainda não foi visto hoje
+        if fim_d > ult and g.get("visto") != hoje and ((fim_d - ult).days > 4 or fim_d >= hoje - timedelta(days=1)):
+            cauda.append(t)
+    novos = baixar(cheio, ini_d, fim_d)
+    if cauda:
+        d0 = min(guard[t]["s"].index[-1].date() for t in cauda) - timedelta(days=10)
+        for t, sn in baixar(cauda, d0, fim_d).items():
+            sv = guard[t]["s"]
+            if sn is None or not len(sn):
+                guard[t]["visto"] = hoje
+                continue
+            com = sv.index.intersection(sn.index)
+            if modo == "aj" and len(com) and sv[com[-1]]:
+                sv = sv * (float(sn[com[-1]]) / float(sv[com[-1]]))   # os ajustes de dividendos mudam o passado
+            guard[t] = dict(guard[t], s=pd.concat([sv[sv.index < sn.index[0]], sn]), visto=hoje)
+    for t, sn in novos.items():
+        if sn is not None and len(sn):
+            guard[t] = {"s": sn, "ini": ini_d, "visto": hoje, "mau": t in _AJ_MAUS}
+    for t in set(cheio) | set(cauda):
+        if t in guard:
+            try:
+                g = guard[t]
+                g["mau"] = bool(g.get("mau")) or t in _AJ_MAUS
+                with open(fich(t), "wb") as f:
+                    pickle.dump(g, f)
+            except Exception:
+                pass
+    out = {}
+    for t, g in guard.items():
+        if g.get("mau"):
+            _AJ_MAUS.add(t)
+        out[t] = g["s"]
+    if cheio or cauda:
+        print(f"   cotações: {len(set(tickers)) - len(cheio) - len(cauda)} já guardadas no PC, {len(cauda)} só os dias "
+              f"novos, {len(cheio)} da internet.")
+    return out
+
+
 def _sim_cotacoes_eur(tickers, moedas, ini, fim, ajustado=True):
     """Cotações diárias ajustadas (dividendos reinvestidos) em euros: DataFrame (dias × tickers).
     V237: ajustado=False -> o fecho sem ajuste (o valor real das ações que se tem)."""
     import pandas as pd
     from datetime import timedelta
-    yf = _yf()
     pedir = sorted(set(tickers))
-    if ajustado:
-        h = _yf_ajustado(yf, pedir, start=(ini - timedelta(days=10)).strftime("%Y-%m-%d"),
-                         end=(fim + timedelta(days=1)).strftime("%Y-%m-%d"), interval="1d")   # V227: ajuste verificado
-    else:
-        h = _por_ticker(yf.download(pedir, start=(ini - timedelta(days=10)).strftime("%Y-%m-%d"),
-                                    end=(fim + timedelta(days=1)).strftime("%Y-%m-%d"), interval="1d", group_by="ticker",
-                                    auto_adjust=False, progress=False, threads=True), pedir)
+    h = _cot_cache(pedir, ini - timedelta(days=10), fim, "aj" if ajustado else "sa")   # V330: guardadas no PC
     maus_ = sorted(t for t in pedir if t in _AJ_MAUS)
     if maus_:
         print(f"   Dividendos do Yahoo errados em {', '.join(maus_)}: estes entram com as cotações sem dividendos.")
     precos = {}
     for t in pedir:
-        df = h.get(t)
-        if df is None or not len(df) or "Close" not in df:
+        s = h.get(t)
+        if s is None or not len(s):
             continue
-        s = df["Close"].dropna()
-        if getattr(s.index, "tz", None) is not None:
-            s.index = s.index.tz_localize(None)
-        s.index = s.index.normalize()
-        precos[t] = _sim_limpar(s[~s.index.duplicated(keep="last")])
+        s = s.loc[(s.index >= pd.Timestamp(ini) - pd.Timedelta(days=10)) & (s.index <= pd.Timestamp(fim))]
+        if len(s):
+            precos[t] = _sim_limpar(s.copy())
     menor = {"GBp": ("GBP", 0.01), "GBX": ("GBP", 0.01), "ZAc": ("ZAR", 0.01), "ILA": ("ILS", 0.01)}
     precisa = {}
     for t in precos:
@@ -15729,21 +15831,11 @@ def _sim_cotacoes_eur(tickers, moedas, ini, fim, ajustado=True):
     pares = sorted({b for b, _ in precisa.values() if b != "EUR"})
     fx = {}
     if pares:
-        hf = _por_ticker(yf.download([f"{b}EUR=X" for b in pares], start=(ini - timedelta(days=15)).strftime("%Y-%m-%d"),
-                                     end=(fim + timedelta(days=1)).strftime("%Y-%m-%d"), interval="1d",
-                                     group_by="ticker", auto_adjust=True, progress=False, threads=True),
-                         [f"{b}EUR=X" for b in pares])
+        hf = _cot_cache([f"{b}EUR=X" for b in pares], ini - timedelta(days=15), fim, "fx")   # V330: guardados no PC
         for b in pares:
-            df = hf.get(f"{b}EUR=X")
-            if df is not None and len(df) and "Close" in df:
-                s = df["Close"].dropna()
-                if not isinstance(s.index, pd.DatetimeIndex):   # sem datas: câmbio fixo (o último)
-                    fx[b] = float(s.iloc[-1])
-                    continue
-                if getattr(s.index, "tz", None) is not None:
-                    s.index = s.index.tz_localize(None)
-                s.index = s.index.normalize()
-                fx[b] = s[~s.index.duplicated(keep="last")]
+            s = hf.get(f"{b}EUR=X")
+            if s is not None and len(s):
+                fx[b] = s
     sem_cambio = []
     tab = pd.DataFrame(precos).sort_index()
     for t in list(tab.columns):
@@ -16399,10 +16491,7 @@ def _beta_em(serie, dia, t=""):
     import pandas as pd
     if "s" not in _BETA_REF:
         try:
-            hf = _por_ticker(_yf().download(["^GSPC"], start="1985-01-01", end=(datetime.now() + timedelta(days=1)).strftime(
-                "%Y-%m-%d"), interval="1d", group_by="ticker", auto_adjust=True, progress=False, threads=True), ["^GSPC"])
-            c = hf["^GSPC"]["Close"]
-            c.index = pd.DatetimeIndex(c.index).tz_localize(None) if getattr(c.index, "tz", None) else pd.DatetimeIndex(c.index)
+            c = _cot_cache(["^GSPC"], datetime(1985, 1, 1), datetime.now(), "fx")["^GSPC"]   # V330: guardado no PC
             _BETA_REF["s"] = c.dropna().resample("ME").last()
         except Exception as e_:
             print("   aviso: S&P 500 para o beta de cada data:", e_)
@@ -16410,20 +16499,27 @@ def _beta_em(serie, dia, t=""):
     ref = _BETA_REF["s"]
     if ref is None or not len(ref):
         return None
-    ch = (t, pd.Timestamp(dia).to_period("M"))
-    if ch in _BETA_REF:
-        return _BETA_REF[ch]
-    try:
-        sm = serie.loc[:pd.Timestamp(dia)].dropna().resample("ME").last()
-        j = pd.concat([sm, ref], axis=1, join="inner").dropna().iloc[-61:]
-        r = j.pct_change().dropna()
-        b = None
-        if len(r) >= 24 and float(r.iloc[:, 1].var()) > 0:
-            b = round(float(r.iloc[:, 0].cov(r.iloc[:, 1]) / r.iloc[:, 1].var()), 2)
-    except Exception:
-        b = None
-    _BETA_REF[ch] = b
-    return b
+    ch = ("serie", t or id(serie))                 # V330: calculado de uma vez para todos os meses (era lento)
+    if ch not in _BETA_REF:
+        try:
+            sm = serie.dropna().resample("ME").last()
+            j = pd.concat([sm, ref], axis=1, join="inner").dropna()
+            r = j.pct_change()
+            a_, b_ = r.iloc[:, 0], r.iloc[:, 1]
+            cov = a_.rolling(60, min_periods=24).cov(b_)
+            var = b_.rolling(60, min_periods=24).var()
+            bs = (cov / var).where(var > 0)
+            bs.index = bs.index.to_period("M")
+            _BETA_REF[ch] = bs
+        except Exception:
+            _BETA_REF[ch] = None
+    bs = _BETA_REF[ch]
+    if bs is None:
+        return None
+    # o mês da data ainda não acabou: conta até ao fim do mês anterior (como antes: só os meses fechados até à data)
+    per = pd.Timestamp(dia).to_period("M")
+    v = bs.get(per - 1) if pd.Timestamp(dia) < (pd.Timestamp(dia) + pd.offsets.MonthEnd(0)) else bs.get(per)
+    return None if v is None or pd.isna(v) else round(float(v), 2)
 
 
 def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, ordem=None, verificar=None, lucro=None,
