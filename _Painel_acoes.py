@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V325", "06/12/2026"
+VERSAO, DATA_VERSAO = "V326", "06/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2478,7 +2478,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L14"}   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L15"}   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -12120,9 +12120,9 @@ SIM_DET_CAB = [("Data", 11, "data"), ("Título", 28, "txt"), ("Ticker", 10, "txt
                ("6 meses", 8, "pct"), ("1 ano", 8, "pct"), ("5 anos", 8, "pct"), ("10 anos", 8, "pct"),
                ("Desde sempre", 8, "pct"),
                ("Nível de preço (5 muito barata … 1 muito cara)", 9, "nota"), ("Nota pelo Negócio/Preço", 9, "nota"),
-               ("Saúde financeira (0-5)", 9, "nota"), ("Nota Global", 9, "nota"), ("Beta (hoje)", 7, "num"),
+               ("Saúde financeira (0-5)", 9, "nota"), ("Nota Global", 9, "nota"), ("Beta (na data: 5 anos face ao S&P 500)", 8, "num"),
                ("Cumpria os critérios", 9, "txt"), ("Preço na compra (€)", 10, "eur"),
-               ("Preço justo (€; lucros de hoje × P/E habitual)", 11, "eur"), ("Preço no fim (€)", 10, "eur"),
+               ("Preço justo (€; na data: lucros já divulgados × P/E habitual; ETFs: das suas ações)", 13, "eur"), ("Preço no fim (€)", 10, "eur"),
                ("Lucro / prejuízo até ao fim", 10, "pct")]
 SIM_LIN_SER, SIM_MAX_SER = 14, 150           # série para o gráfico (colunas U:X; sempre 150 pontos)
 SIM = {}
@@ -15241,7 +15241,7 @@ def _sim_notas_painel_g(P, tipos, dias, sec, niveis, etf_hold, metricas=None):
     C["_usado"] = datetime.now().isoformat()
     hoje = pd.Timestamp(datetime.now().date())
     dias_ = [d for d in dias if d in P.index]
-    faltam = [d for d in dias_ if not (pd.Timestamp(d) < hoje and "m13" in (C.get(pd.Timestamp(d).date().isoformat()) or {}))]
+    faltam = [d for d in dias_ if not (pd.Timestamp(d) < hoje and "m14" in (C.get(pd.Timestamp(d).date().isoformat()) or {}))]
     if len(faltam) < len(dias_):
         print(f"   ({len(dias_) - len(faltam)} datas com as notas guardadas; {len(faltam)} calculadas)")
     novo = None
@@ -15254,14 +15254,14 @@ def _sim_notas_painel_g(P, tipos, dias, sec, niveis, etf_hold, metricas=None):
                 C[pd.Timestamp(d).date().isoformat()] = {
                     "n": {t: (None if pd.isna(v) else float(v)) for t, v in novo.loc[d].items()} if d in novo.index else {},
                     "v": ({t: (None if pd.isna(v) else float(v)) for t, v in niv_.loc[d].items()} if niv_ is not None else {}),
-                    "m13": {t: v for (d2, t), v in met_.items() if d2 == d}}
+                    "m14": {t: v for (d2, t), v in met_.items() if d2 == d}}
     out = pd.DataFrame(index=pd.DatetimeIndex(sorted(set(dias_))), columns=P.columns, dtype=float)
     for d in out.index:
         if metricas is not None:                          # V276: as métricas de cada data
             if novo is not None and d in novo.index:
                 metricas.update({(d2, t): v for (d2, t), v in met_.items() if d2 == d})
             else:
-                metricas.update({(d, t): v for t, v in ((C.get(pd.Timestamp(d).date().isoformat()) or {}).get("m13") or {}).items()})
+                metricas.update({(d, t): v for t, v in ((C.get(pd.Timestamp(d).date().isoformat()) or {}).get("m14") or {}).items()})
         if novo is not None and d in novo.index:
             out.loc[d] = novo.loc[d]
             if niveis is not None and d in niveis.index:
@@ -15534,7 +15534,7 @@ def _acertar_datas(dec, notas_df, g5map, dias, painel):
 
 
 SIM_MET = ("val1", "val5", "val10", "val_sempre", "fator_tend", "nivel_preco", "saude_n", "mom6", "vol1a", "rentab",
-           "nota_geral", "qual", "nota", "preco_justo")   # V276: guardadas por data
+           "nota_geral", "qual", "nota", "preco_justo", "beta")   # V276: guardadas por data (V326: + beta)
 
 
 def _sim_notas_painel(P, tipos, dias, sec=None, niveis=None, decisoes=None, etf_hold=None, metricas=None):
@@ -15662,6 +15662,9 @@ def _sim_notas_painel(P, tipos, dias, sec=None, niveis=None, decisoes=None, etf_
                     d["val1"] = float(P.at[dia, t] / ref12.at[dia, t] - 1)
                 if pd.notna(ref6.at[dia, t]) and ref6.at[dia, t]:        # V278: 6 meses
                     d["mom6"] = float(P.at[dia, t] / ref6.at[dia, t] - 1)
+                jp_h = d.get("justo_pct")              # V326: valor justo dessa data (relatórios já divulgados)
+                if isinstance(jp_h, (int, float)) and jp_h > -1 and tipos.get(t) != "ETF":
+                    d["preco_justo"] = 1 / (1 + jp_h)
                 metricas[(dia, t)] = [d.get(k_) if isinstance(d.get(k_), (int, float)) else None for k_ in SIM_MET]
             if nt is not None:
                 out.at[dia, t] = nt
@@ -15995,8 +15998,8 @@ def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
         d_h = hoje.get(t) or {}
         lin.append([dia.to_pydatetime(), nomes.get(t, t), t, "ETF" if tipos.get(t) == "ETF" else "Ação", round(parte, 2),
                     r_, g("mom6"), g("val1"), g("val5"), g("val10"), g("val_sempre"), g("nivel_preco"), g("nota_geral"),
-                    g("saude_n"), ng_, d_h.get("beta") if isinstance(d_h.get("beta"), (int, float)) else None,
-                    cumpria(dia, t), round(px, 4), justo_eur(dia, t, px) or justo_rel(px, g("preco_justo")),
+                    g("saude_n"), ng_, g("beta"),                       # V326: beta e preço justo dessa data
+                    cumpria(dia, t), round(px, 4), justo_rel(px, g("preco_justo")) or justo_eur(dia, t, px),
                     round(pf, 4) if pf else None,
                     (pf / px - 1) if pf and px else None])
     if len(lin) > SIM_MAX_DET:
@@ -16081,11 +16084,12 @@ def met_acertar(met, linhas_hoje, P=None):
                 pr_ = float(pr_.iloc[-1]) if len(pr_) else None
             except Exception:
                 pr_ = None
-            nv_ = nivel_em(d, pr_)
+            hist_ = isinstance(m[ims["preco_justo"]], (int, float))   # V326: há o valor justo dessa data (SEC/ESEF)
+            nv_ = None if hist_ else nivel_em(d, pr_)
             if nv_ is not None:
                 m[ims["nivel_preco"]] = nv_
-            vj_ = num(d.get("justo"))                       # V298: preço dessa data ÷ valor justo
-            if vj_ and vj_ > 0 and pr_:
+            vj_ = num(d.get("justo"))                       # V298: preço dessa data ÷ valor justo (o de hoje, se
+            if vj_ and vj_ > 0 and pr_ and not hist_:       # não houver o dessa data)
                 m[ims["preco_justo"]] = pr_ / vj_
         if etf_ and P is not None and t in getattr(P, "columns", []) and num(d.get("preco_justo")) and num(d.get("preco")):
             try:                                            # V300: preço/justo do ETF nessa data (ações de hoje)
@@ -16115,8 +16119,47 @@ def met_acertar(met, linhas_hoje, P=None):
                 m[ims[c]] = float(d[c])
         if not isinstance(m[ims["nivel_preco"]], (int, float)) and isinstance(d.get("nivel_preco"), (int, float)):
             m[ims["nivel_preco"]] = float(d["nivel_preco"])
+        if P is not None and t in getattr(P, "columns", []):   # V326: beta nessa data (5 anos, mensal, S&P 500)
+            b_ = _beta_em(P[t], dia, t)
+            if b_ is not None:
+                m[ims["beta"]] = b_
         met[k] = m
     return len(off)
+
+
+_BETA_REF = {}
+
+
+def _beta_em(serie, dia, t=""):
+    """V326: beta como o do Yahoo, mas na data: rendimentos mensais dos 5 anos anteriores face ao S&P 500 (≥ 24 meses)."""
+    import pandas as pd
+    if "s" not in _BETA_REF:
+        try:
+            hf = _por_ticker(_yf().download(["^GSPC"], start="1985-01-01", end=(datetime.now() + timedelta(days=1)).strftime(
+                "%Y-%m-%d"), interval="1d", group_by="ticker", auto_adjust=True, progress=False, threads=True), ["^GSPC"])
+            c = hf["^GSPC"]["Close"]
+            c.index = pd.DatetimeIndex(c.index).tz_localize(None) if getattr(c.index, "tz", None) else pd.DatetimeIndex(c.index)
+            _BETA_REF["s"] = c.dropna().resample("ME").last()
+        except Exception as e_:
+            print("   aviso: S&P 500 para o beta de cada data:", e_)
+            _BETA_REF["s"] = None
+    ref = _BETA_REF["s"]
+    if ref is None or not len(ref):
+        return None
+    ch = (t, pd.Timestamp(dia).to_period("M"))
+    if ch in _BETA_REF:
+        return _BETA_REF[ch]
+    try:
+        sm = serie.loc[:pd.Timestamp(dia)].dropna().resample("ME").last()
+        j = pd.concat([sm, ref], axis=1, join="inner").dropna().iloc[-61:]
+        r = j.pct_change().dropna()
+        b = None
+        if len(r) >= 24 and float(r.iloc[:, 1].var()) > 0:
+            b = round(float(r.iloc[:, 0].cov(r.iloc[:, 1]) / r.iloc[:, 1].var()), 2)
+    except Exception:
+        b = None
+    _BETA_REF[ch] = b
+    return b
 
 
 def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, ordem=None, verificar=None, lucro=None,
