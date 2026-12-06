@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V326", "06/12/2026"
+VERSAO, DATA_VERSAO = "V327", "06/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2478,7 +2478,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L15"}   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L16"}   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -10084,6 +10084,8 @@ def main():
         time.sleep(2)
         if f_ in (1, 2):
             reordenar_folhas()
+    elif "://otimcrit" in arg:               # V327: folha Simulador: ▶ OTIMIZAR CRITÉRIOS
+        otimizar_criterios()
     elif "://otimizar" in arg:               # V263: folha Otimização Parâmetros: ▶ OTIMIZAR
         otimizar()
     elif "://ganhos" in arg:                 # V248: ↻ RECALCULAR NOTAS DOS GANHOS (sem descarregar os dados das folhas)
@@ -12396,6 +12398,18 @@ def folha_simulador(wb):
     ws["G9"].font = Font(italic=True, size=9, color="808080")
     botao(ws, "H4", "▶ SIMULAR", "painelacoes://simular", "7030A0", "4B0082", 14)
     ws.merge_cells("H4:J5")
+    botao(ws, "N4", "▶ OTIMIZAR CRITÉRIOS (muitas simulações)", "painelacoes://otimcrit", "C55A11", "843C0C", 12)   # V327
+    ws.merge_cells("N4:N5")
+    ws["N6"] = "Tempo máximo (horas):"
+    ws["N6"].alignment = Alignment(horizontal="right")
+    ws["O6"] = 6
+    ws["O6"].fill = PatternFill("solid", fgColor="FFF2CC")
+    ws["N7"] = ("Muda um critério de cada vez (ações e ETFs, também os vazios) e guarda os que sobem a TIR ≥ 0,25 "
+                "pontos/ano. Usa as opções acima (põe 5 ou 10 anos). Não muda a folha Critérios: o resultado abre num "
+                "ficheiro à parte.")
+    ws["N7"].font = Font(italic=True, size=9, color="808080")
+    ws["N7"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells("N7:Q9")
     for col, w in zip("ABCDEFGHIJKLMNOPQRST", (2, 30, 14, 14, 50, 16, 3, 12, 12, 16, 3, 3, 3, 34, 11, 13, 13, 13, 13, 11)):
         ws.column_dimensions[col].width = w
     # carteira escolhida
@@ -14266,6 +14280,10 @@ def _par_carregar_json():
 
 def carregar_par(ex=None):
     """V276: lê os critérios da folha Critérios (vazio = sem mínimo) e guarda-os; sem a folha, ficam os guardados."""
+    if _OTIM.get("on") and _OTIM.get("par"):        # V327: otimização: os critérios a experimentar
+        for k_, v_ in _OTIM["par"].items():
+            PAR[k_] = json.loads(json.dumps(v_))
+        return
     _par_carregar_json()
     if ex is None:
         return
@@ -16008,6 +16026,213 @@ def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
     return (lin + vazio)[:SIM_MAX_DET]
 
 
+# ─────────────────────────── V327: ▶ OTIMIZAR CRITÉRIOS (folha Simulador) ───────────────────────────
+_OTIM = {}
+FICH_OTIM_CRIT = os.path.join(PASTA, BASE + "_otimizacao.xlsx")
+OTIM_GRADE = {                     # valores a experimentar em cada critério (None = sem mínimo / sem máximo)
+    "m6": [None, -0.30, -0.15, 0.0, 0.10], "m1": [None, -0.10, 0.0, 0.10, 0.20],
+    "m5": [None, 0.0, 0.05, 0.10, 0.15, 0.20], "m10": [None, 0.0, 0.05, 0.10, 0.15],
+    "ms": [None, 0.0, 0.05, 0.10, 0.15], "mt": [None, 0.6, 0.8, 1.0, 1.2],
+    "mp": [None, 2.5, 3.0, 3.5, 4.0], "pj": [None, 0.8, 0.9, 1.0, 1.1, 1.3],
+    "mh": [None, 2.0, 2.5, 3.0, 3.5, 4.0], "mn": [None, 2.0, 2.5, 3.0, 3.5],
+    "mq": [None, 2.0, 2.5, 3.0, 3.5], "mg": [None, 2.5, 3.0, 3.5, 4.0],
+    "mr": [None, 0.0, 0.05, 0.10, 0.15, 0.20], "vx": [None, 0.25, 0.30, 0.40, 0.50, 0.60],
+    "bx": [None, 1.0, 1.25, 1.5, 2.0]}
+OTIM_ORDEM = ["mr", "pj", "mg", "mh", "m5", "m10", "ms", "m1", "m6", "mt", "mp", "mq", "mn", "vx", "bx"]
+OTIM_GANHO = 0.0025                # só muda um critério se a TIR subir pelo menos 0,25 pontos por ano
+
+
+def _otim_memo():
+    """Durante a otimização: cotações, SEC/ESEF e composição dos ETFs pedidas uma só vez (ficam em memória)."""
+    import hashlib
+    import copy
+    g = globals()
+    for nome in ("_sim_cotacoes_eur", "sec_preparar", "_sim_etf_hold"):
+        f = g.get(nome)
+        if f is None or getattr(f, "_otim", False):
+            continue
+
+        def w(*a, _f=f, _n=nome, **k):
+            if not _OTIM.get("on"):
+                return _f(*a, **k)
+            try:
+                ch = _n + hashlib.md5(repr((a, sorted(k.items()))).encode("utf-8", "ignore")).hexdigest()
+            except Exception:
+                return _f(*a, **k)
+            if ch not in _OTIM["memo"]:
+                r = _f(*a, **k)
+                _OTIM["memo"][ch] = (r, _SIM_LOCAL.get("tab") if _n == "_sim_cotacoes_eur" else None)
+            r, tab_ = _OTIM["memo"][ch]
+            if _n == "_sim_cotacoes_eur":
+                _SIM_LOCAL["tab"] = tab_.copy() if tab_ is not None else None
+                return (r[0].copy(), list(r[1])) if isinstance(r, tuple) else r
+            return copy.copy(r) if isinstance(r, (dict, list)) else r
+        w._otim = True
+        g[nome] = w
+
+
+def _otim_correr(par, datas=None):
+    """Uma simulação (a da folha Simulador) com estes critérios. -> dict (tir, final, investido) ou None."""
+    import io
+    import contextlib
+    import copy
+    _OTIM.update(on=True, par=copy.deepcopy(par), p=datas, res=None)
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            simular()
+    except SystemExit:
+        pass
+    except Exception as e_:
+        _OTIM["res"] = {"erro": str(e_)[:120]}
+    finally:
+        _OTIM["on"] = False
+    return _OTIM.get("res")
+
+
+def otimizar_criterios():
+    """▶ OTIMIZAR CRITÉRIOS: corre muitas simulações (as opções da folha Simulador) mudando um critério de cada vez
+    (ações e ETFs) e fica com o valor que dá a TIR mais alta, se ganhar pelo menos 0,25 pontos/ano; repete até não
+    melhorar ou acabar o tempo. Não muda a folha Critérios: o resultado fica em _Painel_acoes_otimizacao.xlsx."""
+    import copy
+    import time as tm_
+    from openpyxl import Workbook
+    ex = Excel(FICHEIRO)
+    try:
+        horas = _num_ou(ex.ops([{"op": "ler", "folha": FOLHA_SIM, "rng": "O6"}])[0][0][0]) or 6.0
+    except Exception:
+        horas = 6.0
+    carregar_pesos(ex)
+    base = copy.deepcopy(PAR)
+    _otim_memo()
+    _OTIM["memo"] = {}
+    fim_t = tm_.time() + horas * 3600
+    nomes = {k: rot for k, _, rot, _ in PAR_LINHAS}
+    corridas = []
+    wb_cab = ["Nº", "Ronda", "Tipo", "Critério", "Valor testado", "TIR (%/ano)", "Valor final (€)", "Investido (€)",
+              "TIR da melhor até aí", "Ficou?"]
+    def gravar(melhor, extra=None):
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Melhores critérios"
+        ws.append(["Critério (linha da folha Critérios)", "Ações: atual", "Ações: otimizado", "ETFs: atual", "ETFs: otimizado"])
+        for i_, (k, _, rot, pct) in enumerate(PAR_LINHAS):
+            ws.append([f"{5 + i_}. {rot}", base["a"].get(k), melhor["a"].get(k), base["e"].get(k), melhor["e"].get(k)])
+            for c_ in ws[ws.max_row][1:]:
+                c_.number_format = "0%" if pct else "0.00"
+                if c_.column in (3, 5) and c_.value != ws.cell(ws.max_row, c_.column - 1).value:
+                    c_.fill = PatternFill("solid", fgColor="C6EFCE")
+        ws.append([PAR_TEND_TXT, base.get("x_tend") or "", melhor.get("x_tend") or "", "", ""])
+        ws.append([])
+        for lin in (extra or []):
+            ws.append(lin)
+            for c_ in ws[ws.max_row][1:3]:
+                if isinstance(c_.value, float):
+                    c_.number_format = "+0.00%;-0.00%"
+        ws.column_dimensions["A"].width = 62
+        for c_ in "BCDE":
+            ws.column_dimensions[c_].width = 16
+        w2 = wb.create_sheet("Todas as simulações")
+        w2.append(wb_cab)
+        for lin in corridas:
+            w2.append(lin)
+            for c_ in (6, 9):
+                w2.cell(w2.max_row, c_).number_format = "+0.00%;-0.00%"
+        for c_, w_ in zip("ABCDEFGHIJ", (6, 7, 7, 52, 14, 13, 16, 14, 18, 8)):
+            w2.column_dimensions[c_].width = w_
+        try:
+            wb.save(FICH_OTIM_CRIT)
+        except Exception as e_:
+            print("   aviso: não gravei", FICH_OTIM_CRIT, "(está aberto?):", e_)
+    t0 = tm_.time()
+    print(f"Otimização dos critérios: tempo máximo {horas:g} h (célula O6 da folha Simulador). A 1.ª simulação "
+          "demora mais (vai buscar as cotações); as seguintes usam-nas da memória.")
+    r0 = _otim_correr(base)
+    if not r0 or r0.get("tir") is None:
+        raise SystemExit(f"A simulação de partida falhou ({(r0 or {}).get('erro', 'sem resultado')}). Experimenta primeiro "
+                         "▶ SIMULAR com as mesmas opções.")
+    dur = tm_.time() - t0
+    melhor, tir_m = copy.deepcopy(base), r0["tir"]
+    corridas.append([1, 0, "—", "partida (os critérios atuais)", "", tir_m, r0.get("final"), r0.get("investido"), tir_m, "sim"])
+    print(f"   partida: TIR {tir_m:+.2%}/ano ({dur:.0f} s)")
+    gravar(melhor)
+    n = 1
+    for ronda in (1, 2, 3):
+        mudou = False
+        for k in OTIM_ORDEM + ["x_tend"]:
+            for tp in (("a", "e") if k != "x_tend" else ("a",)):
+                if tm_.time() > fim_t:
+                    break
+                grade = ["", "x"] if k == "x_tend" else OTIM_GRADE[k]
+                atual = (melhor.get("x_tend") or "") if k == "x_tend" else melhor[tp].get(k)
+                res_k = []
+                for v in grade:
+                    if v == atual or tm_.time() > fim_t:
+                        continue
+                    par = copy.deepcopy(melhor)
+                    if k == "x_tend":
+                        par["x_tend"] = v
+                    else:
+                        par[tp][k] = v
+                    t1 = tm_.time()
+                    r = _otim_correr(par)
+                    n += 1
+                    tir = (r or {}).get("tir")
+                    res_k.append((tir, v, r))
+                    corridas.append([n, ronda, "—" if k == "x_tend" else ("Ações" if tp == "a" else "ETFs"),
+                                     PAR_TEND_TXT if k == "x_tend" else nomes[k],
+                                     ("sem" if v is None else v) if k != "x_tend" else (v or "sem x"),
+                                     tir, (r or {}).get("final"), (r or {}).get("investido"), tir_m, ""])
+                    print(f"   {n:4d} · {'Ações' if tp == 'a' else 'ETFs'} · {(nomes.get(k) or k)[:45]} = "
+                          f"{'sem' if v in (None, '') else v}: " + (f"TIR {tir:+.2%}" if tir is not None else
+                                                                   (r or {}).get('erro', 'sem resultado'))
+                          + f" ({tm_.time() - t1:.0f} s)")
+                ok_ = [x for x in res_k if x[0] is not None]
+                if ok_:
+                    b = max(ok_, key=lambda x: x[0])
+                    if b[0] > tir_m + OTIM_GANHO:
+                        if k == "x_tend":
+                            melhor["x_tend"] = b[1]
+                        else:
+                            melhor[tp][k] = b[1]
+                        tir_m, mudou = b[0], True
+                        for lin in corridas[::-1]:
+                            if lin[5] == b[0] and lin[3] == (PAR_TEND_TXT if k == "x_tend" else nomes[k]):
+                                lin[9] = "sim"
+                                break
+                        print(f"   >>> fica: {nomes.get(k, k)} ({'ações' if tp == 'a' else 'ETFs'}) = "
+                              f"{'sem' if b[1] in (None, '') else b[1]} · TIR {tir_m:+.2%}")
+                gravar(melhor)
+        if not mudou or tm_.time() > fim_t:
+            break
+    # verificação: as duas metades do período, com os critérios atuais e com os otimizados
+    extra = [["Resultado", "TIR (%/ano)", "", "", ""], ["Critérios atuais (período todo)", r0["tir"]],
+             ["Critérios otimizados (período todo)", tir_m]]
+    try:
+        p_ = ler_simulador(Excel(FICHEIRO))
+        ini_, fim_ = _sim_data(p_["d_ini"]), _sim_data(p_["d_fim"]) or datetime.now()
+        meio_ = ini_ + (fim_ - ini_) / 2
+        for nome_, d_ in (("1.ª metade", {"d_ini": ini_, "d_fim": meio_}), ("2.ª metade", {"d_ini": meio_, "d_fim": fim_})):
+            ra = _otim_correr(base, d_)
+            rb = _otim_correr(melhor, d_)
+            extra.append([f"{nome_} ({d_['d_ini']:%d/%m/%Y} a {d_['d_fim']:%d/%m/%Y}): atuais → otimizados",
+                          (ra or {}).get("tir"), (rb or {}).get("tir")])
+    except Exception as e_:
+        extra.append([f"(verificação por metades não feita: {e_})"])
+    extra.append(["Atenção: os valores otimizados são os que melhor funcionaram NESTE período e com a lista de títulos de "
+                  "hoje (os que entretanto desapareceram não entram). Se só ganham numa das metades, é provável que seja "
+                  "acaso. A folha Critérios não foi alterada: copia à mão os valores em que confiares."])
+    gravar(melhor, extra)
+    _OTIM.clear()
+    carregar_par(Excel(FICHEIRO))                      # repõe os critérios da folha
+    print(f"\nFeito: {n} simulações em {(tm_.time() - t0) / 60:.0f} min. TIR {r0['tir']:+.2%} → {tir_m:+.2%}/ano.")
+    print(f"Resultados em {FICH_OTIM_CRIT}")
+    try:
+        os.startfile(FICH_OTIM_CRIT)
+    except Exception:
+        pass
+
+
 def met_acertar(met, linhas_hoje, P=None):
     """V295/V297: as métricas de cada data (critérios) vêm só das cotações. Acerto por título com o que a folha tem:
     · Nível de preço (ações): recalculado em cada data com o PREÇO DESSA DATA e os fundamentos de hoje (valor justo,
@@ -16868,7 +17093,10 @@ def simular():
     except Exception:
         pass
     p = ler_simulador(ex)
-    _sim_gravar(param=p)
+    if not _OTIM.get("on"):
+        _sim_gravar(param=p)
+    elif _OTIM.get("p"):                                  # V327: otimização: outro período (verificação)
+        p.update(_OTIM["p"])
     ini = _sim_data(p["d_ini"])
     fim = _sim_data(p["d_fim"]) or dt_.now()
     if not ini or ini >= fim:
@@ -17394,6 +17622,9 @@ def simular():
     if bench and bench in tab.columns:
         _, _, sb, _, fb = _sim_correr(tab, {bench: 1.0}, compras, fim)
         b_final, b_tir = float(sb.iloc[-1]), _xirr(fb)
+    if _OTIM.get("on"):                                   # V327: otimização: só o resultado (não escreve na folha)
+        _OTIM["res"] = {"tir": tir, "final": final, "investido": investido, "b_tir": b_tir}
+        return
     notas = []
     if sem_dados:
         notas.append("sem cotações no período: " + ", ".join(sem_dados))
