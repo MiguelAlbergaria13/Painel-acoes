@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V330", "06/12/2026"
+VERSAO, DATA_VERSAO = "V333", "06/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2478,7 +2478,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L16"}   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L17", "Critérios": "crit-L1"}   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -2499,6 +2499,16 @@ def _folhas_a_manter():
         try:
             if txt(v[0][0]) == MARCAS_FIXAS[f]:
                 out.append(f)
+        except Exception:
+            pass
+    if "Critérios" not in out:                     # V332: Critérios ainda sem marca, mas com a disposição de agora
+        try:
+            n_ = 4 + len(PAR_LINHAS)
+            r2 = _tentar(Excel(FICHEIRO), [{"op": "ler", "folha": "Critérios", "rng": f"B5:B{n_}"},
+                                           {"op": "ler", "folha": "Critérios", "rng": "B21"}])
+            if r2 and [txt(x[0]) for x in r2[0]] == [rot for _, _, rot, _ in PAR_LINHAS] and \
+                    txt(r2[1][0][0]) == PAR_TEND_TXT:
+                out.append("Critérios")
         except Exception:
             pass
     return out
@@ -8192,7 +8202,7 @@ function calcCompra(){
       if(!d||fixT.has(String(tk).toUpperCase()))continue;fixT.add(String(tk).toUpperCase());
       out.push({...d,ngc:d.rb??0,fixo:pc>0?pc:null,forc:1,dc:pc>0?'Compra (forçada)':(d.dc||''),dc0:pc>0&&!/^Compra/.test(d.dc||'')?(d.dc||''):'',
         tm:pc>0?(d.tm??d.p):d.tm,tmp:pc>0?(d.tm!=null?d.tmp:0):d.tmp});}
-    let cand=lista.filter(d=>!fixT.has(String(d.t||'').toUpperCase())&&d.ok&&d.rb!=null&&d.rb>0&&(mn==null||d.rb>=mn-1e-12)
+    let cand=lista.filter(d=>!fixT.has(String(d.t||'').toUpperCase())&&!d.dt&&d.ok&&d.rb!=null&&d.rb>0&&(mn==null||d.rb>=mn-1e-12)
       &&(!c.s||(d.dc||'').startsWith('Compra'))&&(c.h||!d.x)).map(d=>({...d,ngc:d.rb}));
     cand.sort((a,b)=>b.ngc-a.ngc);
     if(nmax){const T=d=>String(d.t||'').toUpperCase();let k=0;cand=cand.filter(d=>{if(nq.has(T(d))||nd.has(T(d))||(!c.w&&(d.dc||'').includes(': esperar')))return true;return ++k<=nmax;});}
@@ -10085,7 +10095,10 @@ def main():
         if f_ in (1, 2):
             reordenar_folhas()
     elif "://otimcrit" in arg:               # V327: folha Simulador: ▶ OTIMIZAR CRITÉRIOS
-        otimizar_criterios()
+        try:
+            otimizar_criterios()
+        finally:
+            _sim_cache_fim()
     elif "://otimizar" in arg:               # V263: folha Otimização Parâmetros: ▶ OTIMIZAR
         otimizar()
     elif "://ganhos" in arg:                 # V248: ↻ RECALCULAR NOTAS DOS GANHOS (sem descarregar os dados das folhas)
@@ -10112,7 +10125,10 @@ def main():
     elif "://compra" in arg:                 # folha Compra: ▶ CALCULAR COMPRA
         calcular_compra()
     elif "simular" in arg:                   # folha Simulador: ▶ SIMULAR (calcula à parte)
-        simular()
+        try:
+            simular()
+        finally:
+            _sim_cache_fim()                         # V331: grava o ficheiro de dados uma só vez
     elif "comparar" in arg:                  # folha Comparar notas: ⚖ COMPARAR
         comparar_notas()
     elif "reclassificar" in arg:             # folha Ponderações: ↻ RECLASSIFICAR E REORDENAR
@@ -11399,6 +11415,11 @@ def guardar_opcoes_compra(ex):
 
 def calcular_compra():
     """▶ CALCULAR COMPRA (folha Compra)."""
+    for idx_ in (1, 2):                            # V332: primeiro ordena as folhas Ações e ETFs (critérios e o que
+        try:                                       # está à vista ficam atualizados antes de escolher)
+            ordenar(idx_)
+        except SystemExit as e_:
+            print(f"   aviso: ordenar a folha {'Ações' if idx_ == 1 else 'ETFs'}:", e_)
     ex = Excel(FICHEIRO)
     p, excluir, indisp, cab_fx, versao_ok, g = _compra_ler_opcoes(ex)
     if not versao_ok:
@@ -12398,18 +12419,25 @@ def folha_simulador(wb):
     ws["G9"].font = Font(italic=True, size=9, color="808080")
     botao(ws, "H4", "▶ SIMULAR", "painelacoes://simular", "7030A0", "4B0082", 14)
     ws.merge_cells("H4:J5")
-    botao(ws, "N4", "▶ OTIMIZAR CRITÉRIOS (muitas simulações)", "painelacoes://otimcrit", "C55A11", "843C0C", 12)   # V327
-    ws.merge_cells("N4:N5")
-    ws["N6"] = "Tempo máximo (horas):"
-    ws["N6"].alignment = Alignment(horizontal="right")
-    ws["O6"] = 6
-    ws["O6"].fill = PatternFill("solid", fgColor="FFF2CC")
-    ws["N7"] = ("Muda um critério de cada vez (ações e ETFs, também os vazios) e guarda os que sobem a TIR ≥ 0,25 "
-                "pontos/ano. Usa as opções acima (põe 5 ou 10 anos). Não muda a folha Critérios: cada simulação fica logo "
-                "escrita nesta folha (a partir de AW14) e no ficheiro _Painel_acoes_otimizacao.xlsx.")
-    ws["N7"].font = Font(italic=True, size=9, color="808080")
-    ws["N7"].alignment = Alignment(wrap_text=True, vertical="top")
-    ws.merge_cells("N7:Q9")
+    # V327/V332: ▶ OTIMIZAR CRITÉRIOS por cima dos resultados (AW14 …)
+    L_ = get_column_letter
+    ca, cb = L_(OTIM_COL), L_(OTIM_COL + 3)
+    botao(ws, f"{ca}10", "▶ OTIMIZAR CRITÉRIOS (muitas simulações)", "painelacoes://otimcrit", "C55A11", "843C0C", 12)
+    ws.merge_cells(f"{ca}10:{cb}12")
+    ws[OTIM_HORAS.replace("12", "11")] = "Tempo máximo (horas):"
+    ws[OTIM_HORAS] = 6
+    ws[OTIM_HORAS].fill = PatternFill("solid", fgColor="FFF2CC")
+    ws[OTIM_HORAS].alignment = Alignment(horizontal="center")
+    cn0, cn1 = L_(OTIM_COL + 7), L_(OTIM_COL + 15)
+    ws[f"{cn0}10"] = ("Muda um critério de cada vez (ações e ETFs, também os vazios) e guarda os que sobem a TIR ≥ 0,25 "
+                      "pontos/ano. Usa as opções da folha (põe 5 ou 10 anos). Não muda a folha Critérios: cada simulação "
+                      "fica logo escrita aqui por baixo e no ficheiro _Painel_acoes_otimizacao.xlsx.")
+    ws[f"{cn0}10"].font = Font(italic=True, size=9, color="808080")
+    ws[f"{cn0}10"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells(f"{cn0}10:{cn1}12")
+    for j_, w_ in enumerate((6, 7, 7, 46, 12, 12, 14, 13, 14, 8, 2, 44, 12, 12, 12, 12)):
+        ws.column_dimensions[L_(OTIM_COL + j_)].width = w_
+    _otim_repor_folha(ws)                          # V332: os resultados da última otimização não se perdem
     for col, w in zip("ABCDEFGHIJKLMNOPQRST", (2, 30, 14, 14, 50, 16, 3, 12, 12, 16, 3, 3, 3, 34, 11, 13, 13, 13, 13, 11)):
         ws.column_dimensions[col].width = w
     # carteira escolhida
@@ -15181,27 +15209,55 @@ SIM_CACHE_V = 1          # V258: subir quando mudarem as fórmulas das notas (ap
 FICH_SIM_CACHE = os.path.join(PASTA_AUX, BASE + "_simulador_notas.pkl")
 
 
+_SIM_CACHE_MEM = {}                                  # V331: o ficheiro de dados lido uma vez e guardado no fim
+
+
 def _sim_cache():
+    if "c" in _SIM_CACHE_MEM:
+        return _SIM_CACHE_MEM["c"]
     try:
         import pickle
         with open(FICH_SIM_CACHE, "rb") as f_:
             c = pickle.load(f_)
-        return c if isinstance(c, dict) and c.get("v") == SIM_CACHE_V else {"v": SIM_CACHE_V, "k": {}}
+        c = c if isinstance(c, dict) and c.get("v") == SIM_CACHE_V else {"v": SIM_CACHE_V, "k": {}}
     except Exception:
-        return {"v": SIM_CACHE_V, "k": {}}
+        c = {"v": SIM_CACHE_V, "k": {}}
+    _SIM_CACHE_MEM["c"] = c
+    return c
 
 
-def _sim_cache_gravar(c):
+def _sim_cache_gravar(c, agora=False):
+    """V331: só grava de facto no fim (ou se passou muito tempo): gravar o ficheiro grande várias vezes era lento."""
+    import time as tm_
+    _SIM_CACHE_MEM["c"], _SIM_CACHE_MEM["sujo"] = c, True
+    if not agora and tm_.time() - _SIM_CACHE_MEM.get("t", tm_.time()) < 600:
+        _SIM_CACHE_MEM.setdefault("t", tm_.time())
+        return
     try:
         import pickle
         k_ = c.get("k", {})
-        if len(k_) > 8:                                   # só as 8 combinações de parâmetros mais recentes
-            for x in sorted(k_, key=lambda x: k_[x].get("_usado", ""))[:len(k_) - 8]:
+        if len(k_) > 16:                                  # só as 16 combinações de parâmetros mais recentes
+            for x in sorted(k_, key=lambda x: k_[x].get("_usado", ""))[:len(k_) - 16]:
                 k_.pop(x, None)
-        with open(FICH_SIM_CACHE, "wb") as f_:
-            pickle.dump(c, f_)
+        tmp_ = FICH_SIM_CACHE + ".tmp"
+        with open(tmp_, "wb") as f_:
+            pickle.dump(c, f_, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp_, FICH_SIM_CACHE)                  # nunca fica meio escrito
+        _SIM_CACHE_MEM["sujo"], _SIM_CACHE_MEM["t"] = False, tm_.time()
     except Exception as e:
         print("   aviso: notas do simulador não guardadas:", e)
+
+
+def _sim_cache_fim():
+    if _SIM_CACHE_MEM.get("sujo") and "c" in _SIM_CACHE_MEM:
+        _sim_cache_gravar(_SIM_CACHE_MEM["c"], agora=True)
+
+
+try:
+    import atexit as _atexit
+    _atexit.register(_sim_cache_fim)                     # V331: e sempre ao sair
+except Exception:
+    pass
 
 
 def _sim_chave(*partes):
@@ -16133,6 +16189,42 @@ OTIM_GRADE = {                     # valores a experimentar em cada critério (N
 OTIM_ORDEM = ["mr", "pj", "mg", "mh", "m5", "m10", "ms", "m1", "m6", "mt", "mp", "mq", "mn", "vx", "bx"]
 OTIM_GANHO = 0.0025                # só muda um critério se a TIR subir pelo menos 0,25 pontos por ano
 OTIM_COL, OTIM_LIN, OTIM_MAX = 49, 14, 1500   # V329: na folha Simulador, à direita do detalhe (AW14 …)
+OTIM_HORAS = "BB12"                                # V332: tempo máximo (era O6)
+
+
+def _otim_repor_folha(ws):
+    """V332: ao refazer a folha Simulador, volta a pôr os resultados da última otimização (do ficheiro de resultados)."""
+    try:
+        from openpyxl import load_workbook
+        if not os.path.exists(FICH_OTIM_CRIT):
+            return
+        wb_ = load_workbook(FICH_OTIM_CRIT, read_only=True, data_only=True)
+        tod = [list(r) for r in wb_["Todas as simulações"].iter_rows(values_only=True)]
+        mel = [list(r) for r in wb_["Melhores critérios"].iter_rows(values_only=True)]
+        wb_.close()
+    except Exception as e_:
+        print("   aviso: resultados da otimização não repostos:", e_)
+        return
+    if len(tod) < 2:
+        return
+    ws.cell(OTIM_LIN, OTIM_COL, f"Otimização dos critérios (última): {len(tod) - 1} simulações").font = Font(bold=True, size=12)
+    for i_, lin in enumerate(tod[:OTIM_MAX + 1]):
+        for j_, v in enumerate(lin):
+            c_ = ws.cell(OTIM_LIN + 1 + i_, OTIM_COL + j_, v)
+            if i_ == 0:
+                c_.font = Font(bold=True)
+            elif j_ in (5, 8) and isinstance(v, (int, float)):
+                c_.number_format = "+0.00%;-0.00%"
+            elif j_ in (6, 7) and isinstance(v, (int, float)):
+                c_.number_format = '"€" #,##0'
+    c0 = OTIM_COL + 11
+    for i_, lin in enumerate(mel[:40]):
+        for j_, v in enumerate(lin[:5]):
+            c_ = ws.cell(OTIM_LIN + 1 + i_, c0 + j_, v)
+            if i_ == 0:
+                c_.font = Font(bold=True)
+            elif isinstance(v, float) and j_ and (i_ > len(PAR_LINHAS) + 2):
+                c_.number_format = "+0.00%;-0.00%"
 
 
 def _otim_memo():
@@ -16192,7 +16284,7 @@ def otimizar_criterios():
     from openpyxl import Workbook
     ex = Excel(FICHEIRO)
     try:
-        horas = _num_ou(ex.ops([{"op": "ler", "folha": FOLHA_SIM, "rng": "O6"}])[0][0][0]) or 6.0
+        horas = _num_ou(ex.ops([{"op": "ler", "folha": FOLHA_SIM, "rng": OTIM_HORAS}])[0][0][0]) or 6.0
     except Exception:
         horas = 6.0
     carregar_pesos(ex)
@@ -16275,7 +16367,7 @@ def otimizar_criterios():
             print("   aviso: não escrevi na folha Simulador:", e_)
     ex_w = Excel(FICHEIRO)
     t0 = tm_.time()
-    print(f"Otimização dos critérios: tempo máximo {horas:g} h (célula O6 da folha Simulador). A 1.ª simulação "
+    print(f"Otimização dos critérios: tempo máximo {horas:g} h (célula {OTIM_HORAS} da folha Simulador). A 1.ª simulação "
           "demora mais (vai buscar as cotações); as seguintes usam-nas da memória.")
     r0 = _otim_correr(base)
     if not r0 or r0.get("tir") is None:
