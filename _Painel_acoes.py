@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V327", "06/12/2026"
+VERSAO, DATA_VERSAO = "V329", "06/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2209,7 +2209,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     # nível de preço com o texto ao lado do número (1,2 Muito cara … 4,5 Muito barata)
     from openpyxl.styles import PatternFill as _PF
     for i, (cond, rot) in enumerate(rotulos_nivel()):
-        dxf = DifferentialStyle(numFmt=NumberFormat(numFmtId=360 + i, formatCode=f'0.0" {rot}"'),
+        dxf = DifferentialStyle(numFmt=NumberFormat(numFmtId=360 + i, formatCode=f'0.00" {rot}"'),
                                 fill=_PF(bgColor=COR_NIVEL[rot], fill_type="solid"),
                                 font=Font(bold=True, color="FFFFFF" if "muito" in rot else "1C1E21"))
         ws.conditional_formatting.add(faixa("nivel_preco"), Rule(type="expression", dxf=dxf,
@@ -12405,8 +12405,8 @@ def folha_simulador(wb):
     ws["O6"] = 6
     ws["O6"].fill = PatternFill("solid", fgColor="FFF2CC")
     ws["N7"] = ("Muda um critério de cada vez (ações e ETFs, também os vazios) e guarda os que sobem a TIR ≥ 0,25 "
-                "pontos/ano. Usa as opções acima (põe 5 ou 10 anos). Não muda a folha Critérios: o resultado abre num "
-                "ficheiro à parte.")
+                "pontos/ano. Usa as opções acima (põe 5 ou 10 anos). Não muda a folha Critérios: cada simulação fica logo "
+                "escrita nesta folha (a partir de AW14) e no ficheiro _Painel_acoes_otimizacao.xlsx.")
     ws["N7"].font = Font(italic=True, size=9, color="808080")
     ws["N7"].alignment = Alignment(wrap_text=True, vertical="top")
     ws.merge_cells("N7:Q9")
@@ -16040,6 +16040,7 @@ OTIM_GRADE = {                     # valores a experimentar em cada critério (N
     "bx": [None, 1.0, 1.25, 1.5, 2.0]}
 OTIM_ORDEM = ["mr", "pj", "mg", "mh", "m5", "m10", "ms", "m1", "m6", "mt", "mp", "mq", "mn", "vx", "bx"]
 OTIM_GANHO = 0.0025                # só muda um critério se a TIR subir pelo menos 0,25 pontos por ano
+OTIM_COL, OTIM_LIN, OTIM_MAX = 49, 14, 1500   # V329: na folha Simulador, à direita do detalhe (AW14 …)
 
 
 def _otim_memo():
@@ -16144,6 +16145,43 @@ def otimizar_criterios():
             wb.save(FICH_OTIM_CRIT)
         except Exception as e_:
             print("   aviso: não gravei", FICH_OTIM_CRIT, "(está aberto?):", e_)
+        escrever_folha(melhor, extra)
+
+    def escrever_folha(melhor, extra=None):        # V329: logo na folha Simulador (e grava o livro)
+        L_ = get_column_letter
+        c0, c9 = L_(OTIM_COL), L_(OTIM_COL + len(wb_cab) - 1)
+        b0, b4 = L_(OTIM_COL + len(wb_cab) + 1), L_(OTIM_COL + len(wb_cab) + 5)
+        tit = [[f"Otimização dos critérios ({datetime.now():%d/%m/%Y %H:%M}): {len(corridas)} simulações; "
+                f"TIR {corridas[0][5]:+.2%} → {max([x[8] for x in corridas if isinstance(x[8], float)] or [0]):+.2%}/ano"
+                if corridas and isinstance(corridas[0][5], float) else "Otimização dos critérios"]]
+        tab_ = [list(x) for x in corridas[-OTIM_MAX:]]
+        tab_ = [[("" if v is None else v) for v in x] for x in tab_] + [[""] * len(wb_cab)] * (OTIM_MAX - len(tab_))
+        mel = [["Critério (linha da folha Critérios)", "Ações: atual", "Ações: otimizado", "ETFs: atual", "ETFs: otimizado"]]
+        for i_, (k, _, rot, pct) in enumerate(PAR_LINHAS):
+            mel.append([f"{5 + i_}. {rot}"] + [("" if v is None else v) for v in
+                                              (base["a"].get(k), melhor["a"].get(k), base["e"].get(k), melhor["e"].get(k))])
+        mel.append([PAR_TEND_TXT, base.get("x_tend") or "", melhor.get("x_tend") or "", "", ""])
+        mel += [[""] * 5] + [(list(x) + [""] * 5)[:5] for x in (extra or [])][:12]
+        mel += [[""] * 5] * (40 - len(mel))
+        r1 = OTIM_LIN + 1
+        ops = [{"op": "escrever", "folha": FOLHA_SIM, "rng": f"{c0}{OTIM_LIN}", "valores": tit},
+               {"op": "fonte", "folha": FOLHA_SIM, "rng": f"{c0}{OTIM_LIN}", "tam": 12, "negrito": True},
+               {"op": "escrever", "folha": FOLHA_SIM, "rng": f"{c0}{r1}:{c9}{r1}", "valores": [wb_cab]},
+               {"op": "fonte", "folha": FOLHA_SIM, "rng": f"{c0}{r1}:{c9}{r1}", "tam": 10, "negrito": True},
+               {"op": "escrever", "folha": FOLHA_SIM, "rng": f"{c0}{r1 + 1}:{c9}{r1 + OTIM_MAX}", "valores": tab_},
+               {"op": "formato", "folha": FOLHA_SIM, "fmt": "+0.00%;-0.00%",
+                "rng": f"{L_(OTIM_COL + 5)}{r1 + 1}:{L_(OTIM_COL + 5)}{r1 + OTIM_MAX}"},
+               {"op": "formato", "folha": FOLHA_SIM, "fmt": "+0.00%;-0.00%",
+                "rng": f"{L_(OTIM_COL + 8)}{r1 + 1}:{L_(OTIM_COL + 8)}{r1 + OTIM_MAX}"},
+               {"op": "formato", "folha": FOLHA_SIM, "fmt": '"€" #,##0',
+                "rng": f"{L_(OTIM_COL + 6)}{r1 + 1}:{L_(OTIM_COL + 7)}{r1 + OTIM_MAX}"},
+               {"op": "escrever", "folha": FOLHA_SIM, "rng": f"{b0}{r1}:{b4}{r1 + len(mel) - 1}", "valores": mel},
+               {"op": "fonte", "folha": FOLHA_SIM, "rng": f"{b0}{r1}:{b4}{r1}", "tam": 10, "negrito": True}]
+        try:
+            ex_w.ops(ops, guardar=True)
+        except BaseException as e_:
+            print("   aviso: não escrevi na folha Simulador:", e_)
+    ex_w = Excel(FICHEIRO)
     t0 = tm_.time()
     print(f"Otimização dos critérios: tempo máximo {horas:g} h (célula O6 da folha Simulador). A 1.ª simulação "
           "demora mais (vai buscar as cotações); as seguintes usam-nas da memória.")
@@ -16187,6 +16225,7 @@ def otimizar_criterios():
                           f"{'sem' if v in (None, '') else v}: " + (f"TIR {tir:+.2%}" if tir is not None else
                                                                    (r or {}).get('erro', 'sem resultado'))
                           + f" ({tm_.time() - t1:.0f} s)")
+                    gravar(melhor)                     # V329: cada simulação fica logo escrita
                 ok_ = [x for x in res_k if x[0] is not None]
                 if ok_:
                     b = max(ok_, key=lambda x: x[0])
