@@ -377,11 +377,11 @@ COLS += [("ppo", "PPO 12/26 (%)", 10, "pct", "ind"), ("ppo_sinal", "PPO: linha d
          ("etf_caro", "ETF: parte das ações conhecidas que estão caras (%)", 8, "pct", "ind"),
          ("nota_sc", "Nota geral sem o travão de caro", 6, "nota", "ind"),
          ("lp5", "Longo prazo: subida média por ano nos últimos 5 anos (%)", 11, "pct", "ind"),
-         ("val_sempre", "Valorização média por ano desde sempre (%)", 9, "pct", "ind"),
-         ("val10", "Valorização média por ano em 10 anos (%)", 9, "pct", "ind"),
-         ("val5", "Valorização média por ano em 5 anos (%)", 9, "pct", "ind"),
+         ("val_sempre", "Valorização média por ano desde sempre (%)", 7, "pct", "ind"),   # V338: mais estreitas
+         ("val10", "Valorização média por ano em 10 anos (%)", 7, "pct", "ind"),
+         ("val5", "Valorização média por ano em 5 anos (%)", 7, "pct", "ind"),
          ("val3", "Valorização média por ano em 3 anos (%)", 9, "pct", "ind"),
-         ("val1", "Valorização em 1 ano (%)", 9, "pct", "ind"),
+         ("val1", "Valorização em 1 ano (%)", 7, "pct", "ind"),
          ("inc1a", "Inclinação da reta de 1 ano, cotações diárias (% por ano)", 9, "pct", "ind"),
          ("r2_1a", "Regularidade da reta de 1 ano (R², 0 a 1)", 7, "num1", "ind"),
          ("inc6m", "Inclinação da reta de 6 meses, cotações diárias (% por ano)", 9, "pct", "ind"),
@@ -396,7 +396,7 @@ COLS += [("ppo", "PPO 12/26 (%)", 10, "pct", "ind"), ("ppo_sinal", "PPO: linha d
          ("vol1a", "Volatilidade do último ano (desvio-padrão anual das variações diárias) (%)", 9, "pct", "ind"),
          ("rec_media", "Recomendação média dos analistas (1 compra forte … 5 venda)", 7, "num1", "ind"),
          ("fator_tend", "Fator de tendência (multiplica a nota geral)", 7, "num1", "ind"),
-         ("mom6", "Subida 6 meses (%)", 11, "pct", "ind"), ("ref6m", "Preço há 6 meses", 11, "preco", "ind"),
+         ("mom6", "Subida 6 meses (%)", 7, "pct", "ind"), ("ref6m", "Preço há 6 meses", 11, "preco", "ind"),
          ("roic", "ROIC (EBIT após impostos / capital investido) (%)", 12, "pct", "fund"),
          ("gpa", "Lucro bruto / ativo total (%)", 11, "pct", "fund"),
          ("fcf_lucro", "FCF / lucro líquido (×)", 10, "num1", "fund"),
@@ -480,7 +480,7 @@ COLS = [c for c in COLS[:_i] if c[0] != "nota_geral"] + [_nglob, _dec] + G_COLS 
 R_COLS = [("rentab", "Rentabilidade (%/ano: média dos rendimentos mensais ponderada pela meia-vida; ordena)", 12, "pct", "rent"),
           ("entra", "Cumpre os critérios (folha Critérios)", 7, "txt", "rent"),
           ("vis", "À vista (filtro da ordenação: sim)", 5, "txt", "rent"),                     # V283 (V325: escondida)
-          ("falha", "Critérios que falham (nº da linha na folha Critérios)", 24, "txt", "rent")]   # V325
+          ("falha", "Critérios que falham (nº da linha na folha Critérios)", 10, "txt", "rent")]   # V325 (V338: 10)
 _mov = ["mom6", "val1", "val5", "val10", "val_sempre", "fator_tend"]   # V278: e os 6 meses
 _movc = [next(c for c in COLS if c[0] == k_) for k_ in _mov]
 _movc = [(k_, h_, 11 if f_ == "pct" else 9, f_, "rent") for k_, h_, w_, f_, g_ in _movc]   # V276: cabem +100%
@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V336", "07/12/2026"
+VERSAO, DATA_VERSAO = "V338", "07/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1997,9 +1997,10 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
           "BF8F00", "7F6000", 9)                   # V334
     ws.merge_cells("R4:T4")
-    ws["R5"] = "Média X a AA <"                   # 6 meses e Val 1, 5 e 10 anos
-    ws["R5"].font = Font(size=10, bold=True)
-    ws["R5"].alignment = Alignment(horizontal="right", vertical="center")
+    ws["R5"] = "Média rentabilidades (col. X a AA) <"   # 6 meses e Val 1, 5 e 10 anos
+    ws["R5"].font = Font(size=9, bold=True)
+    ws["R5"].alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
+    ws.row_dimensions[5].height = 26
     ws.merge_cells("R5:S5")
     ws[C_SEMINT] = 0.05
     ws[C_SEMINT].number_format = "0.0%"
@@ -2381,9 +2382,13 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
                 ws.cell(L0 + 1 + linhas.index(d_), COL["vis"]).value = None
                 ws.row_dimensions[L0 + 1 + linhas.index(d_)].hidden = True   # V303: o filtro «À vista» já aplicado
         ws.auto_filter.add_filter_column(COL["vis"] - 1, ["sim"])
-        for k_, w_ in (("rentab", 11), ("entra", 9), ("vis", 5), ("falha", 24), ("mom6", 10), ("val1", 10), ("val5", 10), ("val10", 10), ("val_sempre", 10),
+        for k_, w_ in (("rentab", 11), ("entra", 9), ("vis", 5), ("falha", 10), ("mom6", 7), ("val1", 7), ("val5", 7), ("val10", 7), ("val_sempre", 7),
                        ("fator_tend", 8)):           # V277: cabem percentagens acima de 100%
             ws.column_dimensions[let(COL[k_])].width = w_
+        for r_ in range(L0 + 1, L0 + MAX_LINHAS + 1):  # V338: colunas W a AB em letra 9
+            for k_ in ("falha", "val_sempre"):
+                c_ = ws.cell(r_, COL[k_])
+                c_.font = Font(size=9, bold=c_.font.bold, color=c_.font.color)
         from openpyxl.formatting.rule import ColorScaleRule as _CSR
         guardar_crit(idx, criterio)
         for d_ in linhas:
@@ -6115,11 +6120,19 @@ def folha_apagados(wb):
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="7F7F7F")
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         ws.column_dimensions[get_column_letter(j)].width = w
+    bd_ = Border(*(Side(style="thin", color="BFBFBF"),) * 4)   # V337: tabela formatada (1000 linhas)
+    am_ = PatternFill("solid", fgColor="FFF2CC")
+    for i in range(AC_L0 + 1, AC_L0 + 1001):
+        for j in range(1, 6):
+            ws.cell(i, j).border = bd_
+        ws.cell(i, 1).fill = am_
+        ws.cell(i, 1).alignment = Alignment(horizontal="center")
+        ws.cell(i, 4).alignment = Alignment(horizontal="center")
+        ws.cell(i, 5).alignment = Alignment(horizontal="center")
     for i, (t, v) in enumerate(sorted(apag_mao().items()), start=AC_L0 + 1):
         v = (list(v or []) + [None] * 3)[:3]
         for j, x in enumerate([None, t] + v, 1):
             ws.cell(i, j, x)
-        ws.cell(i, 1).alignment = Alignment(horizontal="center")
     for c_, w_ in (("F", 3), ("G", 14), ("H", 14), ("I", 14)):
         ws.column_dimensions[c_].width = w_
     for r_, txt_, url_, cor_ in ((AC_L0, "☑ MARCAR (x) AÇÕES NÃO DISPONÍVEIS NOS PAINÉIS", "apaginex/a", "7F7F7F"),
@@ -11123,7 +11136,7 @@ def moedas_atuais():
 
 
 # células das escolhas de moedas (folha, célula, grupo)
-MOEDA_CEL = [(1, "A7", "a"), (2, "A7", "e"), ("Compra", "H3", "a"), ("Compra", "J3", "e"),
+MOEDA_CEL = [(1, "A7", "a"), (2, "A7", "e"), ("Compra", "J3", "a"), ("Compra", "M3", "e"),   # V337: Compra J3 / M3
              ("Simulador", "F3", "a"), ("Simulador", "H3", "e")]
 
 
@@ -11169,7 +11182,20 @@ COMPRA_PADRAO = {"min_a": None, "min_e": None, "total": 1000.0, "pct_a": 0.6, "s
 CMP_N_TXT = ("Ações: só as N melhores (vazio = todas)", "ETFs: só os N melhores (vazio = todos)")
 CMP_ROD_TXT = "Rodar (x): os N que tenho menos (não os N melhores)"                                 # V275
 DIST_OPC = ["De forma igual", "Às notas"]        # V236: distribuição proporcional (Compra H7, Simulador J7)
-CMP_IGUAL = 'LEFT(UPPER(TRIM($H$7)),2)="DE"'       # V236: «De forma igual»
+CMP_IGUAL = 'LEFT(UPPER(TRIM($M$7)),2)="DE"'       # V236: «De forma igual» (V337: M7, era H7)
+CMP_LB, CMP_VL = "I", "M"                          # V337: rótulos (I:L) e valores (M) das linhas 4-7 (eram G / H)
+
+
+def _cmp_pos(ex):
+    """V337: onde estão os N / rodar / distribuição na folha Compra -> (coluna dos rótulos, coluna dos valores).
+    Lê a disposição nova (I / M) e a antiga (G / H), para não perder as escolhas no 1.º ▶ ATUALIZAR."""
+    try:
+        r_ = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{CMP_LB}4"}])[0][0][0]
+        if txt(r_) == CMP_N_TXT[0]:
+            return CMP_LB, CMP_VL
+    except BaseException:
+        pass
+    return "G", "H"
 CMP_ESP_TXT = "Contar com os «esperar» (x)"     # V226: D10
 CMP_ESP_FORA = 'AND(UPPER(TRIM($D$10))<>"X",ISNUMBER(SEARCH(": esperar",${c}{r})))'   # V226: «esperar» fora da conta
 CMP_L0 = 21                     # primeira linha da tabela de resultados da folha Compra (V163: 13 -> 19; V166: 21)
@@ -11225,7 +11251,7 @@ def folha_compra(wb):
                 "FIXOS (linhas 13-17): até 5 ações e 5 ETFs que entram sempre (mesmo sem cumprir os critérios), com a % "
                 "escrita do valor do seu grupo (ex.: 60% dos ETFs no S&P 500); o resto do grupo divide-se pela Nota Global "
                 "pelos outros. Escolhe o nome na lista (pela ordem das folhas Ações / ETFs): o ticker aparece sozinho. "
-                "H4 / H5: só as N ações / os N ETFs com melhor Rentabilidade entre os que cumprem os mínimos (vazio = "
+                "M4 / M5: só as N ações / os N ETFs com melhor Rentabilidade entre os que cumprem os mínimos (vazio = "
                 "todos; os com x e os «esperar» que ficam de fora não contam para o N; os fixos são à parte).")
     ws["C2"].alignment = Alignment(wrap_text=True, vertical="top")
     ws["C2"].font = Font(italic=True, size=9, color="595959")
@@ -11252,41 +11278,47 @@ def folha_compra(wb):
     ws["E4"] = ws["E5"] = None                     # V204: a nota pelos ganhos (0-5) não tem os escalões da decisão
     from openpyxl.worksheet.datavalidation import DataValidation as _DV
     m_ = moedas_atuais()                                   # V261: moedas (ações H3, ETFs J3)
-    for cel_l, txt_l, cel_v, k_m in (("G3", "Moedas: ações", "H3", "a"), ("I3", "ETFs", "J3", "e")):
+    # V337: tudo mais à direita (rótulos I:L, valores M; botões depois das colunas escondidas), para os textos
+    # das colunas E/F não ficarem por baixo
+    for cel_l, txt_l, cel_v, k_m, mg_ in (("I3", "Moedas: ações", "J3", "a", "J3:K3"), ("L3", "ETFs", "M3", "e", "M3:N3")):
         ws[cel_l] = txt_l
         ws[cel_l].font, ws[cel_l].alignment = Font(bold=True), Alignment(horizontal="right")
         ws[cel_v] = m_[k_m]
         ws[cel_v].fill, ws[cel_v].border, ws[cel_v].font = amarelo, borda, Font(bold=True, size=9)
+        ws.merge_cells(mg_)
         dv_m = _DV(type="list", formula1='"' + ",".join(MOEDA_OPC) + '"', allow_blank=False)
         ws.add_data_validation(dv_m)
         dv_m.add(cel_v)
-    botao(ws, "K3", "✓ MOEDAS", f"{PROTOCOLO}://moedas/compra", "7F6000", "4D3A00", 9)
+    botao(ws, "V3", "✓ MOEDAS", f"{PROTOCOLO}://moedas/compra", "7F6000", "4D3A00", 9)
     for r_, k_, t_ in ((4, "n_a", CMP_N_TXT[0]), (5, "n_e", CMP_N_TXT[1])):   # V254: N máximo de cada tipo
-        ws[f"G{r_}"] = t_
-        ws[f"G{r_}"].font, ws[f"G{r_}"].alignment = Font(bold=True), Alignment(horizontal="right")
-        ws[f"H{r_}"] = p.get(k_) if isinstance(p.get(k_), (int, float)) and p.get(k_) > 0 else None
-        ws[f"H{r_}"].fill, ws[f"H{r_}"].border, ws[f"H{r_}"].number_format = amarelo, borda, "0"
-        ws[f"H{r_}"].font, ws[f"H{r_}"].alignment = Font(bold=True, size=12), Alignment(horizontal="center")
-    ws["G6"] = CMP_ROD_TXT                                                  # V275
-    ws["G6"].font, ws["G6"].alignment = Font(bold=True, size=9), Alignment(horizontal="right", wrap_text=False)   # V325
-    ws["H6"] = p.get("rodar") or None
-    ws["H6"].fill, ws["H6"].border = amarelo, borda
-    ws["H6"].font, ws["H6"].alignment = Font(bold=True, size=12), Alignment(horizontal="center")
+        ws[f"{CMP_LB}{r_}"] = t_
+        ws[f"{CMP_LB}{r_}"].font, ws[f"{CMP_LB}{r_}"].alignment = Font(bold=True), Alignment(horizontal="right")
+        ws.merge_cells(f"{CMP_LB}{r_}:L{r_}")
+        ws[f"{CMP_VL}{r_}"] = p.get(k_) if isinstance(p.get(k_), (int, float)) and p.get(k_) > 0 else None
+        ws[f"{CMP_VL}{r_}"].fill, ws[f"{CMP_VL}{r_}"].border, ws[f"{CMP_VL}{r_}"].number_format = amarelo, borda, "0"
+        ws[f"{CMP_VL}{r_}"].font, ws[f"{CMP_VL}{r_}"].alignment = Font(bold=True, size=12), Alignment(horizontal="center")
+    ws[f"{CMP_LB}6"] = CMP_ROD_TXT                                          # V275
+    ws[f"{CMP_LB}6"].font, ws[f"{CMP_LB}6"].alignment = Font(bold=True, size=9), Alignment(horizontal="right")
+    ws.merge_cells(f"{CMP_LB}6:L6")
+    ws[f"{CMP_VL}6"] = p.get("rodar") or None
+    ws[f"{CMP_VL}6"].fill, ws[f"{CMP_VL}6"].border = amarelo, borda
+    ws[f"{CMP_VL}6"].font, ws[f"{CMP_VL}6"].alignment = Font(bold=True, size=12), Alignment(horizontal="center")
     ws["E6"] = ('=IF(ISNUMBER(D6),IF(ISNUMBER(D7),"Ações: "&FIXED(D6*D7,2)&" € · ETFs: "&FIXED(D6*(1-D7),2)&" €",'
                 '"Ações e ETFs juntos: "&FIXED(D6,2)&" €"),"")')
     ws["E7"] = '=IF(ISNUMBER(D7),"ETFs: "&TEXT(1-D7,"0%"),"sem divisão")'
     # V236: distribuição proporcional (sempre escolhida): com % -> dentro de cada grupo; sem % -> por todos juntos
     from openpyxl.worksheet.datavalidation import DataValidation
     from openpyxl.formatting.rule import FormulaRule
-    ws["G7"] = "Distribuição proporcional"
-    ws["G7"].font, ws["G7"].alignment = Font(bold=True), Alignment(horizontal="right")
-    ws["H7"] = p.get("dist") if p.get("dist") in DIST_OPC else DIST_OPC[1]
-    ws["H7"].fill, ws["H7"].border, ws["H7"].font = amarelo, borda, Font(bold=True, size=12)
-    ws["H7"].alignment = Alignment(horizontal="center")
-    ws.merge_cells("H7:I7")
+    ws[f"{CMP_LB}7"] = "Distribuição proporcional"
+    ws[f"{CMP_LB}7"].font, ws[f"{CMP_LB}7"].alignment = Font(bold=True), Alignment(horizontal="right")
+    ws.merge_cells(f"{CMP_LB}7:L7")
+    ws[f"{CMP_VL}7"] = p.get("dist") if p.get("dist") in DIST_OPC else DIST_OPC[1]
+    ws[f"{CMP_VL}7"].fill, ws[f"{CMP_VL}7"].border, ws[f"{CMP_VL}7"].font = amarelo, borda, Font(bold=True, size=12)
+    ws[f"{CMP_VL}7"].alignment = Alignment(horizontal="center")
+    ws.merge_cells(f"{CMP_VL}7:N7")
     dv_d = DataValidation(type="list", formula1='"' + ",".join(DIST_OPC) + '"', allow_blank=False)
     ws.add_data_validation(dv_d)
-    dv_d.add("H7")
+    dv_d.add(f"{CMP_VL}7")
     ws.conditional_formatting.add("D7", FormulaRule(formula=["ISBLANK($D$7)"], fill=PatternFill("solid", bgColor="D9D9D9"),
                                                     font=Font(color="808080")))
     for c_ in ("E6", "E7"):
@@ -11297,15 +11329,17 @@ def folha_compra(wb):
                  "o valor passa para os outros do grupo. Muda logo, sem recalcular.")
     for c_ in ("E8", "E9", "E10"):
         ws[c_].font = Font(italic=True, size=9, color="808080")
-    botao(ws, "K4", "▶ CALCULAR COMPRA", "painelacoes://compra", "548235", "375623", 14)
-    ws.merge_cells("K4:M5")
-    botao(ws, "K8", "📤 ENVIAR PIE ÚNICA (Trading212)", "painelacoes://pieu", "7030A0", "4B1F6F", 11)   # V320/V322:
-    ws.merge_cells("K8:M8")                       # dois botões (as colunas O e P estão escondidas)
-    botao(ws, "K10", "📤 ENVIAR PIES AÇÕES E ETFS (Trading212)", "painelacoes://pie", "8E5BB5", "4B1F6F", 11)
-    ws.merge_cells("K10:M10")
-    ws["K7"] = ("Nota Global (Negócio/Preço + Ganhos, pesos na folha Ponderações): cores ≥ verde-escuro da Ponderações (E78/E79, 4 por omissão) · ≥ 3,5 "
+    botao(ws, "V4", "▶ CALCULAR COMPRA", "painelacoes://compra", "548235", "375623", 14)   # V337: depois das
+    ws.merge_cells("V4:Y5")                                                              # colunas escondidas
+    botao(ws, "V8", "📤 ENVIAR PIE ÚNICA (Trading212)", "painelacoes://pieu", "7030A0", "4B1F6F", 11)   # V320/V322
+    ws.merge_cells("V8:Y8")
+    botao(ws, "V10", "📤 ENVIAR PIES AÇÕES E ETFS (Trading212)", "painelacoes://pie", "8E5BB5", "4B1F6F", 11)
+    ws.merge_cells("V10:Y10")
+    for c_ in ("X", "Y"):
+        ws.column_dimensions[c_].width = 12
+    ws["V7"] = ("Nota Global (Negócio/Preço + Ganhos, pesos na folha Ponderações): cores ≥ verde-escuro da Ponderações (E78/E79, 4 por omissão) · ≥ 3,5 "
                 "verde · ≥ 3 verde claro · ≥ 2,25 laranja · ≥ 1,5 amarelo · abaixo, vermelho")
-    ws["K7"].font = Font(size=9, color="595959")
+    ws["V7"].font = Font(size=9, color="595959")
     # --- fixos (V163) ---
     ws["C11"] = "Fixos: entram sempre, com esta % do valor do grupo (o resto divide-se pela nota pelos ganhos)"
     ws["C11"].font = Font(bold=True, size=11, color="1F4E79")
@@ -11523,12 +11557,16 @@ def _compra_ler_opcoes(ex):
     if isinstance(p["pct_a"], (int, float)) and p["pct_a"] > 1:
         p["pct_a"] /= 100
     try:
-        dv_ = txt(ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "H7"}])[0][0][0])
+        lb_, vl_ = _cmp_pos(ex)                    # V337: I/M (ou G/H na folha antiga)
+        dv_ = txt(ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{vl_}7"}])[0][0][0])
         p["dist"] = DIST_OPC[0] if dv_.strip().lower().startswith("de") else DIST_OPC[1]
     except Exception:
         pass
     try:                                          # V254: só as N melhores de cada tipo
-        rn_ = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "G4:H5"}])[0]
+        lb_, vl_ = _cmp_pos(ex)
+        rr_ = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{lb_}4:{lb_}5"},
+                      {"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{vl_}4:{vl_}5"}])
+        rn_ = [[a_[0], b_[0]] for a_, b_ in zip(rr_[0], rr_[1])]
         for lin_, k_, t_ in zip(rn_, ("n_a", "n_e"), CMP_N_TXT):
             if txt(lin_[0]) == t_:
                 x_ = _num_ou(lin_[1])
@@ -11536,7 +11574,9 @@ def _compra_ler_opcoes(ex):
     except Exception:
         pass
     try:                                          # V275: rodar (G6 / H6)
-        r6_ = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "G6:H6"}])[0][0]
+        lb_, vl_ = _cmp_pos(ex)
+        rr_ = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{lb_}6"}, {"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{vl_}6"}])
+        r6_ = [rr_[0][0][0], rr_[1][0][0]]
         p["rodar"] = "x" if txt(r6_[0]) == CMP_ROD_TXT and txt(r6_[1]).lower() == "x" else ""
     except Exception:
         pass
@@ -12603,7 +12643,7 @@ def folha_simulador(wb):
                  "disto na data da compra; opções 9 e 11: só entram os de nota de hoje ≥ isto; vazio = sem mínimo. Na 3 e "
                  "na 6 a nota mínima é a F6 · F13: lucro do título (valor / o que custou − 1) a partir do qual se roda)")
     ws["G13"].font = Font(italic=True, size=9, color="808080")
-    ws["G11"] = ("(opção 0: o N de ações/ETFs, a % em ações e a distribuição vêm da folha Compra (G4:H5, D7, H7); "
+    ws["G11"] = ("(opção 0: o N de ações/ETFs, a % em ações e a distribuição vêm da folha Compra (M4:M5, D7, M7); "
                  "o investimento inicial (F4) e cada reforço (F5) dividem-se por essa % · opções 7, 8: cada reforço põe estes valores em cada parte, na "
                  "periodicidade escolhida; o investimento inicial reparte-se na mesma proporção)")
     ws["G11"].font = Font(italic=True, size=9, color="808080")
@@ -16230,9 +16270,12 @@ def _sim_ler_compra(ex):
     (G4:H5) e a distribuição (H7)."""
     c = {"min_a": None, "min_e": None, "pct_a": None, "n_a": None, "n_e": None, "dist": None}
     try:
+        lb_, vl_ = _cmp_pos(ex)                    # V337
         r = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": "D4:D7"},
-                    {"op": "ler", "folha": FOLHA_COMPRA, "rng": "G4:H5"},
-                    {"op": "ler", "folha": FOLHA_COMPRA, "rng": "H7"}])
+                    {"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{lb_}4:{lb_}5"},
+                    {"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{vl_}7"},
+                    {"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{vl_}4:{vl_}5"}])
+        r[1] = [[a_[0], b_[0]] for a_, b_ in zip(r[1], r[3])]
         for k, lin in zip(("min_a", "min_e", None, "pct_a"), r[0]):
             x = _num_ou(lin[0])
             if k and x is not None:
