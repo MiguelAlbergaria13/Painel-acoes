@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V341", "07/12/2026"
+VERSAO, DATA_VERSAO = "V343", "07/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1144,8 +1144,8 @@ FOLHA_MOV = "Ordens"                              # V314: era «Os meus títulos
 FOLHA_MOV_ANT2 = "Os meus títulos"                # V314: nome de V302-V313 (lido se ainda existir)
 FOLHA_MOV_ANT = "Posição"                         # V237: compras e vendas (daqui vêm os x, o nº e o preço médio)
 FICH_MOV = os.path.join(PASTA_AUX, BASE + "_movimentos.json")
-MOV_CAB = ["Plataforma", "Operação", "Título", "Tipo", "Ticker", "Data", "Quantidade", "Valor (€)", "Preço por ação (€)",
-           "Despesas (€)"]                        # V256: comissões, taxas de câmbio, impostos (descontam no lucro)
+MOV_CAB = ["Plataforma", "Operação", "Título", "Tipo", "Ticker", "Data", "Quantidade", "Valor com despesas (€)",
+           "Preço por ação (€)", "Despesas (€) (informativo)"]   # V342: o valor já inclui as despesas (o «Gross Total» da Trading 212)
 MOV_L0, MOV_MAX = 6, 1000                         # cabeçalho na linha 5 (colunas B a K)
 PLATAFORMAS = ["TRD212", "IBKR"]
 OPERACOES = ["Compra", "Venda"]
@@ -1310,12 +1310,11 @@ def pos_serie(movs, moedas):
                 continue
             s_ = -1 if m["op"] == "Venda" else 1
             q[m["ticker"]] = q.get(m["ticker"], 0.0) + s_ * m["qtd"]
-            dsp = m.get("desp") or 0.0             # V256: despesas: mais pago na compra, menos recebido na venda
-            if s_ > 0:
-                pago += m["valor"] + dsp
+            if s_ > 0:                             # V342: o valor já inclui as despesas (pago / recebido)
+                pago += m["valor"]
             else:
-                rec += m["valor"] - dsp
-            fl.append((d_.to_pydatetime(), -(m["valor"] + dsp) if s_ > 0 else m["valor"] - dsp))
+                rec += m["valor"]
+            fl.append((d_.to_pydatetime(), -m["valor"] if s_ > 0 else m["valor"]))
         if pago <= 0:
             return None, None
         lin = tab.loc[tab.index <= dia]
@@ -1336,7 +1335,7 @@ def pos_serie(movs, moedas):
         sub = [m for m in ms if tp is None or (m.get("tipo") or "Ação") == tp]
         if sub:
             fl_ = [(pd.Timestamp(m["data"]).to_pydatetime(),
-                    (m["valor"] - (m.get("desp") or 0.0) if m["op"] == "Venda" else -m["valor"] - (m.get("desp") or 0.0)))
+                    (m["valor"] if m["op"] == "Venda" else -m["valor"]))   # V342: valor com despesas
                    for m in sub]
             _, val_ = None, None
             q = {}
@@ -1365,7 +1364,8 @@ def folha_movimentos(wb, linhas, etfs, movs):
     ws["B2"] = ("Cada compra ou venda numa linha (valores em €, positivos; uma venda não muda o preço médio de compra). "
                 "Daqui vêm, em cada atualização, os x de «Detido», o nº de ações, o preço médio de compra e a corretora "
                 "das folhas Ações e ETFs. O gráfico do Resultado e da TIR aparece no ▣ VER POSIÇÃO. "
-                "Despesas (coluna K): comissões, câmbio, impostos dessa compra ou venda: descontam no lucro e na TIR.")
+                "Valor (coluna I) COM despesas: o total pago na compra ou recebido na venda (na Trading 212, o «Gross Total»). "
+                "Despesas (coluna K): só informativo (comissões, câmbio, impostos já incluídos no valor).")
     ws["B2"].font = Font(italic=True, size=9, color="595959")
     ws["B2"].alignment = Alignment(wrap_text=True, vertical="top")
     ws.merge_cells("B2:K3")
@@ -1441,8 +1441,7 @@ def dados_posicao(linhas, etfs):
                 desp_t[m.get("ticker")] = desp_t.get(m.get("ticker"), 0.0) + m["desp"]
                 desp["etfs" if m.get("tipo") == "ETF" else "acoes"] += m["desp"]
         tk_nm = {txt(d.get("nome")): txt(d.get("ticker")).upper() for d in list(linhas) + list(etfs)}
-        for t_ in tit:
-            t_[3] -= desp_t.get(tk_nm.get(t_[0]), 0.0)
+        # V342: as despesas já estão no valor de cada ordem (não se descontam outra vez)
     except Exception:
         pass
     desp["total"] = desp["acoes"] + desp["etfs"]
@@ -1458,8 +1457,8 @@ def dados_posicao(linhas, etfs):
             for k_, tp_ in (("acoes", "Ação"), ("etfs", "ETF")):
                 sub = [m for m in movs if m.get("ticker") and m.get("valor") and (m.get("tipo") or "Ação") == tp_]
                 if sub:
-                    pago = sum(m["valor"] + (m.get("desp") or 0.0) for m in sub if m["op"] != "Venda")
-                    rec = sum(m["valor"] - (m.get("desp") or 0.0) for m in sub if m["op"] == "Venda")
+                    pago = sum(m["valor"] for m in sub if m["op"] != "Venda")   # V342: com despesas
+                    rec = sum(m["valor"] for m in sub if m["op"] == "Venda")
                     tot[k_] = (pago - rec, tot[k_][1])   # valor atual − investido = atual + recebido − pago
             tot["total"] = (tot["acoes"][0] + tot["etfs"][0], tot["acoes"][1] + tot["etfs"][1])
             # último ponto = o do resumo (preços da última atualização) — V299: só se TODOS os títulos que tens têm o
@@ -1559,7 +1558,7 @@ def janela_posicao():
                           foreground=cor if 4 <= j <= 5 else cor_t).grid(row=i, column=j, sticky="ew", padx=6, pady=1)
         ttk.Label(raiz, padding=(18, 2, 12, 0), foreground="#595959", font=("Segoe UI", 9), justify="left",
                   text=(f"Despesas (comissões, etc.): {fmt_eur((dp.get('desp') or {}).get('total') or 0)} "
-                        "(já descontadas no lucro e na TIR).\n" if (dp.get("desp") or {}).get("total") else "")
+                        "(já incluídas nos valores das ordens).\n" if (dp.get("desp") or {}).get("total") else "")
                   + "Beta = volatilidade comparada com o mercado (S&P 500): 1 = oscila como o mercado; "
                        "1,3 = oscila 30% mais; 0,7 = oscila 30% menos.\nBeta médio: média dos títulos, "
                        "ponderada pelo valor atual de cada um.").pack(fill="x")
