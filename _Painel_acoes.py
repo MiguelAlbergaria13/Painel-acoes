@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V333", "06/12/2026"
+VERSAO, DATA_VERSAO = "V335", "07/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1994,6 +1994,17 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws.row_dimensions[2].height = 24
     ws.merge_cells("R2:T2")                       # V302/V303: longe do ↕ ORDENAR (V325: + uma coluna)
     botao(ws, "R2", "✖ APAGAR MARCADOS (x col. A)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
+    botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
+          "BF8F00", "7F6000", 9)                   # V334
+    ws.merge_cells("R4:T4")
+    ws["R5"] = "Média 6 m e Val 1, 5 e 10 anos <"
+    ws["R5"].font = Font(size=8, bold=True)
+    ws["R5"].alignment = Alignment(horizontal="right", vertical="center", shrink_to_fit=True)
+    ws.merge_cells("R5:S5")
+    ws[C_SEMINT] = 0.05
+    ws[C_SEMINT].number_format = "0.0%"
+    ws[C_SEMINT].fill = PatternFill("solid", fgColor="FFF2CC")
+    ws[C_SEMINT].alignment = Alignment(horizontal="center")
     if not ranking:                               # V304: folha ETFs
         ws.merge_cells("W2:Y2")
         botao(ws, "W2", "➕ AÇÕES DOS ETFs QUE FALTAM", f"{PROTOCOLO}://acoesetf", "548235", "375623", 9)
@@ -5298,6 +5309,7 @@ def acoes_em_falta(linhas, etfs, comp):
 
 
 FORCAR_SO_A = None    # V304: atualizar só estes tickers nas Ações (os outros ficam com os preços de agora)
+FORCAR_SO_E = None    # V334: idem nos ETFs (↩ RECUPERAR na folha Apagados)
 
 
 def acrescentar_acoes_dos_etfs():
@@ -5742,6 +5754,7 @@ def incluir_novos(novos):
 
 
 FICH_APAG = os.path.join(PASTA_AUX, BASE + "_titulos_apagados.json")   # V251
+C_SEMINT = "T5"         # V334: média mínima para ☑ MARCAR … SEM INTERESSE
 FOLHA_APAG = "Apagados"                                # V302: os apagados com ✖ APAGAR MARCADOS
 _APAG_MAO = {}
 
@@ -6085,33 +6098,72 @@ def apag_mao_gravar(d):
 
 
 def folha_apagados(wb):
-    """V302: a lista dos títulos apagados. Para um voltar: apaga a linha aqui e faz ▶ ATUALIZAR."""
+    """V302: a lista dos títulos apagados. V334: coluna A para marcar (x) e botões para marcar os que já não existem
+    e recuperar os marcados (voltam logo ao painel, com os dados descarregados)."""
     ws = wb.create_sheet(FOLHA_APAG)
     ws["A1"] = "Títulos apagados (com ✖ APAGAR MARCADOS nas folhas Ações / ETFs)"
     ws["A1"].font = Font(size=14, bold=True)
     ws["A2"] = ("Não voltam ao painel (nem pelas listas do script, nem pela folha Acrescentados, nem pelas ações dos ETFs) e "
-                "deixam de ser descarregados. Para um voltar: apaga a linha dele aqui e faz ▶ ATUALIZAR.")
+                "deixam de ser descarregados. Para voltarem: x na coluna A e ↩ RECUPERAR (ou apaga a linha e ▶ ATUALIZAR).")
     ws["A2"].font = Font(italic=True, size=9, color="595959")
-    for j, (h, w) in enumerate(zip(("Ticker Yahoo", "Empresa / ETF", "Tipo", "Apagado em"), (16, 40, 8, 14)), 1):
+    for j, (h, w) in enumerate(zip(APAG_CAB, (9, 16, 40, 8, 14)), 1):
         c = ws.cell(AC_L0, j, h)
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="7F7F7F")
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         ws.column_dimensions[get_column_letter(j)].width = w
     for i, (t, v) in enumerate(sorted(apag_mao().items()), start=AC_L0 + 1):
         v = (list(v or []) + [None] * 3)[:3]
-        for j, x in enumerate([t] + v, 1):
+        for j, x in enumerate([None, t] + v, 1):
             ws.cell(i, j, x)
+        ws.cell(i, 1).alignment = Alignment(horizontal="center")
+    for c_, w_ in (("F", 3), ("G", 14), ("H", 14), ("I", 14)):
+        ws.column_dimensions[c_].width = w_
+    for r_, txt_, url_, cor_ in ((AC_L0, "☑ MARCAR (x) AÇÕES NÃO DISPONÍVEIS NOS PAINÉIS", "apaginex/a", "7F7F7F"),
+                                 (AC_L0 + 1, "☑ MARCAR (x) ETFs NÃO DISPONÍVEIS NOS PAINÉIS", "apaginex/e", "7F7F7F"),
+                                 (AC_L0 + 3, "↩ RECUPERAR AÇÕES MARCADAS (x)", "apagrec/a", "548235"),
+                                 (AC_L0 + 4, "↩ RECUPERAR ETFs MARCADOS (x)", "apagrec/e", "548235")):
+        botao(ws, f"G{r_}", txt_, f"{PROTOCOLO}://{url_}", cor_, "404040", 9)
+        ws.merge_cells(f"G{r_}:I{r_}")
+    ws[f"G{AC_L0 + 6}"] = ("«Não disponíveis nos painéis»: não estão na folha Ações / ETFs (nem a mesma empresa noutra "
+                           "bolsa). ↩ RECUPERAR: tira-os daqui, põe-nos na folha Acrescentados e descarrega logo os dados deles.")
+    ws[f"G{AC_L0 + 6}"].font = Font(italic=True, size=9, color="595959")
+    ws[f"G{AC_L0 + 6}"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells(f"G{AC_L0 + 6}:I{AC_L0 + 10}")
     ws.freeze_panes = f"A{AC_L0 + 1}"
+
+
+APAG_CAB = ("Marcar (x)", "Ticker Yahoo", "Empresa / ETF", "Tipo", "Apagado em")
+
+
+def _apag_ler(ex):
+    """V334: linhas da folha Apagados -> [(marca, ticker, nome, tipo, data)] (também na disposição antiga, sem coluna A)."""
+    r = ex.ops([{"op": "ler", "folha": FOLHA_APAG, "rng": f"A{AC_L0}:E{AC_L0 + MAX_LINHAS}"}])[0]
+    if not r:
+        return None
+    cab = [txt(x) for x in r[0]]
+    if cab[:2] == list(APAG_CAB[:2]):
+        return [((txt(l[0]).lower() == "x"), txt(l[1]).upper(), txt(l[2]), txt(l[3]), l[4]) for l in r[1:] if txt(l[1])]
+    if cab[:1] == ["Ticker Yahoo"]:
+        return [(False, txt(l[0]).upper(), txt(l[1]), txt(l[2]), l[3]) for l in r[1:] if txt(l[0])]
+    return None
+
+
+def _apag_escrever(ex, linhas):
+    vals = [[("x" if m else None), t, n, tp, d] for m, t, n, tp, d in linhas]
+    vals += [[None] * 5 for _ in range(MAX_LINHAS - len(vals))]
+    ex.ops([{"op": "escrever", "folha": FOLHA_APAG, "rng": f"A{AC_L0 + 1}:E{AC_L0 + MAX_LINHAS}", "valores": vals}],
+           guardar=True)
 
 
 def ler_apagados_folha(ex):
     """V302: os que o utilizador tirou da folha Apagados voltam (saem da lista)."""
     try:
-        r = ex.ops([{"op": "ler", "folha": FOLHA_APAG, "rng": f"A{AC_L0}:A{AC_L0 + MAX_LINHAS}"}])[0]
+        lin = _apag_ler(ex)
     except BaseException:
         return
-    if not r or txt(r[0][0]) != "Ticker Yahoo":
+    if lin is None:
         return
-    na_folha = {txt(l[0]).upper() for l in r[1:] if txt(l[0])}
+    na_folha = {t for _, t, *_ in lin}
     d = dict(apag_mao())
     voltam = [t for t in d if t not in na_folha]
     if voltam:
@@ -6122,6 +6174,130 @@ def ler_apagados_folha(ex):
         g["apag"] = sorted(set(g.get("apag", [])) - set(voltam))
         _gravar_json(FICH_APAG, g)
         print(f"Folha Apagados: {len(voltam)} título(s) voltam ao painel: " + ", ".join(voltam[:12]))
+
+
+def marcar_apag_inexistentes(tipo):
+    """V334/V335: ☑ MARCAR (x) … NÃO DISPONÍVEIS NOS PAINÉIS (folha Apagados): x nos apagados que não estão na folha
+    Ações / ETFs (nem o ticker nem a mesma empresa noutra bolsa) — os que vale a pena recuperar."""
+    ex = Excel(FICHEIRO)
+    lin = _apag_ler(ex)
+    if lin is None:
+        raise SystemExit("A folha Apagados é de outra versão: carrega primeiro em ▶ ATUALIZAR.")
+    tp_ = "ETF" if tipo == "e" else "Ação"
+    idx = 2 if tipo == "e" else 1
+    ultima = get_column_letter(len(COLS))
+    painel = linhas_por_cabecalho(ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0], idx)
+    tks = {txt(d.get("ticker")).upper() for d in painel if txt(d.get("ticker"))}
+    nomes = {nome_norm(_nome_de(d.get("nome"))) for d in painel} - {None, ""}
+    nao = [t for m, t, n, tp, d in lin if (tp or "Ação") == tp_ and t not in tks
+           and (nome_norm(_nome_de(n)) or "?") not in nomes]
+    novas = [((m or t in nao) if (tp or "Ação") == tp_ else m, t, n, tp, d) for m, t, n, tp, d in lin]
+    _apag_escrever(ex, novas)
+    n_tp = sum(1 for x in lin if (x[3] or "Ação") == tp_)
+    print(f"{len(nao)} de {n_tp} {'ETFs' if tipo == 'e' else 'ações'} apagad{'o' if tipo == 'e' else 'a'}s não estão na "
+          f"folha {'ETFs' if tipo == 'e' else 'Ações'} (nem noutra bolsa): marcad{'o' if tipo == 'e' else 'a'}s com x na "
+          "coluna A. " + ", ".join(nao[:30]) + (" …" if len(nao) > 30 else ""))
+
+
+def recuperar_apagados(tipo):
+    """V334: ↩ RECUPERAR … MARCADOS (folha Apagados): saem da lista, entram na folha Acrescentados e são logo
+    descarregados (só esses; os outros ficam como estão)."""
+    global FORCAR_SO_A, FORCAR_SO_E
+    ex = Excel(FICHEIRO)
+    lin = _apag_ler(ex)
+    if lin is None:
+        raise SystemExit("A folha Apagados é de outra versão: carrega primeiro em ▶ ATUALIZAR.")
+    tp_ = "ETF" if tipo == "e" else "Ação"
+    rec = [(t, n) for m, t, n, tp, d in lin if m and (tp or "Ação") == tp_]
+    if not rec:
+        print(f"Nenhum{'' if tipo == 'e' else 'a'} {'ETF' if tipo == 'e' else 'ação'} com x na coluna A da folha Apagados.")
+        return
+    tks = {t for t, _ in rec}
+    d = dict(apag_mao())
+    for t in tks:
+        d.pop(t, None)
+    apag_mao_gravar(d)
+    g = _ler_json(FICH_APAG, {})
+    g["apag"] = sorted(set(g.get("apag", [])) - tks)
+    for k_, l_ in list((g.get("ult") or {}).items()):     # não contam como «apagados da folha à mão»
+        g["ult"][k_] = [t for t in l_ if t.upper() not in tks]
+    _gravar_json(FICH_APAG, g)
+    comp0 = _ler_json(FICH_COMP, {})
+    if comp0.get("_apagados"):
+        comp0["_apagados"] = sorted(set(comp0["_apagados"]) - tks)
+        _gravar_json(FICH_COMP, comp0)
+    _apag_escrever(ex, [x for x in lin if x[1] not in tks])
+    try:                                           # entram na folha Acrescentados (para não voltarem a ficar de fora)
+        acr = ler_acrescentados(ex)
+        ja = {a[2].upper() for a in acr}
+        novos = [(n or t, t.split(".")[0], t, "", tp_) for t, n in rec if t not in ja]
+        if novos:
+            todos = list(acr) + novos
+            ex.ops([{"op": "escrever", "folha": FOLHA_ACR, "rng": f"A{AC_L0 + 1}:E{AC_L0 + len(todos)}",
+                     "valores": [list(a) for a in todos]}], guardar=True)
+            guardar_copia_acr(todos)
+    except BaseException as e_:
+        print("   aviso: folha Acrescentados:", e_)
+    print(f"Recuperados: {', '.join(sorted(tks))}. A descarregar os dados deles…")
+    if tipo == "e":
+        FORCAR_SO_E = set(tks) | {n for _, n in rec if n}
+        atualizar_tudo("etfs")
+    else:
+        FORCAR_SO_A = set(tks) | {n for _, n in rec if n}
+        atualizar_tudo("acoes")
+
+
+def marcar_sem_interesse(idx):
+    """V334: ☑ MARCAR (x) … SEM INTERESSE (folhas Ações / ETFs): x na coluna A dos títulos cuja média das colunas
+    Subida 6 meses e Valorização em 1, 5 e 10 anos (as que existam) fica abaixo do valor ao lado. Mostra todas as
+    linhas (também as «.»), mas não marca as «.» nem os títulos que tens. Depois: ✖ APAGAR MARCADOS."""
+    ex = Excel(FICHEIRO)
+    ultima = get_column_letter(len(COLS))
+    r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"},
+                {"op": "ler", "folha": idx, "rng": C_SEMINT}])
+    lim = _num_ou(r[1][0][0])
+    if lim is None:
+        raise SystemExit(f"Escreve em {C_SEMINT} o valor mínimo da média (por exemplo 5%).")
+    if abs(lim) > 1.5:
+        lim /= 100
+    cab = [txt(v) for v in r[0][0]]
+    chaves = {h: k for k, h, *_ in COLS}
+    chaves.update({h: k for k, h in CAB_ETF.items()})
+    if [chaves.get(h) for h in cab] != [k for k, *_ in COLS]:
+        raise SystemExit("A folha é de outra versão do script: carrega primeiro em ▶ ATUALIZAR.")
+    ik = {k: i for i, (k, *_) in enumerate(COLS)}
+    col_a, marc, ponto = [], [], 0
+    for lin in r[0][1:]:
+        lin = list(lin) + [None] * (len(COLS) - len(lin))
+        tk = txt(lin[ik["ticker"]])
+        a0 = lin[0]
+        if not tk:
+            col_a.append([a0])
+            continue
+        d = {"ticker": tk, "bolsa": lin[ik["bolsa"]]} if "bolsa" in ik else {"ticker": tk}
+        vs = [x for x in (_num_ou(lin[ik[k]]) for k in ("mom6", "val1", "val5", "val10")) if x is not None]
+        med = sum(vs) / len(vs) if vs else None
+        if e_ponto(d):
+            ponto += 1
+            col_a.append([a0])
+        elif e_detido(lin[ik["det"]]) if "det" in ik else False:
+            col_a.append([a0])
+        elif med is not None and med < lim - 1e-12:
+            col_a.append(["x"])
+            nm_ = txt(lin[ik["nome"]])
+            mm_ = re.search(r',\s*"(.*)"\s*\)\s*$', nm_)          # =HYPERLINK(…;"Nome")
+            marc.append(f"{mm_.group(1) if mm_ else nm_} ({tk}: {med:+.1%})")
+        else:
+            col_a.append([a0])
+    ops = [{"op": "mostrar_tudo", "folha": idx},
+           {"op": "escrever", "folha": idx, "rng": f"A{L0 + 1}:A{L0 + len(col_a)}", "valores": col_a}]
+    ex.ops(ops, guardar=True)
+    print(f"{len(marc)} título(s) com a média (6 meses, 1, 5 e 10 anos) abaixo de {lim:.1%} marcados com x na coluna A"
+          + (f" ({ponto} «.» não marcados)" if ponto else "") + ". Estão à vista todas as linhas.")
+    for m_ in marc[:40]:
+        print("   ·", m_)
+    if marc:
+        print("Revê os x e carrega em ✖ APAGAR MARCADOS (ou ↕ ORDENAR para voltar a esconder sem apagar).")
 
 
 def apagar_marcados(idx):
@@ -6172,9 +6348,11 @@ def apagar_marcados(idx):
     except BaseException as e:
         print("   aviso: folha Acrescentados:", e)
     try:                                                 # na folha Apagados (se já existir)
-        lst_ = sorted(d_.items())
-        ex.ops([{"op": "escrever", "folha": FOLHA_APAG, "rng": f"A{AC_L0 + 1}:D{AC_L0 + len(lst_)}",
-                 "valores": [[t] + (list(v) + [None] * 3)[:3] for t, v in lst_]}])
+        lin_ = _apag_ler(ex)
+        if lin_ is None or (lin_ and False):
+            raise RuntimeError
+        mar_ = {t for m, t, *_ in lin_ if m}
+        _apag_escrever(ex, [(t in mar_, t) + tuple((list(v) + [None] * 3)[:3]) for t, v in sorted(d_.items())])
     except BaseException:
         print("   (a folha Apagados aparece no próximo ▶ ATUALIZAR)")
     print(f"Apagados: {', '.join(sorted(tks))}. Saem já da folha e não voltam (folha Apagados).")
@@ -10134,6 +10312,12 @@ def main():
     elif "reclassificar" in arg:             # folha Ponderações: ↻ RECLASSIFICAR E REORDENAR
         atualizar_precos(reclassificar=True, ganhos=True)      # V248: com as notas dos ganhos recalculadas
         reordenar_folhas()
+    elif "://semint" in arg:                 # V334: ☑ MARCAR (x) … SEM INTERESSE
+        marcar_sem_interesse(2 if arg.rstrip("/").endswith("2") else 1)
+    elif "://apaginex" in arg:               # V334/V335: folha Apagados: ☑ MARCAR (x) … NÃO DISPONÍVEIS NOS PAINÉIS
+        marcar_apag_inexistentes("e" if arg.rstrip("/").endswith("e") else "a")
+    elif "://apagrec" in arg:                # V334: folha Apagados: ↩ RECUPERAR … MARCADOS
+        recuperar_apagados("e" if arg.rstrip("/").endswith("e") else "a")
     elif "://apagar" in arg:                 # V302: ✖ APAGAR MARCADOS (folhas Ações / ETFs)
         apagar_marcados(2 if arg.rstrip("/").endswith("2") else 1)
     elif "ordenar" in arg:                   # ↕ ORDENAR (painelacoes://ordenar/1 ou /2)
@@ -10307,6 +10491,9 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         if FORCAR_SO_A is not None and so == "acoes":   # V304: só as ações dos ETFs que faltavam
             esc_a = set(FORCAR_SO_A)
             per[1] = True
+        if FORCAR_SO_E is not None and so == "etfs":    # V334: só os ETFs recuperados
+            esc_e = set(FORCAR_SO_E)
+            per[2] = True
         dias_ext = 0 if forcar else int(PESOS.get("ext_dias", 2) or 0)
         if servidor is None and dias_ext > 0:
             for idx, nome_ in ((1, "Ações"), (2, "ETFs")):
