@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V335", "07/12/2026"
+VERSAO, DATA_VERSAO = "V336", "07/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1997,14 +1997,18 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
           "BF8F00", "7F6000", 9)                   # V334
     ws.merge_cells("R4:T4")
-    ws["R5"] = "Média 6 m e Val 1, 5 e 10 anos <"
-    ws["R5"].font = Font(size=8, bold=True)
-    ws["R5"].alignment = Alignment(horizontal="right", vertical="center", shrink_to_fit=True)
+    ws["R5"] = "Média X a AA <"                   # 6 meses e Val 1, 5 e 10 anos
+    ws["R5"].font = Font(size=10, bold=True)
+    ws["R5"].alignment = Alignment(horizontal="right", vertical="center")
     ws.merge_cells("R5:S5")
     ws[C_SEMINT] = 0.05
     ws[C_SEMINT].number_format = "0.0%"
+    ws[C_SEMINT].font = Font(size=11, bold=True)
     ws[C_SEMINT].fill = PatternFill("solid", fgColor="FFF2CC")
-    ws[C_SEMINT].alignment = Alignment(horizontal="center")
+    ws[C_SEMINT].alignment = Alignment(horizontal="center", vertical="center")
+    bd_ = Border(*(Side(style="thin", color="7F7F7F"),) * 4)   # V336: bordos
+    for c_ in ("R5", "S5", "T5"):
+        ws[c_].border = bd_
     if not ranking:                               # V304: folha ETFs
         ws.merge_cells("W2:Y2")
         botao(ws, "W2", "➕ AÇÕES DOS ETFs QUE FALTAM", f"{PROTOCOLO}://acoesetf", "548235", "375623", 9)
