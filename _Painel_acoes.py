@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V339", "07/12/2026"
+VERSAO, DATA_VERSAO = "V341", "07/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1210,6 +1210,9 @@ def mov_ler_linhas(rows, nomes):
             elif re.fullmatch(r"[A-Za-z0-9.\-^=]{1,15}", txt(v[4]).strip()) and txt(v[4]).strip().upper() in por_tk:
                 tk_ = txt(v[4]).strip().upper()
                 tp_ = por_tk[tk_][1]
+        if not tk_ and re.fullmatch(r"[A-Za-z0-9.\-^=]{1,15}", txt(v[4]).strip()):   # V341: título que já não está
+            tk_ = txt(v[4]).strip().upper()                                    # no painel (ex.: vendido e apagado):
+            tp_ = "ETF" if txt(v[3]).strip().upper().startswith("ETF") else "Ação"   # o ticker e o tipo da folha Ordens
         op = "Venda" if txt(v[1]).strip().lower().startswith("v") else "Compra"
         res.append({"plat": txt(v[0]).strip(), "op": op, "nome": nm, "ticker": tk_ or "", "tipo": tp_ or "",
                     "data": _mov_data(v[5]), "qtd": abs(float(q)), "valor": abs(float(val)) if val is not None else None,
@@ -8158,6 +8161,8 @@ def atualizar_precos(reclassificar=False, ganhos=False):
     except Exception:
         pass
     print(msg)
+    if not reclassificar:
+        _precos_marcar()                          # V340
     sync_dos_precos(folhas[1][1], folhas[2][1])
     gerar_html(folhas[1][1], folhas[2][1], msg)
     registo(("reclassificar" if reclassificar else f"preços: {len(precos)} de {len(tickers)} títulos")
@@ -10751,6 +10756,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         qual = {"acoes": f"{len(linhas)} ações ({n_alvo} com preço-alvo); ETFs como estavam",
                 "etfs": f"{len(etfs)} ETFs; ações como estavam"}.get(so, f"{len(linhas)} ações ({n_alvo} com preço-alvo) e {len(etfs)} ETFs")
         print(f"\nPainel atualizado: {qual}.")
+        _precos_marcar()                           # V340
         mc = [motivo_caro(d) for d in linhas]
         mc = [m for m in mc if m]
         if mc:
@@ -11716,10 +11722,37 @@ def guardar_opcoes_compra(ex):
     _gravar_json(FICH_COMPRA, {**g, **p, "excluir": sorted(excluir), "indisp": sorted(indisp)})
 
 
+FICH_PRECOS_TS = os.path.join(PASTA_AUX, "_Painel_acoes_precos_hora.json")   # V340
+PRECOS_VALIDADE_MIN = 30          # V340: ▶ CALCULAR COMPRA vai buscar preços novos se os da folha tiverem mais do que isto
+
+
+def _precos_marcar():
+    _gravar_json(FICH_PRECOS_TS, {"t": datetime.now().isoformat(timespec="seconds")})
+
+
+def _precos_idade_min():
+    try:
+        return (datetime.now() - datetime.fromisoformat(_ler_json(FICH_PRECOS_TS, {}).get("t"))).total_seconds() / 60
+    except Exception:
+        return None
+
+
 def calcular_compra():
     """▶ CALCULAR COMPRA (folha Compra)."""
-    for idx_ in (1, 2):                            # V332: primeiro ordena as folhas Ações e ETFs (critérios e o que
-        try:                                       # está à vista ficam atualizados antes de escolher)
+    idade = _precos_idade_min()                    # V340: preços com mais de 30 min (ou desconhecidos) -> ↻ PREÇOS
+    feito = False                                  # (que também reordena as duas folhas)
+    if idade is None or idade > PRECOS_VALIDADE_MIN:
+        print("Preços " + (f"de há {idade:.0f} min" if idade is not None else "de hora desconhecida")
+              + ": primeiro ↻ PREÇOS (as decisões, o nível de preço, o preço / valor justo e o nº de ações dependem deles).")
+        try:
+            atualizar_precos()
+            feito = True
+        except SystemExit as e_:
+            print("   aviso: ↻ PREÇOS:", e_)
+        except Exception as e_:
+            print("   aviso: ↻ PREÇOS falhou (continuo com os preços da folha):", e_)
+    for idx_ in (1, 2):                            # V332: ordena as folhas Ações e ETFs (critérios e o que está à
+        try:                                       # vista ficam atualizados antes de escolher)
             ordenar(idx_)
         except SystemExit as e_:
             print(f"   aviso: ordenar a folha {'Ações' if idx_ == 1 else 'ETFs'}:", e_)
