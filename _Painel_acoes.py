@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V338", "07/12/2026"
+VERSAO, DATA_VERSAO = "V339", "07/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -964,6 +964,33 @@ def texto_quadro(tot):
     return "\n".join(ls)
 
 
+def _carteira_ops(linhas, etfs):
+    """V339: ↻ PREÇOS: escreve na folha Carteira os valores de agora (mesma ordem e linhas que a folha já tem)."""
+    import copy
+    la_, le_ = [copy.copy(d) for d in linhas], [copy.copy(d) for d in etfs]
+    ls_ = la_ + le_
+    tot = totais_carteira(la_, le_)
+    dados = []
+    for d in ls_:
+        carteira(d)
+        if isinstance(d.get("valor_eur"), (int, float)) and isinstance(d.get("lp_eur"), (int, float)):
+            a, l = d["valor_eur"], d["lp_eur"]
+            dados.append((txt(d.get("nome")) + (f" ({txt(d.get('ticker'))})" if modo_atual() == "todos" else ""),
+                          txt(d.get("tipo")) or "Ação", round(a - l, 2), a, l,
+                          d["beta"] if isinstance(d.get("beta"), (int, float)) else None))
+    dados.sort(key=lambda x: -x[2])
+    if not dados:
+        return []
+    vals = [[n, t, c, a, l, (a / c - 1) if c else None, min(c, a), max(l, 0), max(-l, 0), bt] for n, t, c, a, l, bt in dados]
+    n = len(dados)
+    r0 = 4 + n + 2
+    ops = [{"op": "escrever", "folha": "Carteira", "rng": f"A4:J{3 + n}", "valores": vals}]
+    for i, k in zip((r0 + 1, r0 + 2, r0 + 3), ("acoes", "etfs", "total")):
+        ops.append({"op": "escrever", "folha": "Carteira", "rng": f"C{i}:D{i}",
+                    "valores": [[round(tot[k][0], 2), round(tot[k][1], 2)]]})
+    return ops
+
+
 def folha_carteira(wb, linhas, etfs):
     """Folha Carteira: tabela e 3 gráficos (pie por título, pie ações vs ETFs, barras com lucro a verde / prejuízo a
     vermelho)."""
@@ -1018,6 +1045,14 @@ def folha_carteira(wb, linhas, etfs):
     ws.cell(r0 + 3, 1, "Total").font = Font(bold=True)
     ws.cell(r0 + 3, 3, round(tot["total"][0], 2)).number_format = '"€"* #,##0.00'
     ws.cell(r0 + 3, 4, round(tot["total"][1], 2)).number_format = '"€"* #,##0.00'
+    try:                                             # V339: o que entrou de dinheiro e o lucro já realizado
+        liq_, real_ = mov_resumo(mov_guardados())
+        f_ = lambda x, sinal="": f"{x:{sinal},.2f}".replace(",", " ").replace(".", ",")
+        ws.cell(r0 + 4, 1, f"Dinheiro investido (compras − vendas, folha Ordens): € {f_(liq_)} · lucro já realizado nas "
+                           f"vendas: € {f_(real_, '+')} · «Compra» acima = custo das ações que tens (preço médio × nº)"
+                ).font = Font(italic=True, size=9, color="595959")
+    except Exception:
+        pass
 
     def rotulos():
         dl = DataLabelList()
@@ -1183,22 +1218,55 @@ def mov_ler_linhas(rows, nomes):
 
 
 def mov_posicoes(movs):
-    """{ticker: (nº líquido, preço médio de compra em €, plataformas)}: as vendas não mudam o preço médio."""
+    """{ticker: (nº líquido, preço médio de compra em €, plataformas)}.
+    V339: preço médio «móvel», como a Trading 212: cada compra entra na média; uma venda tira as ações ao preço médio
+    (não muda a média); se se vender tudo, a média recomeça na compra seguinte. (Antes: média de todas as compras de
+    sempre, mesmo das já vendidas — errado quando se vende e volta a comprar.)"""
     acc = {}
     for m in sorted(movs, key=lambda x: x.get("data") or ""):
         t = m.get("ticker")
         if not t:
             continue
-        a = acc.setdefault(t, {"q": 0.0, "qc": 0.0, "vc": 0.0, "pl": []})
+        a = acc.setdefault(t, {"q": 0.0, "c": 0.0, "pl": [], "real": 0.0})
+        q_ = m.get("qtd") or 0.0
         if m["op"] == "Venda":
-            a["q"] -= m["qtd"]
+            pm = a["c"] / a["q"] if a["q"] > 1e-12 else 0.0
+            q_v = min(q_, a["q"]) if a["q"] > 0 else q_
+            a["real"] += (m.get("valor") or 0.0) - pm * q_v
+            a["c"] -= pm * q_v
+            a["q"] -= q_
+            if a["q"] <= 1e-9:
+                a["q"], a["c"] = max(a["q"], 0.0), 0.0
         else:
-            a["q"] += m["qtd"]
-            a["qc"] += m["qtd"]
-            a["vc"] += m["valor"] or 0.0
+            a["q"] += q_
+            a["c"] += m.get("valor") or 0.0
         if m.get("plat") and m["plat"] not in a["pl"]:
             a["pl"].append(m["plat"])
-    return {t: (round(a["q"], 8), (a["vc"] / a["qc"]) if a["qc"] else None, "+".join(a["pl"])) for t, a in acc.items()}
+    return {t: (round(a["q"], 8), (a["c"] / a["q"]) if a["q"] > 1e-9 else None, "+".join(a["pl"])) for t, a in acc.items()}
+
+
+def mov_resumo(movs):
+    """V339: (dinheiro investido = compras − vendas, lucro já realizado nas vendas) em €."""
+    comp = sum((m.get("valor") or 0.0) for m in movs if m.get("ticker") and m["op"] != "Venda")
+    vend = sum((m.get("valor") or 0.0) for m in movs if m.get("ticker") and m["op"] == "Venda")
+    acc, real = {}, 0.0
+    for m in sorted(movs, key=lambda x: x.get("data") or ""):
+        t = m.get("ticker")
+        if not t:
+            continue
+        a = acc.setdefault(t, [0.0, 0.0])
+        q_ = m.get("qtd") or 0.0
+        if m["op"] == "Venda":
+            pm = a[1] / a[0] if a[0] > 1e-12 else 0.0
+            real += (m.get("valor") or 0.0) - pm * min(q_, a[0])
+            a[1] -= pm * min(q_, a[0])
+            a[0] -= q_
+            if a[0] <= 1e-9:
+                a[0], a[1] = 0.0, 0.0
+        else:
+            a[0] += q_
+            a[1] += m.get("valor") or 0.0
+    return comp - vend, real
 
 
 def mov_gravar(movs):
@@ -8078,6 +8146,10 @@ def atualizar_precos(reclassificar=False, ganhos=False):
     for idx in (1, 2):
         ops.append({"op": "escrever", "folha": idx, "rng": C_ORD_EST if reclassificar else C_PRECOS_EST, "valores": [[msg]]})
         ops.append({"op": "escrever", "folha": idx, "rng": "A1", "valores": [[TXT_VERSAO]]})
+    try:                                          # V339: a folha Carteira também com os preços de agora
+        ops += _carteira_ops(folhas[1][1], folhas[2][1])
+    except Exception as e:
+        print("   aviso: folha Carteira:", e)
     com_filtros(ex, ops, [1, 2])                # sem filtro durante a escrita; depois os teus filtros voltam
     try:
         r = ex.ops([op_ocultos(1), op_ocultos(2)])
