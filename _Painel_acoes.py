@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V347", "09/12/2026"
+VERSAO, DATA_VERSAO = "V348", "09/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -11066,6 +11066,11 @@ def main():
         time.sleep(2)
         if f_ in (1, 2):
             reordenar_folhas()
+    elif "://estesperar" in arg:             # V348: folha Simulador: ▶ ESTUDAR «ESPERAR»
+        try:
+            estudar_esperar()
+        finally:
+            _sim_cache_fim()
     elif "://otimcrit" in arg:               # V327: folha Simulador: ▶ OTIMIZAR CRITÉRIOS
         try:
             otimizar_criterios()
@@ -13460,6 +13465,15 @@ def folha_simulador(wb):
     ca, cb = L_(OTIM_COL), L_(OTIM_COL + 3)
     botao(ws, f"{ca}10", "▶ OTIMIZAR CRITÉRIOS (muitas simulações)", "painelacoes://otimcrit", "C55A11", "843C0C", 12)
     ws.merge_cells(f"{ca}10:{cb}12")
+    botao(ws, f"{ca}6", "▶ ESTUDAR «ESPERAR» (preço vs médias)", "painelacoes://estesperar", "7030A0", "4B0082", 12)
+    ws.merge_cells(f"{ca}6:{cb}8")                # V348
+    ws[f"{L_(OTIM_COL + 7)}6"] = ("Corre a simulação desta folha com ~20 regras de «esperar» (preço abaixo da média de "
+                                  "200 / 150 / 100 / 90 dias, com margens de 0 a 20%, média a descer, dias seguidos…) e "
+                                  "sem esperar, e compara TIR, valor final e quantas compras ficam à espera (também em "
+                                  "cada metade do período). Não muda nada: resultado em _Painel_acoes_estudo_esperar.xlsx.")
+    ws[f"{L_(OTIM_COL + 7)}6"].font = Font(italic=True, size=9, color="808080")
+    ws[f"{L_(OTIM_COL + 7)}6"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells(f"{L_(OTIM_COL + 7)}6:{L_(OTIM_COL + 15)}8")
     ws[OTIM_HORAS.replace("12", "11")] = "Tempo máximo (horas):"
     ws[OTIM_HORAS] = 6
     ws[OTIM_HORAS].fill = PatternFill("solid", fgColor="FFF2CC")
@@ -17314,6 +17328,173 @@ def _otim_correr(par, datas=None):
     return _OTIM.get("res")
 
 
+FICH_EST_ESP = os.path.join(PASTA, BASE + "_estudo_esperar.xlsx")   # V348: ▶ ESTUDAR «ESPERAR»
+ESP_VARIANTES = [                 # (nome, (média em dias, margem abaixo da média, condição extra)); None = nunca esperar
+    ("Nunca esperar (comprar sempre)", None),
+    ("ATUAL: preço abaixo da média 200 −5%", (200, 0.05, None)),
+    ("preço abaixo da média 200", (200, 0.0, None)),
+    ("preço abaixo da média 200 −2,5%", (200, 0.025, None)),
+    ("preço abaixo da média 200 −7,5%", (200, 0.075, None)),
+    ("preço abaixo da média 200 −10%", (200, 0.10, None)),
+    ("preço abaixo da média 200 −15%", (200, 0.15, None)),
+    ("preço abaixo da média 200 −20%", (200, 0.20, None)),
+    ("preço abaixo da média 150 −5%", (150, 0.05, None)),
+    ("preço abaixo da média 100 −5%", (100, 0.05, None)),
+    ("preço abaixo da média 90", (90, 0.0, None)),
+    ("preço abaixo da média 90 −5%", (90, 0.05, None)),
+    ("preço abaixo da média 90 −10%", (90, 0.10, None)),
+    ("preço abaixo da média 200 −5% e a média 200 a descer (20 dias)", (200, 0.05, "desce")),
+    ("preço abaixo da média 200 e a média 200 a descer (20 dias)", (200, 0.0, "desce")),
+    ("preço abaixo da média 200 −10% e a média 200 a descer (20 dias)", (200, 0.10, "desce")),
+    ("preço abaixo da média 200 −5% e a média 90 abaixo da 200", (200, 0.05, "cruz90")),
+    ("preço abaixo da média 90 e a média 90 abaixo da 200", (90, 0.0, "cruz90")),
+    ("preço abaixo da média 200 −5% há 10 dias de bolsa seguidos", (200, 0.05, "10d")),
+    ("preço abaixo da média 200 −5% há 20 dias de bolsa seguidos", (200, 0.05, "20d")),
+]
+
+
+def _esp_regra(px_, regra):
+    """V348: «esperar» em cada dia e título (True/False) segundo a regra (média, margem, condição extra)."""
+    jan, marg, extra = (list(regra) + [None, None])[:3]
+    mp = lambda n: px_.rolling(n, min_periods=int(n * 0.75)).mean()
+    mm = mp(jan)
+    e = px_ < mm * (1 - (marg or 0.0))
+    if extra == "desce":
+        e = e & (mm < mm.shift(20))
+    elif extra == "cruz90":
+        e = e & (mp(90) < mp(200))
+    elif extra in ("10d", "20d"):
+        n_ = int(extra[:-1])
+        e = e.astype(float).rolling(n_, min_periods=n_).sum() >= n_
+    return e.fillna(False).astype(bool)
+
+
+def estudar_esperar():
+    """V348: ▶ ESTUDAR «ESPERAR» (folha Simulador): corre a simulação da folha (as mesmas opções e critérios) com várias
+    regras de «esperar» (preço face à média de 200 / 150 / 100 / 90 dias, com margens, média a descer, dias seguidos…) e
+    com «nunca esperar»; compara TIR, valor final e quantas compras ficaram à espera; as melhores também em cada metade
+    do período. Não muda nada no painel: o resultado fica em _Painel_acoes_estudo_esperar.xlsx."""
+    import copy
+    import time as tm_
+    from openpyxl import Workbook
+    ex = Excel(FICHEIRO)
+    carregar_pesos(ex)
+    base = copy.deepcopy(PAR)
+    _otim_memo()
+    _OTIM["memo"] = {}
+    t0 = tm_.time()
+    print(f"Estudo do «esperar»: {len(ESP_VARIANTES)} regras com as opções da folha Simulador. A 1.ª simulação demora "
+          "mais (vai buscar as cotações); as seguintes usam-nas da memória.")
+    res = []
+
+    def correr(regra, datas=None):
+        _OTIM["esp"] = regra if regra is not None else False
+        r = _otim_correr(base, datas)
+        return r or {}
+
+    try:
+        p_ = ler_simulador(Excel(FICHEIRO))
+        ini_, fim_ = _sim_data(p_["d_ini"]), _sim_data(p_["d_fim"]) or datetime.now()
+    except Exception:
+        ini_ = fim_ = None
+    for i_, (nome, regra) in enumerate(ESP_VARIANTES, 1):
+        t1 = tm_.time()
+        r = correr(regra)
+        res.append({"n": i_, "nome": nome, "regra": regra, "tir": r.get("tir"), "final": r.get("final"),
+                    "inv": r.get("investido"), "esp": r.get("esp_pct"), "erro": r.get("erro")})
+        print(f"   {i_:2d}/{len(ESP_VARIANTES)} · {nome[:60]}: "
+              + (f"TIR {r['tir']:+.2%}" if isinstance(r.get("tir"), float) else r.get("erro", "sem resultado"))
+              + (f", {r['esp_pct']:.0%} das compras à espera" if isinstance(r.get("esp_pct"), float) else "")
+              + f" ({tm_.time() - t1:.0f} s)")
+        if i_ == 1 and not isinstance(r.get("tir"), float):
+            _OTIM.clear()
+            raise SystemExit(f"A simulação falhou ({r.get('erro', 'sem resultado')}). Experimenta primeiro ▶ SIMULAR.")
+    atual = next(x for x in res if x["regra"] == ESP_VARIANTES[1][1])
+    ok_ = sorted([x for x in res if isinstance(x["tir"], float)], key=lambda x: -x["tir"])
+    verif = [x for x in ok_[:4]] + [x for x in (atual, res[0]) if x not in ok_[:4]]
+    if ini_ and fim_:                                  # as melhores e a atual em cada metade do período
+        meio_ = ini_ + (fim_ - ini_) / 2
+        for x in verif:
+            for k_, d_ in (("h1", {"d_ini": ini_, "d_fim": meio_}), ("h2", {"d_ini": meio_, "d_fim": fim_})):
+                x[k_] = correr(x["regra"], d_).get("tir")
+            print(f"   metades · {x['nome'][:55]}: "
+                  + " / ".join(f"{x[k]:+.2%}" if isinstance(x.get(k), float) else "–" for k in ("h1", "h2")))
+    _OTIM.clear()
+    carregar_par(Excel(FICHEIRO))
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Resultados"
+    az, verde, lil = PatternFill("solid", fgColor="1F3864"), PatternFill("solid", fgColor="C6EFCE"), \
+        PatternFill("solid", fgColor="E4DFEC")
+    ws["A1"] = f"Estudo do «esperar» ({datetime.now():%d/%m/%Y %H:%M}) · simulação da folha Simulador" + (
+        f", {ini_:%d/%m/%Y} a {fim_:%d/%m/%Y}" if ini_ and fim_ else "")
+    ws["A1"].font = Font(bold=True, size=13, color="1F3864")
+    ws["A2"] = ("«Esperar» = nessa data o título não é comprado (opções que reclassificam: escolhe-se outro; carteira fixa: "
+                "a parte fica guardada e compra-se quando deixar de esperar). Ordenado pela TIR. As metades mostram se a "
+                "vantagem se repete nos dois períodos (se só aparece numa, é provavelmente acaso).")
+    ws["A2"].font = Font(italic=True, size=9, color="595959")
+    ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells("A2:K2")
+    ws.row_dimensions[2].height = 42
+    cab = ["Lugar", "Regra de «esperar»", "TIR (%/ano)", "Face à atual (pontos/ano)", "Valor final (€)", "Investido (€)",
+           "Compras à espera (%)", "TIR 1.ª metade", "TIR 2.ª metade", "Ganha à atual nas 2 metades?", "Nº"]
+    for j_, h in enumerate(cab, 1):
+        c_ = ws.cell(4, j_, h)
+        c_.font, c_.fill = Font(bold=True, color="FFFFFF"), az
+        c_.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.row_dimensions[4].height = 32
+    tir_a = atual.get("tir")
+    lista = ok_ + [x for x in res if x not in ok_]
+    for i_, x in enumerate(lista, 1):
+        r_ = 4 + i_
+        dif = x["tir"] - tir_a if isinstance(x["tir"], float) and isinstance(tir_a, float) else None
+        ganha = None
+        if all(isinstance(x.get(k), float) and isinstance(atual.get(k), float) for k in ("h1", "h2")) and x is not atual:
+            ganha = "sim" if x["h1"] > atual["h1"] and x["h2"] > atual["h2"] else "não"
+        vals = [i_, x["nome"] + (f" (erro: {x['erro']})" if x.get("erro") else ""), x["tir"], dif, x["final"], x["inv"],
+                x["esp"], x.get("h1"), x.get("h2"), ganha, x["n"]]
+        for j_, v in enumerate(vals, 1):
+            c_ = ws.cell(r_, j_, v)
+            c_.number_format = {3: "+0.00%;-0.00%", 4: "+0.00%;-0.00%", 5: '#,##0 "€"', 6: '#,##0 "€"', 7: "0%",
+                                8: "+0.00%;-0.00%", 9: "+0.00%;-0.00%"}.get(j_, "General")
+        if x is atual:
+            for j_ in range(1, 12):
+                ws.cell(r_, j_).fill = lil
+                ws.cell(r_, j_).font = Font(bold=True)
+        elif ganha == "sim" and isinstance(dif, float) and dif > 0:
+            for j_ in range(1, 12):
+                ws.cell(r_, j_).fill = verde
+    for c_, w_ in zip("ABCDEFGHIJK", (7, 62, 12, 13, 14, 14, 12, 12, 12, 13, 5)):
+        ws.column_dimensions[c_].width = w_
+    ws.freeze_panes = "C5"
+    r_ = 6 + len(lista)
+    notas = [
+        "Lilás: a regra atual do painel (MARGEM_M200 = 5%). Verde: ganha à atual no período todo e nas duas metades.",
+        "Compras à espera: das datas de compra × títulos da simulação, em quantas a regra dizia «esperar». Menos % = "
+        "espera-se menos vezes.",
+        "A simulação usa a lista de títulos de hoje e as opções / critérios da folha Simulador (põe 5 ou 10 anos e a "
+        "opção «Só as que não dizem «esperar»» não é precisa: o estudo liga-a sozinho).",
+        "Nada foi mudado no painel. Se uma regra ganhar de forma consistente, diz qual e passo-a para as decisões "
+        "(«Compra …: esperar»), para a app e para o Simulador.",
+    ]
+    for t_ in notas:
+        ws.cell(r_, 2, t_).font = Font(italic=True, size=9, color="595959")
+        r_ += 1
+    try:
+        wb.save(FICH_EST_ESP)
+    except Exception as e_:
+        print("   aviso: não gravei", FICH_EST_ESP, "(está aberto?):", e_)
+        return
+    print(f"\nFeito: {len(res) + 2 * len(verif)} simulações em {(tm_.time() - t0) / 60:.0f} min. "
+          f"Melhor: {ok_[0]['nome']} (TIR {ok_[0]['tir']:+.2%}; atual {tir_a:+.2%}).")
+    print(f"Resultados em {FICH_EST_ESP}")
+    try:
+        os.startfile(FICH_EST_ESP)
+    except Exception:
+        pass
+
+
 def otimizar_criterios():
     """▶ OTIMIZAR CRITÉRIOS: corre muitas simulações (as opções da folha Simulador) mudando um critério de cada vez
     (ações e ETFs) e fica com o valor que dá a TIR mais alta, se ganhar pelo menos 0,25 pontos/ano; repete até não
@@ -18445,6 +18626,8 @@ def simular():
     nmin = p.get("nota_min") if cod in (5, 8, 9, 10, 11, 12) else None   # V209: na 6 o mínimo é a F6
     nmin_txt = nmin                                       # V274: o número (nmin pode passar a ser uma série)
     so_sem_esp = p.get("esp") == SIM_ESPERA[1]           # V209/V216: «esperar» (também nas opções 1 e 4)
+    if _OTIM.get("on") and "esp" in _OTIM:               # V348: ▶ ESTUDAR «ESPERAR»: a regra em estudo (False = nunca)
+        so_sem_esp = bool(_OTIM["esp"])
     pa = p.get("pa")
     if isinstance(pa, (int, float)):
         pa = pa / 100 if pa > 1 else pa
@@ -18628,8 +18811,17 @@ def simular():
     if so_sem_esp and _SIM_LOCAL.get("tab") is not None:
         loc_ = _SIM_LOCAL.get("tab")
         px_ = loc_.reindex(columns=[c for c in tab.columns if c in loc_.columns])
-        esp_df = (px_ < px_.rolling(200, min_periods=150).mean() * (1 - MARGEM_M200))
+        esp_df = _esp_regra(px_, _OTIM["esp"] if _OTIM.get("on") and _OTIM.get("esp") else (200, MARGEM_M200, None))
         esp_df = esp_df.reindex(tab.index, method="ffill").fillna(False).astype(bool)
+    _SIM_LOCAL["esp_pct"] = 0.0 if not so_sem_esp else None
+    if esp_df is not None:                                # V348: das datas de compra × títulos, quantas à espera
+        try:
+            dd_ = sorted({tab.index[min(tab.index.searchsorted(pd.Timestamp(d)), len(tab.index) - 1)] for d, _ in compras})
+            cc_ = [t for t in pesos_ok if t in esp_df.columns]
+            if dd_ and cc_:
+                _SIM_LOCAL["esp_pct"] = float(esp_df.loc[dd_, cc_].values.mean())
+        except Exception:
+            pass
     vezes, vendido = {}, {}
     if dinamico:                                          # a nota do painel só nos dias de compra
         dias_c = sorted({tab.index[tab.index.searchsorted(pd.Timestamp(d))] for d, _ in compras
@@ -18889,7 +19081,8 @@ def simular():
         _, _, sb, _, fb = _sim_correr(tab, {bench: 1.0}, compras, fim)
         b_final, b_tir = float(sb.iloc[-1]), _xirr(fb)
     if _OTIM.get("on"):                                   # V327: otimização: só o resultado (não escreve na folha)
-        _OTIM["res"] = {"tir": tir, "final": final, "investido": investido, "b_tir": b_tir}
+        _OTIM["res"] = {"tir": tir, "final": final, "investido": investido, "b_tir": b_tir,
+                        "esp_pct": _SIM_LOCAL.get("esp_pct")}
         return
     notas = []
     if sem_dados:
