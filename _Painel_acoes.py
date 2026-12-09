@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V343", "07/12/2026"
+VERSAO, DATA_VERSAO = "V345", "08/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1051,6 +1051,11 @@ def folha_carteira(wb, linhas, etfs):
         ws.cell(r0 + 4, 1, f"Dinheiro investido (compras − vendas, folha Ordens): € {f_(liq_)} · lucro já realizado nas "
                            f"vendas: € {f_(real_, '+')} · «Compra» acima = custo das ações que tens (preço médio × nº)"
                 ).font = Font(italic=True, size=9, color="595959")
+        k_ = conta_resumo(mov_guardados())               # V345: depósitos e levantamentos
+        if k_:
+            ws.cell(r0 + 5, 1, f"Depositado € {f_(k_['dep'])} − levantado € {f_(k_['lev'])} − despesas € {f_(k_['desp'])}"
+                               f" = capital posto € {f_(k_['cap'])} · dinheiro na conta € {f_(k_['saldo'])}"
+                    ).font = Font(italic=True, size=9, color="595959")
     except Exception:
         pass
 
@@ -1145,10 +1150,11 @@ FOLHA_MOV_ANT2 = "Os meus títulos"                # V314: nome de V302-V313 (li
 FOLHA_MOV_ANT = "Posição"                         # V237: compras e vendas (daqui vêm os x, o nº e o preço médio)
 FICH_MOV = os.path.join(PASTA_AUX, BASE + "_movimentos.json")
 MOV_CAB = ["Plataforma", "Operação", "Título", "Tipo", "Ticker", "Data", "Quantidade", "Valor com despesas (€)",
-           "Preço por ação (€)", "Despesas (€) (informativo)"]   # V342: o valor já inclui as despesas (o «Gross Total» da Trading 212)
-MOV_L0, MOV_MAX = 6, 1000                         # cabeçalho na linha 5 (colunas B a K)
+           "Preço por ação (€)", "Despesas (€) (informativo)",
+           "Depósito (€)", "Levantamento (€)", "Despesas do depósito / levantamento (€)"]   # V345: dinheiro que entra / sai   # V342: o valor já inclui as despesas (o «Gross Total» da Trading 212)
+MOV_L0, MOV_MAX = 6, 1000                         # cabeçalho na linha 5 (colunas B a N)
 PLATAFORMAS = ["TRD212", "IBKR"]
-OPERACOES = ["Compra", "Venda"]
+OPERACOES = ["Compra", "Venda", "Depósito", "Levantamento"]
 
 
 def _nome_de(v):
@@ -1195,9 +1201,21 @@ def mov_ler_linhas(rows, nomes):
         so_nome.setdefault(re.sub(r" \([^()]+\)$", "", m), []).append((t, tp))
     res = []
     for v in rows or []:
-        v = list(v) + [None] * 10
+        v = list(v) + [None] * 13
         nm = txt(v[2]).strip()
         q, val = qtd_detida(v[6]), qtd_detida(v[7])
+        dep_, lev_, dd_ = qtd_detida(v[10]), qtd_detida(v[11]), abs(float(qtd_detida(v[12]) or 0.0))
+        op_t = txt(v[1]).strip().lower()
+        if not dep_ and not lev_ and val and op_t[:3] in ("dep", "lev"):   # valor escrito na coluna I por engano
+            dep_, lev_ = (val, None) if op_t.startswith("dep") else (None, val)
+            val = None
+            if not nm:
+                q = None
+        for op_, x_ in (("Depósito", dep_), ("Levantamento", lev_)):   # V345: dinheiro que entra ou sai da conta
+            if x_:
+                res.append({"plat": txt(v[0]).strip(), "op": op_, "nome": "", "ticker": "", "tipo": "",
+                            "data": _mov_data(v[5]), "qtd": None, "valor": abs(float(x_)), "desp": dd_})
+                dd_ = 0.0                              # as despesas só uma vez (se houver depósito e levantamento)
         if not nm or q in (None, 0):
             continue
         tk_, tp_ = por_nome.get(nm, (None, None))
@@ -1270,6 +1288,22 @@ def mov_resumo(movs):
             a[0] += q_
             a[1] += m.get("valor") or 0.0
     return comp - vend, real
+
+
+def conta_resumo(movs):
+    """V345: o dinheiro da conta (folha Ordens). Só com depósitos ou levantamentos registados; senão None.
+    capital = depositado − levantado − despesas dos depósitos/levantamentos (o dinheiro que ficou posto na conta);
+    dinheiro na conta = capital − compras + vendas (as compras e vendas não põem nem tiram dinheiro: usam o da conta)."""
+    dep = sum(m.get("valor") or 0.0 for m in movs or [] if m.get("op") == "Depósito")
+    lev = sum(m.get("valor") or 0.0 for m in movs or [] if m.get("op") == "Levantamento")
+    if not dep and not lev:
+        return None
+    dsp = sum(m.get("desp") or 0.0 for m in movs or [] if m.get("op") in ("Depósito", "Levantamento"))
+    comp = sum(m.get("valor") or 0.0 for m in movs or [] if m.get("ticker") and m.get("op") == "Compra")
+    vend = sum(m.get("valor") or 0.0 for m in movs or [] if m.get("ticker") and m.get("op") == "Venda")
+    cap = dep - lev - dsp
+    return {"dep": round(dep, 2), "lev": round(lev, 2), "desp": round(dsp, 2), "cap": round(cap, 2),
+            "saldo": round(cap - comp + vend, 2)}
 
 
 def mov_gravar(movs):
@@ -1365,17 +1399,21 @@ def folha_movimentos(wb, linhas, etfs, movs):
                 "Daqui vêm, em cada atualização, os x de «Detido», o nº de ações, o preço médio de compra e a corretora "
                 "das folhas Ações e ETFs. O gráfico do Resultado e da TIR aparece no ▣ VER POSIÇÃO. "
                 "Valor (coluna I) COM despesas: o total pago na compra ou recebido na venda (na Trading 212, o «Gross Total»). "
-                "Despesas (coluna K): só informativo (comissões, câmbio, impostos já incluídos no valor).")
+                "Despesas (coluna K): só informativo (comissões, câmbio, impostos já incluídos no valor). "
+                "Depósitos e levantamentos (colunas L a N, numa linha com a operação «Depósito» ou «Levantamento» e a "
+                "data): o dinheiro que entra ou sai da conta; as despesas da coluna N são efetivas (tiram-se ao dinheiro "
+                "posto). As compras e vendas usam o dinheiro da conta: o que sobra é o «Dinheiro na conta» do ▣ VER POSIÇÃO.")
     ws["B2"].font = Font(italic=True, size=9, color="595959")
     ws["B2"].alignment = Alignment(wrap_text=True, vertical="top")
-    ws.merge_cells("B2:K3")
-    ws.row_dimensions[2].height = 22
+    ws.merge_cells("B2:N3")
+    ws.row_dimensions[2].height = 30
+    ws.row_dimensions[3].height = 30
     for j, h in enumerate(MOV_CAB, 2):
         c = ws.cell(MOV_L0 - 1, j, h)
         c.font, c.fill, c.border = Font(bold=True, color="FFFFFF"), azul, borda
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     ws.row_dimensions[MOV_L0 - 1].height = 30
-    for col, w in zip("ABCDEFGHIJK", (2, 12, 11, 42, 8, 12, 12, 12, 13, 14, 12)):
+    for col, w in zip("ABCDEFGHIJKLMN", (2, 12, 11, 42, 8, 12, 12, 12, 13, 14, 12, 12, 13, 16)):
         ws.column_dimensions[col].width = w
     # lista dos títulos (escondida, colunas AA:AC)
     ws["AA1"], ws["AB1"], ws["AC1"] = "Título", "Ticker", "Tipo"
@@ -1398,25 +1436,33 @@ def folha_movimentos(wb, linhas, etfs, movs):
         r = MOV_L0 + i
         m = movs[i] if i < len(movs) else {}
         nm = por_tk.get(m.get("ticker"), m.get("nome")) if m else None
-        vals = [m.get("plat") or None, (m.get("op") or "Compra") if m else None, nm,
-                f'=IF(D{r}="","",IFERROR(INDEX($AC$2:$AC${n_},MATCH(D{r},$AA$2:$AA${n_},0)),"?"))',
-                f'=IF(D{r}="","",IFERROR(INDEX($AB$2:$AB${n_},MATCH(D{r},$AA$2:$AA${n_},0)),"?"))',
-                datetime.fromisoformat(m["data"]) if m.get("data") else None, m.get("qtd"), m.get("valor"),
+        cx_ = m.get("op") in ("Depósito", "Levantamento")       # V345: linha de dinheiro (colunas L a N)
+        fora_ = bool(m) and not cx_ and m.get("ticker") and m.get("ticker") not in por_tk   # título já fora do painel:
+        vals = [m.get("plat") or None, (m.get("op") or "Compra") if m else None, nm or None,   # o tipo e o ticker
+                ((m.get("tipo") or "Ação") if fora_ else                                     # ficam escritos (V345)
+                 f'=IF(D{r}="","",IFERROR(INDEX($AC$2:$AC${n_},MATCH(D{r},$AA$2:$AA${n_},0)),"?"))'),
+                (m.get("ticker") if fora_ else
+                 f'=IF(D{r}="","",IFERROR(INDEX($AB$2:$AB${n_},MATCH(D{r},$AA$2:$AA${n_},0)),"?"))'),
+                datetime.fromisoformat(m["data"]) if m.get("data") else None,
+                None if cx_ else m.get("qtd"), None if cx_ else m.get("valor"),
                 f'=IF(AND(ISNUMBER(H{r}),H{r}<>0,ISNUMBER(I{r})),I{r}/H{r},"")',
-                (m.get("desp") or None) if m else None]
+                (m.get("desp") or None) if m and not cx_ else None,
+                m.get("valor") if m.get("op") == "Depósito" else None,
+                m.get("valor") if m.get("op") == "Levantamento" else None,
+                (m.get("desp") or None) if cx_ else None]
         for j, v in enumerate(vals, 2):
             c = ws.cell(r, j, v)
             c.border = borda
-            if j in (2, 3, 4, 7, 8, 9, 11):
+            if j in (2, 3, 4, 7, 8, 9, 11, 12, 13, 14):
                 c.fill = amarelo
             c.number_format = {7: "dd/mm/yyyy", 8: "#,##0.####", 9: "#,##0.00 €", 10: "#,##0.00 €",
-                               11: "#,##0.00 €"}.get(j, "General")
+                               11: "#,##0.00 €", 12: "#,##0.00 €", 13: "#,##0.00 €", 14: "#,##0.00 €"}.get(j, "General")
             c.alignment = Alignment(horizontal="left" if j == 4 else "center", vertical="center")
     if movs and any(not m.get("data") for m in movs):
-        ws["L5"] = "Atenção: há linhas sem data (a amarelo-escuro): preenche a data para entrarem no gráfico e na TIR."
-        ws["L5"].font = Font(bold=True, color="C00000")
+        ws["B4"] = "Atenção: há linhas sem data (a amarelo-escuro): preenche a data para entrarem no gráfico e na TIR."
+        ws["B4"].font = Font(bold=True, color="C00000")
         from openpyxl.formatting.rule import FormulaRule
-        ws.conditional_formatting.add(f"G{l1}:G{l2}", FormulaRule(formula=[f'AND($D{l1}<>"",ISBLANK($G{l1}))'],
+        ws.conditional_formatting.add(f"G{l1}:G{l2}", FormulaRule(formula=[f'AND(OR($D{l1}<>"",$L{l1}<>"",$M{l1}<>""),ISBLANK($G{l1}))'],
                                                                  fill=PatternFill("solid", bgColor="FFC000")))
     ws.freeze_panes = f"B{MOV_L0}"
     return ws
@@ -1437,7 +1483,7 @@ def dados_posicao(linhas, etfs):
     desp_t, desp = {}, {"acoes": 0.0, "etfs": 0.0}
     try:                                               # V256: despesas por título e por grupo (descontam no lucro)
         for m in mov_guardados() or []:
-            if m.get("desp"):
+            if m.get("desp") and m.get("ticker"):          # V345: sem as despesas dos depósitos / levantamentos
                 desp_t[m.get("ticker")] = desp_t.get(m.get("ticker"), 0.0) + m["desp"]
                 desp["etfs" if m.get("tipo") == "ETF" else "acoes"] += m["desp"]
         tk_nm = {txt(d.get("nome")): txt(d.get("ticker")).upper() for d in list(linhas) + list(etfs)}
@@ -1447,6 +1493,10 @@ def dados_posicao(linhas, etfs):
     desp["total"] = desp["acoes"] + desp["etfs"]
     tit.sort(key=lambda x: -x[3])
     serie, tirs = [], {}
+    try:
+        conta_ = conta_resumo(mov_guardados() or [])
+    except Exception:
+        conta_ = None
     try:                                               # V237: Resultado e TIR ao longo do tempo (folha Ordens)
         movs = mov_guardados() or []
         if movs:
@@ -1477,7 +1527,21 @@ def dados_posicao(linhas, etfs):
         registo(f"aviso: gráfico da posição: {e}")
     return {"quando": f"{datetime.now():%d/%m/%Y %H:%M}", "acoes": tot["acoes"], "etfs": tot["etfs"],
             "total": tot["total"], "beta": tot.get("beta") or {}, "titulos": tit, "serie": serie, "tir": tirs,
-            "desp": desp}
+            "desp": desp, "inv": ({"a": round(tot["acoes"][0], 2), "e": round(tot["etfs"][0], 2)} if serie else None),
+            "conta": conta_}
+
+
+def _conta_txt(dp):
+    """V345: linhas do dinheiro da conta (depósitos, levantamentos) para o ▣ VER POSIÇÃO."""
+    k = (dp or {}).get("conta")
+    if not k:
+        return ""
+    l_ = dp["total"][1] - dp["total"][0]
+    vc = dp["total"][1] + k["saldo"]
+    return (f"Depositado {fmt_eur(k['dep'])} − levantado {fmt_eur(k['lev'])} − despesas {fmt_eur(k['desp'])} = "
+            f"capital posto {fmt_eur(k['cap'])}.   Dinheiro na conta: {fmt_eur(k['saldo'])}.\n"
+            f"Valor da conta (títulos + dinheiro): {fmt_eur(vc)} · lucro/prejuízo {fmt_eur(l_, True)}"
+            + (f" ({l_ / k['cap']:+.2%} sobre o capital posto)".replace(".", ",") if k["cap"] > 0 else "") + ".\n")
 
 
 def gravar_posicao(dp):
@@ -1557,7 +1621,7 @@ def janela_posicao():
                 ttk.Label(res, text=v, font=negr, anchor="e" if j else "w",
                           foreground=cor if 4 <= j <= 5 else cor_t).grid(row=i, column=j, sticky="ew", padx=6, pady=1)
         ttk.Label(raiz, padding=(18, 2, 12, 0), foreground="#595959", font=("Segoe UI", 9), justify="left",
-                  text=(f"Despesas (comissões, etc.): {fmt_eur((dp.get('desp') or {}).get('total') or 0)} "
+                  text=_conta_txt(dp) + (f"Despesas (comissões, etc.): {fmt_eur((dp.get('desp') or {}).get('total') or 0)} "
                         "(já incluídas nos valores das ordens).\n" if (dp.get("desp") or {}).get("total") else "")
                   + "Beta = volatilidade comparada com o mercado (S&P 500): 1 = oscila como o mercado; "
                        "1,3 = oscila 30% mais; 0,7 = oscila 30% menos.\nBeta médio: média dos títulos, "
@@ -1718,8 +1782,8 @@ def ver_posicao():
         for idx, tab in zip((1, 2), r):
             ls.append(linhas_por_cabecalho(tab, idx))
         try:                                            # V237: as compras e vendas como estão na folha Ordens
-            rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0}:K{MOV_L0 + MOV_MAX - 1}"}]) or
-                  _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0}:K{MOV_L0 + MOV_MAX - 1}"}]) or _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT2, "rng": f"B{MOV_L0}:K{MOV_L0 + MOV_MAX - 1}"}])
+            rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0}:N{MOV_L0 + MOV_MAX - 1}"}]) or
+                  _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0}:N{MOV_L0 + MOV_MAX - 1}"}]) or _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT2, "rng": f"B{MOV_L0}:N{MOV_L0 + MOV_MAX - 1}"}])
                   or [[]])
             nomes = mov_nomes([(d.get("nome"), d.get("ticker"), "Ação") for d in ls[0]]
                               + [(d.get("nome"), d.get("ticker"), "ETF") for d in ls[1]])
@@ -7651,8 +7715,8 @@ def ler_estado():
                 print("Aviso: não consegui ler os x de uma das folhas; mantenho também os detidos guardados.")
             # V237: compras e vendas da folha Ordens -> x, nº, preço médio e corretora
             nomes_m = mov_nomes(estado.get("tit_mov") or [])
-            rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]) or
-                  _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]) or _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT2, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]))
+            rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:N{MOV_L0 + MOV_MAX - 1}"}]) or
+                  _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0 - 1}:N{MOV_L0 + MOV_MAX - 1}"}]) or _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT2, "rng": f"B{MOV_L0 - 1}:N{MOV_L0 + MOV_MAX - 1}"}]))
             if rm and txt(rm[0][0][0]) == MOV_CAB[0]:
                 movs = mov_ler_linhas(rm[0][1:], nomes_m)
                 mov_gravar(movs)
@@ -8025,6 +8089,7 @@ def atualizar_precos(reclassificar=False, ganhos=False):
     e reordena, sem descarregar nada.
     ↻ PREÇOS: preços de agora (com pré-abertura e pós-fecho) e as contas que dependem deles, nas folhas Ações e ETFs,
     sem descarregar o resto; depois volta a ordenar cada folha pelo critério escolhido (os x acompanham as linhas)."""
+    global QUADRO
     ex = Excel(FICHEIRO)
     ultima = get_column_letter(len(COLS))
     global LP_MIN
@@ -8065,8 +8130,8 @@ def atualizar_precos(reclassificar=False, ganhos=False):
         apagados_atualizar({k_: v_[1] for k_, v_ in folhas.items()})
         apagados_foto(folhas[1][1], folhas[2][1])
     try:                                          # V243: também aqui os x, nº, preço médio e plataforma da Posição
-        rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]) or
-              _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]) or _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT2, "rng": f"B{MOV_L0 - 1}:K{MOV_L0 + MOV_MAX - 1}"}]))
+        rm = (_ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV, "rng": f"B{MOV_L0 - 1}:N{MOV_L0 + MOV_MAX - 1}"}]) or
+              _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT, "rng": f"B{MOV_L0 - 1}:N{MOV_L0 + MOV_MAX - 1}"}]) or _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_MOV_ANT2, "rng": f"B{MOV_L0 - 1}:N{MOV_L0 + MOV_MAX - 1}"}]))
         if rm and txt(rm[0][0][0]) == MOV_CAB[0]:
             nomes_ = mov_nomes([(d.get("nome"), d.get("ticker"), "Ação" if idx == 1 else "ETF")
                                 for idx, (_, ls) in folhas.items() for d in ls])
@@ -8163,6 +8228,16 @@ def atualizar_precos(reclassificar=False, ganhos=False):
     if not reclassificar:
         _precos_marcar()                          # V340
     sync_dos_precos(folhas[1][1], folhas[2][1])
+    if not reclassificar:                         # V344: a posição (gráfico e investido) também com os preços de agora
+        try:
+            QUADRO = dados_posicao(folhas[1][1], folhas[2][1])
+            gravar_posicao(QUADRO)
+            if SYNC and (QUADRO or {}).get("serie"):
+                SYNC.update(pos={"serie": QUADRO["serie"], "tir": QUADRO.get("tir") or {}, "inv": QUADRO.get("inv"), "conta": QUADRO.get("conta")})
+                with open(FICH_SYNC, "w", encoding="utf-8") as f:
+                    json.dump(SYNC, f, ensure_ascii=False, default=_json_num)
+        except Exception as e:
+            print("   aviso: posição:", e)
     gerar_html(folhas[1][1], folhas[2][1], msg)
     registo(("reclassificar" if reclassificar else f"preços: {len(precos)} de {len(tickers)} títulos")
             + f" (ligação ao Excel: {ex.modo})")
@@ -8279,11 +8354,11 @@ async function verNovos(){
 verNovos();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')verNovos();});
 setTimeout(()=>{const t=D.a.concat(D.e).filter(d=>d.ce!=null&&d.vd!=null);if(!t.length)return;
-  const c=t.reduce((s,d)=>s+d.ce,0),v=t.reduce((s,d)=>s+d.vd,0),l=v-c,cor=l>=0?'#1e8e3e':'#d93025';
+  const I=(D.ps&&D.ps.i)||null,c=I?(I.a||0)+(I.e||0):t.reduce((s,d)=>s+d.ce,0),v=t.reduce((s,d)=>s+d.vd,0),l=v-c,cor=l>=0?'#1e8e3e':'#d93025';
   const g=document.getElementById('glob');g.style.display='block';
-  const sub=l=>{const t=l.filter(d=>d.ce!=null&&d.vd!=null);return [t.reduce((s,d)=>s+d.ce,0),t.reduce((s,d)=>s+d.vd,0)];};
+  const sub=(l,k)=>{const t=l.filter(d=>d.ce!=null&&d.vd!=null);return [I?(I[k]||0):t.reduce((s,d)=>s+d.ce,0),t.reduce((s,d)=>s+d.vd,0)];};
   const bm=l=>{const t=l.filter(d=>d.vd>0&&d.be!=null),w=t.reduce((s,d)=>s+d.vd,0);return w?t.reduce((s,d)=>s+d.vd*d.be,0)/w:null;};
-  const [ca,va]=sub(D.a),[ce,ve]=sub(D.e),lin=(n,cc,vv,q,b)=>`<b>${n}:</b> compra ${eur(cc)}${q?` (${num(cc/c*100,0)}%/carteira)`:''} / atual ${eur(vv)} <b style="color:${vv>=cc?'#1e8e3e':'#d93025'}">(${pct2(cc?vv/cc-1:0)})</b>${b!=null?` · beta <b>${num(b,2)}</b>`:''}`;
+  const [ca,va]=sub(D.a,'a'),[ce,ve]=sub(D.e,'e'),lin=(n,cc,vv,q,b)=>`<b>${n}:</b> investido ${eur(cc)}${q?` (${num(cc/c*100,0)}%/carteira)`:''} / atual ${eur(vv)} <b style="color:${vv>=cc?'#1e8e3e':'#d93025'}">(${pct2(cc?vv/cc-1:0)})</b>${b!=null?` · beta <b>${num(b,2)}</b>`:''}`;
   document.getElementById('qdt').innerHTML=[lin('Ações',ca,va,1,bm(D.a)),lin('ETFs',ce,ve,1,bm(D.e)),lin('Total',c,v,0,bm(D.a.concat(D.e)))].join('<br>')
     +'<div style="font-size:11px;color:#666;margin-top:4px">Beta = volatilidade comparada com o mercado (S&amp;P 500): 1 = oscila como o mercado; 1,3 = oscila 30% mais; 0,7 = 30% menos. Médias ponderadas pelo valor atual.</div>';
   document.getElementById('qdx').onclick=e=>{e.stopPropagation();document.getElementById('qd').style.display='none';};
@@ -8292,7 +8367,8 @@ setTimeout(()=>{const t=D.a.concat(D.e).filter(d=>d.ce!=null&&d.vd!=null);if(!t.
   const bg=bm(D.a.concat(D.e));
   g.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:baseline"><b>Posição global</b><span style="font-size:11px;color:var(--mu)">▸ ver posição</span></div>`
     +`<div>Investido/atual: <b style="white-space:nowrap">${eur(c)}</b> / <b style="white-space:nowrap">${eur(v)}</b></div>`
-    +`<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span>Resultado: <b style="color:${cor};white-space:nowrap">${l>=0?'+':'−'}${eur(Math.abs(l))} (${pct2(c?v/c-1:0)})</b></span>${bg!=null?`<span style="white-space:nowrap">β <b>${num(bg,2)}</b></span>`:''}</div>`;},0);
+    +`<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span>Resultado: <b style="color:${cor};white-space:nowrap">${l>=0?'+':'−'}${eur(Math.abs(l))} (${pct2(c?v/c-1:0)})</b></span>${bg!=null?`<span style="white-space:nowrap">β <b>${num(bg,2)}</b></span>`:''}</div>`
+    +((K=>K?`<div style="font-size:12px;color:#555;margin-top:3px">Dinheiro na conta: <b style="white-space:nowrap">${eur(K.saldo)}</b> · valor da conta: <b style="white-space:nowrap">${eur(v+K.saldo)}</b><br>Capital posto: <b style="white-space:nowrap">${eur(K.cap)}</b> (depositado ${eur(K.dep)} − levantado ${eur(K.lev)} − despesas ${eur(K.desp)})${K.cap>0?` · <b style="color:${cor}">${pct2(l/K.cap)}</b> sobre o capital`:''}</div>`:'')(D.ps&&D.ps.k));},0);
 if(D.gh&&D.gh.t){
   const bt=document.getElementById('bt'),mn=document.getElementById('mn'),av=document.getElementById('av');
   bt.style.display='block';
@@ -8566,7 +8642,11 @@ function barras(t){
 let ESCG=0;try{ESCG=+localStorage.getItem('escg')||0;}catch(e){}
 function evolucao(){                           // V243: Resultado e TIR da folha Ordens
   const P=D.ps;if(!P||!P.s||P.s.length<2)return '';
-  const S=P.s,n=S.length,W=360,H=200,x0=40,x1=W-6,y0=22,y1=H-18,VD='#2e7d32',VM='#c62828';
+  const S=P.s.slice();
+  if(P.i){const t=D.a.concat(D.e).filter(d=>d.vd!=null),v=t.reduce((s,d)=>s+d.vd,0),c=(P.i.a||0)+(P.i.e||0);
+    if(c>0&&v>0){const hj=new Date().toISOString().slice(0,10),r=+(v/c-1).toFixed(4),u=S[S.length-1];   // V344: o último ponto com os preços da app
+      if(u[0]>=hj)S[S.length-1]=[u[0],r,u[2]];else S.push([hj,r,null]);}}
+  const n=S.length,W=360,H=200,x0=40,x1=W-6,y0=22,y1=H-18,VD='#2e7d32',VM='#c62828';
   let vs=[0];S.forEach(p=>{if(p[1]!=null)vs.push(p[1]);if(p[2]!=null)vs.push(p[2]);});
   let lo=Math.min(...vs),hi=Math.max(...vs);
   if(ESCG===1){lo=-0.5;hi=0.5;}else if(ESCG===2){lo=-1;hi=1;}
@@ -9111,7 +9191,8 @@ def publicar_github(html, versao="", dados=None):
         _enviar_github(cfg, "ocultos.enc", _cifrar(json.dumps(sorted(OCULTOS)), cfg["senha"]))
         if dados:                                # os dados do PC passam a ser a base das atualizações de preços no
             try:                                 # GitHub (senão elas usavam a última completa do servidor)
-                dd = {"a": dados[0], "e": dados[1], "quando": f"{datetime.now():%d/%m/%Y %H:%M}"}
+                dd = {"a": dados[0], "e": dados[1], "quando": f"{datetime.now():%d/%m/%Y %H:%M}",
+                      "pc": time.time()}            # V344: dados do PC (o servidor não os substitui pelos dele)
                 _enviar_github(cfg, "dados.enc", _cifrar(json.dumps(
                     dd, ensure_ascii=False, default=lambda o: _json_num(o) if isinstance(o, (int, float)) or
                     type(o).__module__ == "numpy" else str(o)), cfg["senha"]), GH_RAMO_PAGINA)
@@ -9261,6 +9342,10 @@ def pagina_html(linhas, etfs, texto):
         pq_ = _ler_json(FICH_POS, {}) or {}
         if pq_.get("serie"):
             dados["ps"] = {"s": pq_["serie"], "t": pq_.get("tir") or {}}
+        if pq_.get("inv"):                     # V344: investido = compras − vendas (como no ▣ VER POSIÇÃO do Excel)
+            dados.setdefault("ps", {"s": [], "t": {}})["i"] = pq_["inv"]
+        if pq_.get("conta"):                   # V345: depósitos, levantamentos e dinheiro na conta
+            dados.setdefault("ps", {"s": [], "t": {}})["k"] = pq_["conta"]
     except Exception:
         pass
     js = json.dumps(dados, ensure_ascii=False).replace("</", "<\\/")
@@ -10249,6 +10334,15 @@ def atualizar_servidor(tipo):
         with open(fo, encoding="utf-8") as f:
             OCULTOS.update(json.loads(_decifrar(f.read().strip(), senha)))
     fd = os.path.join(PASTA, "dados.enc")
+    if tipo == "completa" and os.environ.get("GITHUB_EVENT_NAME") == "schedule" and os.path.exists(fd):
+        try:                                       # V344: com dados do PC há menos de 3 dias, as atualizações
+            with open(fd, encoding="utf-8") as f:  # completas agendadas passam a ser só de preços: a app fica com as
+                pc_ = json.loads(_decifrar(f.read().strip(), senha)).get("pc")   # notas, critérios e compra do Excel
+            if isinstance(pc_, (int, float)) and time.time() - pc_ < 3 * 86400:
+                print("Dados do PC recentes: atualização agendada só de preços (as notas ficam as do Excel).")
+                tipo = "precos"
+        except Exception:
+            pass
     if tipo == "precos" and os.path.exists(fd):
         with open(fd, encoding="utf-8") as f:
             dd = json.loads(_decifrar(f.read().strip(), senha))
@@ -10734,7 +10828,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         QUADRO = dados_posicao(linhas, etfs)
         gravar_posicao(QUADRO)
         if (QUADRO or {}).get("serie"):            # V243: para o gráfico da app nas atualizações automáticas
-            SYNC.update(pos={"serie": QUADRO["serie"], "tir": QUADRO.get("tir") or {}})
+            SYNC.update(pos={"serie": QUADRO["serie"], "tir": QUADRO.get("tir") or {}, "inv": QUADRO.get("inv"), "conta": QUADRO.get("conta")})
         assin = {k for ls in estado.get("linhas_ant", {}).values() for d in ls if txt(d.get("sel"))
                  for k in (txt(d.get("nome")), txt(d.get("ticker")).upper())}
         SYNC.update(universo=sorted(estado.get("universo") or []), assinalados=sorted(assin))
