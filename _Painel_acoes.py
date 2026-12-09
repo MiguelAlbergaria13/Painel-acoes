@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V345", "08/12/2026"
+VERSAO, DATA_VERSAO = "V346", "09/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1828,6 +1828,364 @@ def marca_detido(d, det, qtd):
     return "x" if (txt(d.get("nome")) in det or txt(d.get("ticker")).upper() in det) else None
 
 
+# V346: folhas da carteira a partir da exportação da Trading 212 (Cart-Res, Cart-Pos, Cart-Dados; Cart-Calc escondida).
+# Colas a exportação (com cabeçalhos) na A1 da Cart-Dados; o resto são fórmulas. As colunas são procuradas pelo nome do
+# cabeçalho (a Trading 212 só põe algumas quando há movimentos desse tipo). Os preços atuais vêm das folhas Ações / ETFs
+# (ticker da Trading 212 = início do Ticker Yahoo ou o Código). Em cada atualização o que está colado na Cart-Dados e os
+# ajustes manuais da Cart-Pos são lidos do painel aberto (ler_cart) e repostos no livro novo (folha_cart).
+FOLHA_CR, FOLHA_CP, FOLHA_CD, FOLHA_CC = "Cart-Res", "Cart-Pos", "Cart-Dados", "Cart-Calc"
+FICH_CART = os.path.join(PASTA_AUX, BASE + "_cart.json")
+PASTA_T212_DL = os.path.join(PASTA, "_Trading_Downloads")
+CART_N, CART_NPOS, CART_P0, CART_NMAN = 3000, 100, 6, 30
+CART_MAN_COL = 23                                  # W: ajustes manuais (ISIN | Ticker Yahoo | Preço manual €)
+
+
+def _cart_valor(v):
+    if hasattr(v, "isoformat") and not isinstance(v, str):      # datas do Excel -> texto AAAA-MM-DD HH:MM:SS
+        try:
+            return v.strftime("%Y-%m-%d %H:%M:%S")
+        except Exception:
+            return str(v)
+    if isinstance(v, str) and not v.strip():
+        return None
+    return v
+
+
+def _cart_aparar(linhas):
+    linhas = [[_cart_valor(v) for v in (l or [])] for l in (linhas or [])]
+    while linhas and not any(v not in (None, "") for v in linhas[-1]):
+        linhas.pop()
+    nc = max((max((j + 1 for j, v in enumerate(l) if v not in (None, "")), default=0) for l in linhas), default=0)
+    return [l[:nc] + [None] * (nc - len(l[:nc])) for l in linhas]
+
+
+def ler_cart(ex):
+    """Antes de atualizar: o que está na Cart-Dados e os ajustes manuais da Cart-Pos (painel aberto) -> json."""
+    st = _ler_json(FICH_CART, {}) or {}
+    mudou = False
+    r = _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_CD, "rng": f"A1:AZ{CART_N + 1}"}])
+    if r and r[0]:
+        st["dados"] = _cart_aparar(r[0])
+        mudou = True
+    c0 = get_column_letter(CART_MAN_COL)
+    c2 = get_column_letter(CART_MAN_COL + 2)
+    r = _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_CP, "rng": f"{c0}{CART_P0}:{c2}{CART_P0 + CART_NMAN - 1}"}])
+    if r and r[0] is not None:
+        st["man"] = [[_cart_valor(v) for v in l] for l in r[0] if l and txt(l[0])]
+        mudou = True
+    if mudou:
+        st["quando"] = datetime.now().isoformat(timespec="seconds")
+        _gravar_json(FICH_CART, st)
+
+
+def _cart_importar_ultima():
+    """1.ª vez: a exportação mais recente da pasta _Trading_Downloads (xlsx ou csv)."""
+    try:
+        fs = [os.path.join(PASTA_T212_DL, f) for f in os.listdir(PASTA_T212_DL)
+              if f.lower().endswith((".xlsx", ".csv")) and not f.startswith("~$")]
+    except OSError:
+        return []
+    for f in sorted(fs, key=os.path.getmtime, reverse=True):
+        try:
+            if f.lower().endswith(".xlsx"):
+                from openpyxl import load_workbook
+                ws = load_workbook(f, read_only=True, data_only=True).active
+                linhas = [list(l) for l in ws.iter_rows(values_only=True)]
+            else:
+                import csv
+                with open(f, encoding="utf-8-sig", newline="") as fh:
+                    linhas = list(csv.reader(fh))
+                def num(v):
+                    try:
+                        return float(v) if re.fullmatch(r"-?\d+(\.\d+)?([eE]-?\d+)?", v.strip()) else v
+                    except Exception:
+                        return v
+                linhas = [linhas[0]] + [[num(v) for v in l] for l in linhas[1:]]
+            if linhas and "Action" in [txt(v) for v in linhas[0]]:
+                print(f"   {FOLHA_CD}: importada a exportação {os.path.basename(f)}")
+                return _cart_aparar(linhas)
+        except Exception as e:
+            print(f"   aviso: {os.path.basename(f)} não lido para a {FOLHA_CD}: {e}")
+    return []
+
+
+def folha_cart(wb):
+    from openpyxl.comments import Comment
+    from openpyxl.formatting.rule import FormulaRule
+    G = get_column_letter
+    st = _ler_json(FICH_CART, None)
+    if st is None or "dados" not in st:
+        st = {**(st or {}), "dados": _cart_importar_ultima()}
+        _gravar_json(FICH_CART, st)
+    dados, man = st.get("dados") or [], st.get("man") or []
+    N, LAST, NPOS, P0 = CART_N, CART_N + 1, CART_NPOS, CART_P0
+    PL = P0 + NPOS - 1
+    A, E_ = f"'{FOLHA_A2}'", f"'{FOLHA_E2}'"
+    R0, R1 = L0 + 1, L0 + MAX_LINHAS
+    cM, cL, cO, cR, cS = (G(COL[k]) for k in ("ticker", "codigo", "moeda", "preco", "preco_alt"))
+    fn = lambda **k: Font(name="Arial", **k)
+    fl = lambda c: PatternFill("solid", start_color=c, end_color=c)
+    lado = Side(style="thin", color="BFBFBF")
+    caixa = Border(top=lado, bottom=lado, left=lado, right=lado)
+    HDR = fl("1F3864")
+    EUR = '#,##0.00 €;[Red]-#,##0.00 €;"-"'
+    PCT = '0.0%;[Red]-0.0%;"-"'
+    SH = '#,##0.0000####;-#,##0.0000####;"-"'
+    for nm in (FOLHA_CR, FOLHA_CP, FOLHA_CD, FOLHA_CC):
+        if nm in wb.sheetnames:
+            del wb[nm]
+    wsR, wsP, wsD, wsK = (wb.create_sheet(nm) for nm in (FOLHA_CR, FOLHA_CP, FOLHA_CD, FOLHA_CC))
+    D, K = f"'{FOLHA_CD}'", f"'{FOLHA_CC}'"
+
+    # ---- Cart-Dados: a exportação tal como vem ----
+    for r, l in enumerate(dados, 1):
+        for c, v in enumerate(l[:52], 1):
+            if v not in (None, ""):
+                wsD.cell(r, c, v)
+    larg = {"A": 1.5, "B": 18, "C": 1.5, "D": 8, "E": 1.5, "F": 5, "G": 1.5, "H": 11, "I": 10, "J": 6, "K": 9,
+            "L": 10, "M": 5, "N": 11, "O": 5}
+    for c in range(1, 53):
+        wsD.column_dimensions[G(c)].width = larg.get(G(c), 7)
+    wsD.freeze_panes = "B2"
+    rng = f"A1:AZ{LAST}"
+    for nome, cor in {"Ticker": "FFF2CC", "Time (UTC)": "DDEBF7", "No. of shares": "E2EFDA", "Price / share": "E2EFDA",
+                      "Result": "FCE4D6", "Total": "FFE699", "Gross Total": "FFE699",
+                      "Currency conversion fee": "EDEDED"}.items():
+        wsD.conditional_formatting.add(rng, FormulaRule(formula=[f'AND(A$1="{nome}",ROW(A1)>1)'], fill=fl(cor)))
+        wsD.conditional_formatting.add(rng, FormulaRule(formula=[f'AND(A$1="{nome}",ROW(A1)=1)'], fill=fl(cor),
+                                                        font=Font(bold=True)))
+    wsD.sheet_properties.tabColor = "BF8F00"
+
+    # ---- Cart-Calc (escondida): cada linha da Cart-Dados lida pelo nome das colunas ----
+    campos = [("Action", ["Action"]), ("Time", ["Time (UTC)", "Time"]), ("ISIN", ["ISIN"]), ("Ticker", ["Ticker"]),
+              ("Name", ["Name"]), ("Shares", ["No. of shares"]), ("Total", ["Total", "Gross Total"]),
+              ("Result", ["Result"]), ("FxFee", ["Currency conversion fee"]), ("Stamp", ["Stamp duty reserve tax"]),
+              ("FTT", ["French transaction tax"]), ("TxFee", ["Transaction fee"]), ("Finra", ["Finra fee"]),
+              ("ID", ["ID"])]
+    wsK["T1"], wsK["U1"], wsK["V1"] = "Campo", "Coluna (nº)", "Cabeçalho procurado"
+    idx = {}
+    for i, (k, nomes) in enumerate(campos, 2):
+        ex_ = '""'
+        for nm in reversed(nomes):
+            ex_ = f'IFERROR(MATCH("{nm}",{D}!$A$1:$AZ$1,0),{ex_})'
+        wsK.cell(i, 20, k)
+        wsK.cell(i, 21, "=" + ex_)
+        wsK.cell(i, 22, " / ".join(nomes))
+        idx[k] = f"$U${i}"
+    for c, h in enumerate(["Ação", "Data", "ISIN", "Ticker", "Nome", "Tipo", "Nº ações", "Total €", "Resultado €",
+                           "Taxas €", "Δ ações", "Δ custo € (s/ taxas)", "Δ caixa €", "Nº título", "ID",
+                           "Repetições ID"], 1):
+        wsK.cell(1, c, h)
+    for n in range(2, LAST + 1):
+        rr = f"{D}!$A${n}:$AZ${n}"
+        g = lambda k: f"INDEX({rr},1,{idx[k]})"
+        t = g("Time")
+        taxas = "+".join(f"IFERROR(N({g(k)}),0)" for k in ("FxFee", "Stamp", "FTT", "TxFee", "Finra"))
+        f_ = {
+            "A": f'=IFERROR({g("Action")}&"","")',
+            "B": f'=IF(A{n}="","",IFERROR(IF(ISNUMBER({t}),INT({t}),DATE(LEFT({t},4),MID({t},6,2),MID({t},9,2))),""))',
+            "C": f'=IFERROR({g("ISIN")}&"","")',
+            "D": f'=IFERROR({g("Ticker")}&"","")',
+            "E": f'=IFERROR({g("Name")}&"","")',
+            "F": (f'=IF(A{n}="","",IF(ISNUMBER(SEARCH("buy",A{n})),"Compra",IF(ISNUMBER(SEARCH("sell",A{n})),"Venda",'
+                  f'IF(A{n}="Deposit","Depósito",IF(A{n}="Withdrawal","Levantamento",'
+                  f'IF(ISNUMBER(SEARCH("interest",A{n})),"Juros",IF(ISNUMBER(SEARCH("dividend",A{n})),"Dividendo",'
+                  f'"Outro")))))))'),
+            "G": f'=IFERROR(N({g("Shares")}),0)',
+            "H": f'=IFERROR(N({g("Total")}),0)',
+            "I": f'=IFERROR(N({g("Result")}),0)',
+            "J": f"={taxas}",
+            "K": f'=IF(F{n}="Compra",G{n},IF(F{n}="Venda",-G{n},0))',
+            "L": f'=IF(F{n}="Compra",H{n}-J{n},IF(F{n}="Venda",-(H{n}+J{n}-I{n}),0))',
+            "M": (f'=IF(F{n}="Compra",-H{n},IF(F{n}="Venda",H{n},IF(OR(F{n}="Depósito",F{n}="Levantamento",'
+                  f'F{n}="Juros",F{n}="Dividendo"),H{n},0)))'),
+            "N": (f'=IF(OR(C{n}="",F{n}="Depósito",F{n}="Levantamento"),"",'
+                  f'IF(COUNTIF(C$2:C{n},C{n})=1,MAX(N$1:N{n - 1})+1,""))'),
+            "O": f'=IFERROR({g("ID")}&"","")',
+            "P": f'=IF(O{n}="","",COUNTIF(O$2:O${LAST},O{n}))',
+        }
+        for col, v in f_.items():
+            wsK[f"{col}{n}"] = v
+        wsK[f"B{n}"].number_format = "dd/mm/yyyy"
+    wsK.sheet_state = "hidden"
+
+    # ---- Cart-Pos ----
+    wsP["A1"] = "Carteira Trading 212: posições por título (agrupadas por ISIN: p. ex. GOOGL e ABEA são o mesmo)"
+    wsP["A1"].font = fn(bold=True, size=13, color="1F3864")
+    wsP["A2"] = (f"Preço atual tirado das folhas {FOLHA_A2} / {FOLHA_E2} (em €). Se um título não for encontrado, "
+                 f"escreve o Ticker Yahoo ou o preço nos ajustes manuais (colunas {G(CART_MAN_COL)} a "
+                 f"{G(CART_MAN_COL + 2)}, pelo ISIN).")
+    wsP["A3"] = ("Custo médio sem as taxas de câmbio (como a Trading 212); L/P realizado = coluna «Result» da "
+                 "exportação; taxas à parte.")
+    for a in ("A2", "A3"):
+        wsP[a].font = fn(italic=True, size=9, color="595959")
+    cab = ["ISIN", "Ticker T212", "Nome", "Nº ações", "Custo total (€)", "Preço médio (€)", "Ticker Yahoo (painel)",
+           "Preço atual (€)", "Valor atual (€)", "L/P latente (€)", "L/P latente (%)", "L/P realizado (€)",
+           "Dividendos (€)", "Taxas (€)", "L/P total (€)", "Peso", "Estado"]
+    for c, h in enumerate(cab, 1):
+        x = wsP.cell(5, c, h)
+        x.font = fn(bold=True, color="FFFFFF", size=10)
+        x.fill = HDR
+        x.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    wsP.row_dimensions[5].height = 30
+    mI, mT, mP = (G(CART_MAN_COL + i) for i in range(3))
+    ML = P0 + CART_NMAN - 1
+    for c, h in enumerate(["Ajuste: ISIN", "Ticker Yahoo", "Preço manual (€)"]):
+        x = wsP.cell(5, CART_MAN_COL + c, h)
+        x.font = fn(bold=True, size=10)
+        x.fill = fl("FFFF00")
+        x.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    wsP.cell(4, CART_MAN_COL, "Ajustes manuais (só se o preço não for encontrado ou estiver errado)").font = \
+        fn(bold=True, size=9, color="7F6000")
+    for i, l in enumerate(man[:CART_NMAN]):
+        for j, v in enumerate((list(l) + [None] * 3)[:3]):
+            if v not in (None, ""):
+                wsP.cell(P0 + i, CART_MAN_COL + j, v)
+    for r in range(P0, ML + 1):
+        for j in range(3):
+            x = wsP.cell(r, CART_MAN_COL + j)
+            x.fill, x.border, x.font = fl("FFFFCC"), caixa, fn(size=10, color="0000FF")
+        wsP.cell(r, CART_MAN_COL + 2).number_format = EUR
+    KC = f"{K}!$C$2:$C${LAST}"
+    hx, hy, hz = (G(CART_MAN_COL + 4 + i) for i in range(3))     # auxiliares escondidas: linha nas Ações / ETFs, preço
+    rA = lambda c_: f"{A}!${c_}${R0}:${c_}${R1}"
+    rE = lambda c_: f"{E_}!${c_}${R0}:${c_}${R1}"
+    for r in range(P0, PL + 1):
+        k = r - P0 + 1
+        tyh = f'IFERROR(INDEX(${mT}${P0}:${mT}${ML},MATCH($A{r},${mI}${P0}:${mI}${ML},0))&"","")'
+        pman = f'IFERROR(INDEX(${mP}${P0}:${mP}${ML},MATCH($A{r},${mI}${P0}:${mI}${ML},0)),"")'
+        procura = lambda rg: (f'IF({tyh}<>"",IFERROR(MATCH({tyh},{rg(cM)},0),""),'
+                              f'IFERROR(MATCH($B{r}&".*",{rg(cM)},0),IFERROR(MATCH($B{r},{rg(cM)},0),'
+                              f'IFERROR(MATCH($B{r},{rg(cL)},0),""))))')
+        preco = lambda rg, h: f'IF(INDEX({rg(cO)},{h})="EUR",N(INDEX({rg(cR)},{h})),N(INDEX({rg(cS)},{h})))'
+        v = {
+            "A": f'=IFERROR(INDEX({KC},MATCH({k},{K}!$N$2:$N${LAST},0)),"")',
+            "B": f'=IF(A{r}="","",LOOKUP(2,1/({KC}=A{r}),{K}!$D$2:$D${LAST}))',
+            "C": f'=IF(A{r}="","",LOOKUP(2,1/({KC}=A{r}),{K}!$E$2:$E${LAST}))',
+            "D": (f'=IF(A{r}="","",IF(ABS(SUMIFS({K}!$K$2:$K${LAST},{KC},A{r}))<0.000001,0,'
+                  f'SUMIFS({K}!$K$2:$K${LAST},{KC},A{r})))'),
+            "E": f'=IF(A{r}="","",IF(D{r}=0,0,SUMIFS({K}!$L$2:$L${LAST},{KC},A{r})))',
+            "F": f'=IF(A{r}="","",IF(D{r}=0,"",E{r}/D{r}))',
+            "G": f'=IF({hx}{r}<>"",INDEX({rA(cM)},{hx}{r}),IF({hy}{r}<>"",INDEX({rE(cM)},{hy}{r}),""))',
+            "H": f'=IF(A{r}="","",IF({pman}<>"",{pman},IF(OR({hz}{r}="",{hz}{r}=0),"",{hz}{r})))',
+            "I": f'=IF(OR(A{r}="",H{r}=""),"",IF(D{r}=0,0,D{r}*H{r}))',
+            "J": f'=IF(I{r}="","",I{r}-E{r})',
+            "K": f'=IF(OR(I{r}="",E{r}=0),"",J{r}/E{r})',
+            "L": f'=IF(A{r}="","",SUMIFS({K}!$I$2:$I${LAST},{KC},A{r}))',
+            "M": f'=IF(A{r}="","",SUMIFS({K}!$H$2:$H${LAST},{KC},A{r},{K}!$F$2:$F${LAST},"Dividendo"))',
+            "N": f'=IF(A{r}="","",SUMIFS({K}!$J$2:$J${LAST},{KC},A{r}))',
+            "O": f'=IF(A{r}="","",L{r}+M{r}-N{r}+IF(J{r}="",0,J{r}))',
+            "P": f'=IF(OR(I{r}="",SUM($I${P0}:$I${PL})=0),"",I{r}/SUM($I${P0}:$I${PL}))',
+            "Q": f'=IF(A{r}="","",IF(D{r}=0,"Fechada","Aberta"))',
+            hx: f'=IF(A{r}="","",{procura(rA)})',
+            hy: f'=IF(OR(A{r}="",{hx}{r}<>""),"",{procura(rE)})',
+            hz: (f'=IF({hx}{r}<>"",{preco(rA, f"{hx}{r}")},IF({hy}{r}<>"",{preco(rE, f"{hy}{r}")},""))'),
+        }
+        for col, val in v.items():
+            wsP[f"{col}{r}"] = val
+        for c in range(1, 18):
+            x = wsP.cell(r, c)
+            x.font, x.border = fn(size=10), caixa
+        wsP[f"D{r}"].number_format = SH
+        for col in "EFHIJLMNO":
+            wsP[f"{col}{r}"].number_format = EUR
+        wsP[f"K{r}"].number_format = PCT
+        wsP[f"P{r}"].number_format = PCT
+    for col in (hx, hy, hz):
+        wsP.column_dimensions[col].hidden = True
+    for col in "JKO":
+        wsP.conditional_formatting.add(f"{col}{P0}:{col}{PL}", FormulaRule(
+            formula=[f"AND(ISNUMBER({col}{P0}),{col}{P0}>0)"], font=Font(color="00703C", bold=True)))
+    wsP.conditional_formatting.add(f"A{P0}:Q{PL}", FormulaRule(formula=[f'$Q{P0}="Fechada"'],
+                                                               font=Font(color="A6A6A6")))
+    wsP.conditional_formatting.add(f"H{P0}:H{PL}", FormulaRule(formula=[f'AND($Q{P0}="Aberta",$H{P0}="")'],
+                                                               fill=fl("F8CBAD")))
+    for w, col in zip([14, 9, 30, 12, 13, 12, 12, 12, 13, 13, 10, 13, 12, 10, 13, 8, 9],
+                      "ABCDEFGHIJKLMNOPQ"):
+        wsP.column_dimensions[col].width = w
+    wsP.column_dimensions[G(CART_MAN_COL - 1)].width = 3
+    for i, w in enumerate((14, 12, 12)):
+        wsP.column_dimensions[G(CART_MAN_COL + i)].width = w
+    wsP.freeze_panes = f"D{P0}"
+    wsP["H5"].comment = Comment(f"Preço em euros da folha {FOLHA_A2} / {FOLHA_E2} (cotação em EUR, ou o preço "
+                                "convertido). A vermelho: posição aberta sem preço encontrado.", "Painel")
+    wsP.sheet_properties.tabColor = "1F3864"
+
+    # ---- Cart-Res ----
+    wsR["A1"] = "Carteira Trading 212: resumo"
+    wsR["A1"].font = fn(bold=True, size=15, color="1F3864")
+    wsR["A3"] = "Como usar"
+    wsR["A3"].font = fn(bold=True, size=11)
+    ajuda = [
+        "1. Na Trading 212 exporta o histórico (de preferência desde a abertura da conta) e abre o ficheiro.",
+        f"2. Copia tudo (Ctrl+A, Ctrl+C) e cola na A1 da folha {FOLHA_CD}, com os cabeçalhos. Para manter as cores, "
+        "cola só valores (Ctrl+Alt+V › Valores).",
+        "3. As colunas podem vir por outra ordem ou com colunas a mais: as fórmulas procuram cada uma pelo nome.",
+        "4. Para juntar períodos, cola as linhas novas por baixo (sem o cabeçalho). Linhas repetidas são assinaladas.",
+        f"5. Preços atuais: das folhas {FOLHA_A2} / {FOLHA_E2} (de cada ▶ ATUALIZAR / ↻ PREÇOS). O que colas fica "
+        "guardado de uma atualização para a outra.",
+    ]
+    for i, t_ in enumerate(ajuda, 4):
+        wsR[f"A{i}"] = t_
+        wsR[f"A{i}"].font = fn(size=10)
+    KF, KH = f"{K}!$F$2:$F${LAST}", f"{K}!$H$2:$H${LAST}"
+    PR = lambda c_: f"'{FOLHA_CP}'!${c_}${P0}:${c_}${PL}"
+    itens = [
+        ("Movimentos de dinheiro", None, None),
+        ("Depósitos", f'=SUMIFS({KH},{KF},"Depósito")', EUR),                                 # 11
+        ("Levantamentos", f'=SUMIFS({KH},{KF},"Levantamento")', EUR),                         # 12
+        ("Capital líquido investido", "=B11+B12", EUR),                                       # 13
+        ("Juros sobre o dinheiro", f'=SUMIFS({KH},{KF},"Juros")', EUR),                       # 14
+        ("Dividendos", f'=SUMIFS({KH},{KF},"Dividendo")', EUR),                               # 15
+        ("Operações", None, None),                                                            # 16
+        ("Total comprado", f'=SUMIFS({KH},{KF},"Compra")', EUR),                              # 17
+        ("Total vendido", f'=SUMIFS({KH},{KF},"Venda")', EUR),                                # 18
+        ("Taxas (câmbio e impostos de transação)", f"=SUM({K}!$J$2:$J${LAST})", EUR),         # 19
+        ("Lucro / prejuízo realizado (vendas)", f"=SUM({K}!$I$2:$I${LAST})", EUR),            # 20
+        ("Carteira", None, None),                                                             # 21
+        ("Dinheiro disponível (estimado)", f"=SUM({K}!$M$2:$M${LAST})", EUR),                 # 22
+        ("Posições abertas (nº)", f'=COUNTIF({PR("Q")},"Aberta")', "0"),                      # 23
+        ("Custo das posições abertas", f'=SUM({PR("E")})', EUR),                              # 24
+        ("Valor atual das posições (com preço)", f'=SUM({PR("I")})', EUR),                    # 25
+        ("Posições abertas sem preço atual", f'=COUNTIFS({PR("Q")},"Aberta",{PR("H")},"")', "0"),   # 26
+        ("Lucro / prejuízo latente", f'=SUM({PR("J")})', EUR),                                # 27
+        ("Património (dinheiro + posições)*",
+         f'=B22+B25+SUMIFS({PR("E")},{PR("H")},"",{PR("Q")},"Aberta")', EUR),               # 28
+        ("Ganho total face ao capital investido", "=B28-B13", EUR),                           # 29
+        ("Rentabilidade total", '=IF(B13=0,"",B29/B13)', PCT),                                # 30
+        ("Verificações", None, None),                                                         # 31
+        ("Linhas importadas", f'=COUNTIF({K}!$A$2:$A${LAST},"?*")', "0"),                     # 32
+        ("Linhas de tipo desconhecido (não entram no dinheiro)", f'=COUNTIF({KF},"Outro")', "0"),   # 33
+        ("Linhas repetidas (mesmo ID)", f'=COUNTIF({K}!$P$2:$P${LAST},">1")', "0"),           # 34
+        ("Colunas essenciais não encontradas", f'=COUNTIF({K}!$U$2:$U$9,"")', "0"),           # 35
+    ]
+    r = 10
+    for lab, fo, nf in itens:
+        wsR[f"A{r}"] = lab
+        if fo is None:
+            wsR[f"A{r}"].font = fn(bold=True, color="FFFFFF")
+            wsR[f"A{r}"].fill = wsR[f"B{r}"].fill = HDR
+        else:
+            wsR[f"A{r}"].font = fn(size=10)
+            wsR[f"B{r}"] = fo
+            wsR[f"B{r}"].number_format = nf
+            wsR[f"B{r}"].font = fn(size=10, bold=True)
+            wsR[f"A{r}"].border = wsR[f"B{r}"].border = caixa
+        r += 1
+    for c_ in ("B13", "B20", "B28", "B29", "B30"):
+        wsR[c_].fill = fl("FFF2CC")
+    for c_ in ("B26", "B33", "B34", "B35"):
+        wsR.conditional_formatting.add(c_, FormulaRule(formula=[f"{c_}>0"], fill=fl("F8CBAD"),
+                                                       font=Font(color="9C0006", bold=True)))
+    wsR[f"A{r + 1}"] = ("* Posições sem preço atual entram pelo custo. O dinheiro disponível é estimado pelos movimentos "
+                        "colados: compara com a app; se não bater, falta histórico anterior ou há linhas de tipo "
+                        "desconhecido.")
+    wsR[f"A{r + 1}"].font = fn(italic=True, size=9, color="595959")
+    wsR.column_dimensions["A"].width = 52
+    wsR.column_dimensions["B"].width = 16
+    wsR.sheet_properties.tabColor = "1F3864"
+
+
 def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), estado=None):
     global L0
     L0 = L0_NOVO                                  # V190: o livro novo tem o cabeçalho na linha 10
@@ -1960,6 +2318,12 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         marcar_versao(ws)
         marcar_folha_fixa(ws)
     centrar_vertical(wb)
+    try:                                              # V346: Cart-Res, Cart-Pos, Cart-Dados (Cart-Calc escondida)
+        folha_cart(wb)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        print("   aviso: folhas Cart-* não criadas:", e)
     return wb
 
 
@@ -7783,6 +8147,10 @@ def ler_estado():
                 if r and txt(r[0][0][0]) == CAB_P[-1]:
                     estado["proc"][pf] = {c: r[k + 1][0][0] for k, c in enumerate(cels)}
         ler_apagados_folha(ex)                     # V302
+        try:
+            ler_cart(ex)                           # V346: o que está colado na Cart-Dados e os ajustes da Cart-Pos
+        except BaseException as e_:
+            print("   aviso: folhas Cart-*:", e_)
         guardar_opcoes_compra(ex)                  # V314: as escolhas da folha Compra como estão
         try:
             carregar_par(ex)                       # V314: e os critérios da folha Critérios
