@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V349", "09/12/2026"
+VERSAO, DATA_VERSAO = "V350", "09/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3245,7 +3245,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L18", "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L19", "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -11066,6 +11066,11 @@ def main():
         time.sleep(2)
         if f_ in (1, 2):
             reordenar_folhas()
+    elif "://estespper" in arg:              # V350: folha Simulador: ▶ TESTE POR PERÍODOS («esperar»)
+        try:
+            estudar_esperar_periodos()
+        finally:
+            _sim_cache_fim()
     elif "://estesperar" in arg:             # V348: folha Simulador: ▶ ESTUDAR «ESPERAR»
         try:
             estudar_esperar()
@@ -13467,6 +13472,15 @@ def folha_simulador(wb):
     ws.merge_cells(f"{ca}10:{cb}12")
     botao(ws, f"{ca}6", "▶ ESTUDAR «ESPERAR» (preço vs médias)", "painelacoes://estesperar", "7030A0", "4B0082", 12)
     ws.merge_cells(f"{ca}6:{cb}8")                # V348
+    botao(ws, f"{ca}2", "▶ TESTE POR PERÍODOS («esperar»)", "painelacoes://estespper", "7030A0", "4B0082", 12)
+    ws.merge_cells(f"{ca}2:{cb}4")                # V350
+    ws[f"{L_(OTIM_COL + 7)}2"] = ("As margens do «esperar» (nunca, média 200 −5 / −7,5 / −10 / −15 / −20%, −5% com a média "
+                                  "a descer) em vários períodos de 5 anos desfasados de 1 ano, dentro das datas desta "
+                                  "folha: mostra se alguma ganha à atual na maioria. Resultado em "
+                                  "_Painel_acoes_estudo_esperar_periodos.xlsx.")
+    ws[f"{L_(OTIM_COL + 7)}2"].font = Font(italic=True, size=9, color="808080")
+    ws[f"{L_(OTIM_COL + 7)}2"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells(f"{L_(OTIM_COL + 7)}2:{L_(OTIM_COL + 15)}4")
     ws[f"{L_(OTIM_COL + 7)}6"] = ("Corre a simulação desta folha com ~20 regras de «esperar» (preço abaixo da média de "
                                   "200 / 150 / 100 / 90 dias, com margens de 0 a 20%, média a descer, dias seguidos…) e "
                                   "sem esperar, e compara TIR, valor final e quantas compras ficam à espera (também em "
@@ -17491,6 +17505,130 @@ def estudar_esperar():
     print(f"Resultados em {FICH_EST_ESP}")
     try:
         os.startfile(FICH_EST_ESP)
+    except Exception:
+        pass
+
+
+FICH_EST_ESP_P = os.path.join(PASTA, BASE + "_estudo_esperar_periodos.xlsx")   # V350: ▶ TESTE POR PERÍODOS
+ESP_PERIODOS = [                                  # as candidatas (margem abaixo da média de 200 dias)
+    ("Nunca esperar", None),
+    ("ATUAL: média 200 −5%", (200, 0.05, None)),
+    ("média 200 −7,5%", (200, 0.075, None)),
+    ("média 200 −10%", (200, 0.10, None)),
+    ("média 200 −15%", (200, 0.15, None)),
+    ("média 200 −20%", (200, 0.20, None)),
+    ("média 200 −5% e a média a descer", (200, 0.05, "desce")),
+]
+
+
+def estudar_esperar_periodos():
+    """V350: ▶ TESTE POR PERÍODOS: as margens candidatas do «esperar» em vários períodos de 5 anos (3 se a simulação
+    tiver menos de 6) com inícios desfasados de 1 ano, dentro das datas da folha Simulador. Uma regra só é melhor se
+    ganhar na maioria dos períodos. Não muda nada: resultado em _Painel_acoes_estudo_esperar_periodos.xlsx."""
+    import copy
+    import time as tm_
+    import pandas as pd
+    from openpyxl import Workbook
+    ex = Excel(FICHEIRO)
+    carregar_pesos(ex)
+    base = copy.deepcopy(PAR)
+    p_ = ler_simulador(Excel(FICHEIRO))
+    ini_, fim_ = _sim_data(p_["d_ini"]), _sim_data(p_["d_fim"]) or datetime.now()
+    if not ini_:
+        raise SystemExit("Põe a data de início na folha Simulador.")
+    anos = 5 if (fim_ - ini_).days >= 6 * 365 else 3
+    per = []
+    d_ = pd.Timestamp(ini_)
+    while d_ + pd.DateOffset(years=anos) <= pd.Timestamp(fim_) + pd.Timedelta(days=3):
+        per.append((d_.to_pydatetime(), (d_ + pd.DateOffset(years=anos)).to_pydatetime()))
+        d_ += pd.DateOffset(years=1)
+    if pd.Timestamp(per[-1][1]) < pd.Timestamp(fim_) - pd.Timedelta(days=180):    # o último acaba hoje
+        per.append(((pd.Timestamp(fim_) - pd.DateOffset(years=anos)).to_pydatetime(), fim_))
+    per.append((ini_, fim_))                           # e o período todo (referência)
+    _otim_memo()
+    _OTIM["memo"] = {}
+    t0 = tm_.time()
+    print(f"Teste por períodos: {len(ESP_PERIODOS)} regras × {len(per) - 1} períodos de {anos} anos + o período todo.")
+    tab = {}
+    for i_, (nome, regra) in enumerate(ESP_PERIODOS):
+        for j_, (a_, b_) in enumerate(per):
+            _OTIM["esp"] = regra if regra is not None else False
+            r = _otim_correr(base, {"d_ini": a_, "d_fim": b_}) or {}
+            tab[i_, j_] = (r.get("tir"), r.get("esp_pct"))
+        print(f"   {nome}: " + " · ".join(f"{t:+.1%}" if isinstance(t, float) else "–"
+                                         for t, _ in (tab[i_, j_] for j_ in range(len(per)))))
+    _OTIM.clear()
+    carregar_par(Excel(FICHEIRO))
+
+    np_ = len(per) - 1
+    ia = 1                                            # a atual
+    vit = {i_: 0 for i_ in range(len(ESP_PERIODOS))}
+    gan = {i_: 0 for i_ in range(len(ESP_PERIODOS))}
+    for j_ in range(np_):
+        ts = {i_: tab[i_, j_][0] for i_ in range(len(ESP_PERIODOS)) if isinstance(tab[i_, j_][0], float)}
+        if ts:
+            vit[max(ts, key=ts.get)] += 1
+        for i_ in ts:
+            if i_ != ia and ia in ts and ts[i_] > ts[ia]:
+                gan[i_] += 1
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Por períodos"
+    az, verde, lil = PatternFill("solid", fgColor="1F3864"), PatternFill("solid", fgColor="C6EFCE"), \
+        PatternFill("solid", fgColor="E4DFEC")
+    ws["A1"] = (f"Teste do «esperar» por períodos de {anos} anos ({datetime.now():%d/%m/%Y %H:%M}) · simulação da folha "
+                f"Simulador, {ini_:%d/%m/%Y} a {fim_:%d/%m/%Y}")
+    ws["A1"].font = Font(bold=True, size=13, color="1F3864")
+    ws["A2"] = ("TIR (%/ano) de cada regra em cada período. Verde: a melhor desse período. Uma regra só é mesmo melhor se "
+                "ganhar à atual na maioria dos períodos (coluna «Ganha à atual»); diferenças de poucas décimas são acaso.")
+    ws["A2"].font = Font(italic=True, size=9, color="595959")
+    cab = ["Regra de «esperar»"] + [f"{a_:%m/%Y} a {b_:%m/%Y}" for a_, b_ in per[:-1]] + \
+          ["Média dos períodos", "Pior período", f"Melhor em (de {np_})", f"Ganha à atual em (de {np_})",
+           "Compras à espera (média)", "Período todo"]
+    for j_, h in enumerate(cab, 1):
+        c_ = ws.cell(4, j_, h)
+        c_.font, c_.fill = Font(bold=True, color="FFFFFF"), az
+        c_.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.row_dimensions[4].height = 45
+    for i_, (nome, _) in enumerate(ESP_PERIODOS):
+        r_ = 5 + i_
+        ts = [tab[i_, j_][0] for j_ in range(np_)]
+        es = [tab[i_, j_][1] for j_ in range(np_) if isinstance(tab[i_, j_][1], float)]
+        ok = [t for t in ts if isinstance(t, float)]
+        vals = [nome] + ts + [sum(ok) / len(ok) if ok else None, min(ok) if ok else None, vit[i_],
+                              None if i_ == ia else gan[i_], sum(es) / len(es) if es else None, tab[i_, np_][0]]
+        for j_, v in enumerate(vals, 1):
+            c_ = ws.cell(r_, j_, v)
+            if j_ > 1 and j_ not in (np_ + 4, np_ + 5):
+                c_.number_format = "0%" if j_ == np_ + 6 else "+0.0%;-0.0%"
+            if i_ == ia:
+                c_.fill, c_.font = lil, Font(bold=True)
+        for j_ in range(np_):
+            col_ = [tab[k, j_][0] for k in range(len(ESP_PERIODOS)) if isinstance(tab[k, j_][0], float)]
+            if col_ and tab[i_, j_][0] == max(col_):
+                ws.cell(r_, 2 + j_).fill = verde
+    ws.column_dimensions["A"].width = 34
+    for j_ in range(2, len(cab) + 1):
+        ws.column_dimensions[get_column_letter(j_)].width = 12
+    ws.freeze_panes = "B5"
+    r_ = 7 + len(ESP_PERIODOS)
+    for t_ in ["Lilás: a regra atual (MARGEM_M200 = 5%).",
+               "Compras à espera: das datas de compra × títulos, em quantas a regra dizia «esperar» (menos = espera-se "
+               "menos vezes).",
+               "A simulação usa os títulos de hoje (só os que sobreviveram): isso favorece «nunca esperar», porque as "
+               "quedas que não recuperaram não entram no teste.",
+               "Nada foi mudado no painel."]:
+        ws.cell(r_, 1, t_).font = Font(italic=True, size=9, color="595959")
+        r_ += 1
+    try:
+        wb.save(FICH_EST_ESP_P)
+    except Exception as e_:
+        print("   aviso: não gravei", FICH_EST_ESP_P, "(está aberto?):", e_)
+        return
+    print(f"\nFeito: {len(ESP_PERIODOS) * len(per)} simulações em {(tm_.time() - t0) / 60:.0f} min.")
+    print(f"Resultados em {FICH_EST_ESP_P}")
+    try:
+        os.startfile(FICH_EST_ESP_P)
     except Exception:
         pass
 
