@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V350", "09/12/2026"
+VERSAO, DATA_VERSAO = "V351", "09/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3245,7 +3245,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L19", "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L20", "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -5597,7 +5597,8 @@ def e_etf(d):
 LIM_ACOES = GERAL_LIM          # ações: nota pelo negócio/preço (com o nível de preço) -> compra forte / média / compra
 LIM_ETFS = (4.5, 3.75, 2.75)   # ETFs e ações sem nível de preço: a nota pelo negócio/preço é a nota geral (escala não comprimida)
 COMPRA_NAS_DESCIDAS = True    # V189: abaixo só da média de 50 dias já não é motivo para esperar
-MARGEM_M200 = 0.05            # V191: até 5% abaixo da média de 200 dias também se compra (teste 2002-2025, 5 520 casos:
+MARGEM_M200 = 0.10            # V351: −10% (teste por períodos de 5 anos 2016-2026: mesma TIR, espera-se 13% das
+                              # vezes em vez de 20%). V191 (era 5%): até 5% abaixo da média de 200 dias também se compra (teste 2002-2025, 5 520 casos:
                               # +9,0% a 1 ano contra +7,5% à espera da média 200 e +10,1% a comprar sempre; 10% piores
                               # −26%, −23% e −28%)
 COR_ESPERA = "7030A0"          # «Compra …: esperar (…)»: lilás (o azul já é «cara»)     # nota pelo negócio/preço: compra forte / média / compra (a média com o preço puxa para o meio)
@@ -13412,7 +13413,7 @@ def folha_simulador(wb):
                  "inteiros. Sem comissões nem impostos)")
     ws["G10"].font = Font(italic=True, size=9, color="808080")
     ws["G9"] = ("(C9 ex.: IWDA.AS = ações mundiais em €; vazio = sem comparação · F9 «esperar»: preço abaixo da média de "
-                "200 dias −5%, em cada data, como no painel; nas opções 1-4, 7, 9 e 11 o dinheiro desse título fica guardado e é "
+                f"200 dias −{MARGEM_M200:.0%}, em cada data, como no painel; nas opções 1-4, 7, 9 e 11 o dinheiro desse título fica guardado e é "
                 "comprado quando deixa de esperar; nas «em cada data» o título não é escolhido nessa data)")
     ws["G8"] = ("(F7: com «Ações e ETFs», opções 2, 3, 5, 6, 9, 11: cada compra divide-se assim entre ações e ETFs; na "
                 "opção 5, N em cada parte · J7: dentro de cada parte, ou por todos se F7 estiver vazia, «De forma igual» ou "
@@ -17345,11 +17346,11 @@ def _otim_correr(par, datas=None):
 FICH_EST_ESP = os.path.join(PASTA, BASE + "_estudo_esperar.xlsx")   # V348: ▶ ESTUDAR «ESPERAR»
 ESP_VARIANTES = [                 # (nome, (média em dias, margem abaixo da média, condição extra)); None = nunca esperar
     ("Nunca esperar (comprar sempre)", None),
-    ("ATUAL: preço abaixo da média 200 −5%", (200, 0.05, None)),
+    ("preço abaixo da média 200 −5% (a antiga)", (200, 0.05, None)),
     ("preço abaixo da média 200", (200, 0.0, None)),
     ("preço abaixo da média 200 −2,5%", (200, 0.025, None)),
     ("preço abaixo da média 200 −7,5%", (200, 0.075, None)),
-    ("preço abaixo da média 200 −10%", (200, 0.10, None)),
+    ("ATUAL: preço abaixo da média 200 −10%", (200, 0.10, None)),
     ("preço abaixo da média 200 −15%", (200, 0.15, None)),
     ("preço abaixo da média 200 −20%", (200, 0.20, None)),
     ("preço abaixo da média 150 −5%", (150, 0.05, None)),
@@ -17423,7 +17424,7 @@ def estudar_esperar():
         if i_ == 1 and not isinstance(r.get("tir"), float):
             _OTIM.clear()
             raise SystemExit(f"A simulação falhou ({r.get('erro', 'sem resultado')}). Experimenta primeiro ▶ SIMULAR.")
-    atual = next(x for x in res if x["regra"] == ESP_VARIANTES[1][1])
+    atual = next((x for x in res if x["regra"] == (200, MARGEM_M200, None)), res[1])
     ok_ = sorted([x for x in res if isinstance(x["tir"], float)], key=lambda x: -x["tir"])
     verif = [x for x in ok_[:4]] + [x for x in (atual, res[0]) if x not in ok_[:4]]
     if ini_ and fim_:                                  # as melhores e a atual em cada metade do período
@@ -17484,7 +17485,7 @@ def estudar_esperar():
     ws.freeze_panes = "C5"
     r_ = 6 + len(lista)
     notas = [
-        "Lilás: a regra atual do painel (MARGEM_M200 = 5%). Verde: ganha à atual no período todo e nas duas metades.",
+        f"Lilás: a regra atual do painel (MARGEM_M200 = {MARGEM_M200:.0%}). Verde: ganha à atual no período todo e nas duas metades.",
         "Compras à espera: das datas de compra × títulos da simulação, em quantas a regra dizia «esperar». Menos % = "
         "espera-se menos vezes.",
         "A simulação usa a lista de títulos de hoje e as opções / critérios da folha Simulador (põe 5 ou 10 anos e a "
@@ -17512,9 +17513,9 @@ def estudar_esperar():
 FICH_EST_ESP_P = os.path.join(PASTA, BASE + "_estudo_esperar_periodos.xlsx")   # V350: ▶ TESTE POR PERÍODOS
 ESP_PERIODOS = [                                  # as candidatas (margem abaixo da média de 200 dias)
     ("Nunca esperar", None),
-    ("ATUAL: média 200 −5%", (200, 0.05, None)),
+    ("média 200 −5% (a antiga)", (200, 0.05, None)),
     ("média 200 −7,5%", (200, 0.075, None)),
-    ("média 200 −10%", (200, 0.10, None)),
+    ("ATUAL: média 200 −10%", (200, 0.10, None)),
     ("média 200 −15%", (200, 0.15, None)),
     ("média 200 −20%", (200, 0.20, None)),
     ("média 200 −5% e a média a descer", (200, 0.05, "desce")),
@@ -17561,7 +17562,7 @@ def estudar_esperar_periodos():
     carregar_par(Excel(FICHEIRO))
 
     np_ = len(per) - 1
-    ia = 1                                            # a atual
+    ia = next((i for i, (_, r) in enumerate(ESP_PERIODOS) if r == (200, MARGEM_M200, None)), 1)   # a atual
     vit = {i_: 0 for i_ in range(len(ESP_PERIODOS))}
     gan = {i_: 0 for i_ in range(len(ESP_PERIODOS))}
     for j_ in range(np_):
@@ -17612,7 +17613,7 @@ def estudar_esperar_periodos():
         ws.column_dimensions[get_column_letter(j_)].width = 12
     ws.freeze_panes = "B5"
     r_ = 7 + len(ESP_PERIODOS)
-    for t_ in ["Lilás: a regra atual (MARGEM_M200 = 5%).",
+    for t_ in [f"Lilás: a regra atual (MARGEM_M200 = {MARGEM_M200:.0%}).",
                "Compras à espera: das datas de compra × títulos, em quantas a regra dizia «esperar» (menos = espera-se "
                "menos vezes).",
                "A simulação usa os títulos de hoje (só os que sobreviveram): isso favorece «nunca esperar», porque as "
@@ -18263,7 +18264,7 @@ def _ot_explica(c, res, sc, conf):
     else:
         t.append(f"todos os títulos com Nota Global ≥ {mna:g} (ações) / ≥ {mne:g} (ETFs)")
         t.append(", em partes proporcionais à nota" if "às notas" in ab else
-                 ", menos os que estão em «esperar» (abaixo da média de 200 dias −5%)" if "esperar" in ab else
+                 f", menos os que estão em «esperar» (abaixo da média de 200 dias −{MARGEM_M200:.0%})" if "esperar" in ab else
                  ", em partes iguais")
     t.append(f". Nota Global = {1 - wg:.0%} Negócio/Preço + {wg:.0%} Ganhos")
     if dsc:
@@ -19249,7 +19250,7 @@ def simular():
     if dividir and duplo and cod not in (0, 7, 8):
         notas.append(f"cada compra dividida: {pa:.0%} em ações, {1 - pa:.0%} em ETFs")
     if so_sem_esp:
-        notas.append("«esperar» = preço abaixo da média de 200 dias −5%, em cada data: "
+        notas.append(f"«esperar» = preço abaixo da média de 200 dias −{MARGEM_M200:.0%}, em cada data: "
                      + ("nessa data o título não é escolhido" if dinamico else
                         "a parte desse título fica guardada e é comprada no 1.º dia em que deixa de esperar"))
     rod_txt = txt(p.get("rodar")).replace("F13", f"{(p.get('lucro_rodar') or 0):.0%}")   # V234
