@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V351", "09/12/2026"
+VERSAO, DATA_VERSAO = "V353", "10/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1328,6 +1328,40 @@ def mov_guardados():
     return g.get("mov") if isinstance(g, dict) else None
 
 
+def _pos_precos_validar(tab, ms, ini, fim):
+    """V352: as cotações do gráfico da posição conferidas com os preços das próprias ordens (em €, valor ÷ nº).
+    Um título sem cotações (ticker que o Yahoo não conhece, p. ex. um que já não está no painel), com cotações só a
+    partir de certa data, ou noutra moeda (cotação ≠ preço das ordens em mais de 10%) valia 0 ou um valor errado nesses
+    dias — o gráfico afundava enquanto se tinha o título. Agora: cotação validada onde existe; nos outros dias (ou se a
+    cotação não bate certo) o preço da última ordem desse título."""
+    import pandas as pd
+    trades = {}
+    for m in ms:
+        if m.get("ticker") and m.get("qtd") and m.get("valor") and m.get("data"):
+            trades.setdefault(m["ticker"], []).append((pd.Timestamp(m["data"]), m["valor"] / m["qtd"]))
+    idx = pd.DatetimeIndex(tab.index) if tab is not None and len(tab.index) else pd.DatetimeIndex([])
+    idx = idx.union(pd.date_range(pd.Timestamp(ini.date()), pd.Timestamp(fim.date()), freq="B"))
+    idx = idx.union(pd.DatetimeIndex(sorted({d for l in trades.values() for d, _ in l})))
+    out, avisos = {}, []
+    for t, l in trades.items():
+        l.sort()
+        fb = pd.Series({d: p for d, p in l}).groupby(level=0).last().reindex(idx).ffill().bfill()
+        s_ = None
+        if tab is not None and t in tab.columns:
+            s_ = tab[t].reindex(idx).ffill()
+            rz = [float(s_.loc[d]) / p for d, p in l if p and pd.notna(s_.loc[d]) and s_.loc[d] > 0]
+            rz.sort()
+            if rz and not 0.9 <= rz[len(rz) // 2] <= 1.11:
+                avisos.append(f"{t} (cotação {rz[len(rz) // 2]:.2f}× o preço das ordens)")
+                s_ = None
+        else:
+            avisos.append(f"{t} (sem cotações)")
+        out[t] = s_.where(s_.notna(), fb) if s_ is not None else fb
+    if avisos:
+        registo("gráfico da posição: preço das ordens em vez da cotação para " + ", ".join(avisos[:8]))
+    return pd.DataFrame(out, index=idx) if out else tab
+
+
 def pos_serie(movs, moedas):
     """V347: com a exportação da Trading 212 (há depósitos): Resultado = (títulos + dinheiro − capital líquido
     investido) ÷ capital líquido investido, dia a dia (o capital é o depositado − levantado até esse dia); TIR da conta
@@ -1349,6 +1383,8 @@ def pos_serie(movs, moedas):
             tab = tab.loc[tab.notna().any(axis=1)]
         else:
             tab = None
+    if ms:
+        tab = _pos_precos_validar(tab, ms, ini, fim)          # V352
     if tab is not None:
         dias = [d for d in tab.index if pd.Timestamp(ini.date()) <= d <= hoje]
     else:
@@ -1416,6 +1452,7 @@ def _pos_serie_ordens(movs, moedas):
         return [], {}
     tab = tab.ffill()                     # V299: um dia sem cotação (p. ex. hoje, ainda sem fecho) não vale 0 (−100%)
     tab = tab.loc[tab.notna().any(axis=1)]
+    tab = _pos_precos_validar(tab, ms, ini, fim)              # V352
     hoje = pd.Timestamp(fim.date())
     dias = [d for d in tab.index if pd.Timestamp(ini.date()) <= d <= hoje]
     if not dias or dias[-1] < hoje:
@@ -2047,10 +2084,15 @@ def folha_cart(wb):
         for c, v in enumerate(l[:52], 1):
             if v not in (None, ""):
                 wsD.cell(r, c, v)
-    larg = {"A": 1.5, "B": 18, "C": 1.5, "D": 8, "E": 1.5, "F": 5, "G": 1.5, "H": 11, "I": 10, "J": 6, "K": 9,
-            "L": 10, "M": 5, "N": 11, "O": 5}
+    def _lg(v):                                      # V352: largura de cada coluna ajustada ao conteúdo
+        if isinstance(v, datetime):
+            return 19
+        if isinstance(v, float):
+            return len(f"{v:.6g}")
+        return len(str(v))
     for c in range(1, 53):
-        wsD.column_dimensions[G(c)].width = larg.get(G(c), 7)
+        ns_ = [_lg(l[c - 1]) for l in dados if c - 1 < len(l) and l[c - 1] not in (None, "")]
+        wsD.column_dimensions[G(c)].width = min(max(ns_) + 2, 60) if ns_ else 3
     wsD.freeze_panes = "B2"
     rng = f"A1:AZ{LAST}"
     for nome, cor in {"Ticker": "FFF2CC", "Time (UTC)": "DDEBF7", "No. of shares": "E2EFDA", "Price / share": "E2EFDA",
@@ -10291,7 +10333,7 @@ def _nas_folhas(ex):
 
 
 def _ja_no_painel(ex):
-    """Tickers e nomes já no painel (linhas das folhas Ações / ETFs + folha Acrescentados) -> onde estão."""
+    """Tickers e nomes já no painel (linhas das folhas Ações / ETFs + folhas Acrescentados e Apagados) -> onde estão."""
     nf = _nas_folhas(ex)
     if nf is None:                         # não se leram as folhas: as listas do script
         ja = {t.upper(): "Ações" for _, _, t, _ in ACOES}
@@ -10303,6 +10345,18 @@ def _ja_no_painel(ex):
     for n, c, t, b, tipo in ler_acrescentados(ex):
         ja.setdefault(t.upper(), "Acrescentados")
         nomes.setdefault(nome_norm(n), "Acrescentados")
+    try:                                   # V353: os da folha Apagados (e os apagados à mão) também não vêm marcados
+        for _m, t, n, _tp, _d in _apag_ler(ex) or []:
+            if t:
+                ja.setdefault(t.upper(), "Apagados")
+            if n:
+                nomes.setdefault(nome_norm(n), "Apagados")
+        for t, v in (apag_mao() or {}).items():
+            ja.setdefault(txt(t).upper(), "Apagados")
+            if isinstance(v, (list, tuple)) and v and txt(v[0]):
+                nomes.setdefault(nome_norm(txt(v[0])), "Apagados")
+    except Exception as e:
+        print("   aviso: folha Apagados não lida:", e)
     try:                                   # a mesma ação noutra bolsa (em euros, nos EUA ou a principal) também conta
         with open(FICH_EUR, encoding="utf-8") as f:
             for cm in json.load(f).values():
