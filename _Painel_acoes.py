@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V354", "10/12/2026"
+VERSAO, DATA_VERSAO = "V357", "10/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2782,7 +2782,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     botao(ws, "A2", "▶ ATUALIZAR TUDO", f"{PROTOCOLO}://atualizar/tudo", "1F3B57", "0F2236", 11)
     ws.row_dimensions[2].height = 24
     ws.merge_cells("R2:T2")                       # V302/V303: longe do ↕ ORDENAR (V325: + uma coluna)
-    botao(ws, "R2", "✖ APAGAR MARCADOS (x col. A ou B)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
+    botao(ws, "R2", "✖ APAGAR MARCADOS (x col. A)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
           "BF8F00", "7F6000", 9)                   # V334
     ws.merge_cells("R4:T4")
@@ -2948,9 +2948,9 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     for k_, w_ in (("valor_eur", 10), ("bolsa", 12), ("corr", 5.49)):    # mais estreitas (V244: Plataforma = 4,78 no Excel)
         if k_ in COL:
             ws.column_dimensions[let(COL[k_])].width = w_
-    for j, (k_, _h, _w, fmt_, _g) in enumerate(COLS, start=1):     # V354: as colunas de preços com 11,27 (cabem todos)
+    for j, (k_, _h, _w, fmt_, _g) in enumerate(COLS, start=1):     # V354 (V355: 12,71): as colunas de preços (cabem todos)
         if fmt_ in ("preco", "alt"):
-            ws.column_dimensions[let(j)].width = 11.27
+            ws.column_dimensions[let(j)].width = 12.71
     # altura do cabeçalho: chega para o texto mais comprido (letra 8: ≈ 1,3 caracteres por unidade de largura na
     # horizontal; ao alto ≈ 4,4 pontos por carácter, com as linhas que couberem na largura)
     linhas_cab = max([math.ceil(len(h) / max((w - 1) * 1.3, 1)) for j, (h, w) in enumerate(zip(cabs, larguras))
@@ -7080,7 +7080,7 @@ def marcar_sem_interesse(idx):
     for lin in r[0][1:]:
         lin = list(lin) + [None] * (len(COLS) - len(lin))
         tk = txt(lin[ik["ticker"]])
-        a0 = lin[0]
+        a0 = lin[0]                                 # V357: o x vai para a coluna A (como antes)
         if not tk:
             col_a.append([a0])
             continue
@@ -7111,20 +7111,19 @@ def marcar_sem_interesse(idx):
 
 
 def apagar_marcados(idx):
-    """V302: ✖ APAGAR MARCADOS: os títulos com x na coluna A (V347: ou na B, Não comprar / Repetido) desta folha saem do painel (e da folha Acrescentados) e
+    """V302: ✖ APAGAR MARCADOS: os títulos com x na coluna A (V357: só a A) desta folha saem do painel (e da folha Acrescentados) e
     passam para a folha Apagados. Os que tens não se apagam."""
     ex = Excel(FICHEIRO)
     ultima = get_column_letter(len(COLS))
     r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0]
     linhas = linhas_por_cabecalho(r, idx)
-    marc = [d for d in linhas if txt(d.get("sel")).lower() == "x"
-            or txt(d.get("ncomp")).lower() == "x"]          # V347: também os x de «Não comprar / Repetido» (coluna B)
+    marc = [d for d in linhas if txt(d.get("sel")).lower() == "x"]   # V357: só os x da coluna A
     tenho = [d for d in marc if e_detido(d.get("det"))]
     marc = [d for d in marc if not e_detido(d.get("det"))]
     if tenho:
         print("Não se apagam os que tens: " + ", ".join(txt(d.get("nome")) for d in tenho))
     if not marc:
-        print("Nenhum título com x na coluna A (Atualizar) nem na B (Não comprar / Repetido) para apagar.")
+        print("Nenhum título com x na coluna A para apagar.")
         return
     lista = "\n".join(f"· {txt(d.get('nome'))} ({txt(d.get('ticker'))})" for d in marc[:25]) + \
         (f"\n… e mais {len(marc) - 25}" if len(marc) > 25 else "")
@@ -7757,6 +7756,12 @@ def _ops_pywin32(livro, ops, guardar):
                 except Exception:
                     pass
             res.append(None)
+        elif o["op"] == "largura":                    # V355: largura da coluna
+            try:
+                rg.EntireColumn.ColumnWidth = o["w"]
+            except Exception:
+                pass
+            res.append(None)
         elif o["op"] == "fonte":                      # V235: tamanho, negrito e cor
             try:
                 h_ = o.get("cor") or "000000"
@@ -8024,6 +8029,10 @@ def _ops_ficheiro(caminho, ops, guardar):
             for r in (cel if isinstance(cel, tuple) else ((cel,),)):
                 for c in r:
                     c.number_format = o["fmt"]
+            res.append(None)
+        elif o["op"] == "largura":                     # V355
+            from openpyxl.utils.cell import coordinate_from_string as _cfs
+            folha(o["folha"]).column_dimensions[_cfs(o["rng"].split(":")[0])[0]].width = o["w"]
             res.append(None)
         elif o["op"] == "fonte":                       # V235
             cel = folha(o["folha"])[o["rng"]]
@@ -8861,6 +8870,10 @@ def atualizar_precos(reclassificar=False, ganhos=False):
     for idx in (1, 2):
         ops.append({"op": "escrever", "folha": idx, "rng": C_ORD_EST if reclassificar else C_PRECOS_EST, "valores": [[msg]]})
         ops.append({"op": "escrever", "folha": idx, "rng": "A1", "valores": [[TXT_VERSAO]]})
+    for idx in (1, 2):                            # V355: as colunas de preços com 12,71 (também no ↻ PREÇOS)
+        for j, (k_, _h, _w, fmt_, _g) in enumerate(COLS, start=1):
+            if fmt_ in ("preco", "alt"):
+                ops.append({"op": "largura", "folha": idx, "rng": f"{get_column_letter(j)}{L0}", "w": 12.71})
     try:                                          # V339: a folha Carteira também com os preços de agora
         ops += _carteira_ops(folhas[1][1], folhas[2][1])
     except Exception as e:
