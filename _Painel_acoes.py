@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V353", "10/12/2026"
+VERSAO, DATA_VERSAO = "V354", "10/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2948,6 +2948,9 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     for k_, w_ in (("valor_eur", 10), ("bolsa", 12), ("corr", 5.49)):    # mais estreitas (V244: Plataforma = 4,78 no Excel)
         if k_ in COL:
             ws.column_dimensions[let(COL[k_])].width = w_
+    for j, (k_, _h, _w, fmt_, _g) in enumerate(COLS, start=1):     # V354: as colunas de preços com 11,27 (cabem todos)
+        if fmt_ in ("preco", "alt"):
+            ws.column_dimensions[let(j)].width = 11.27
     # altura do cabeçalho: chega para o texto mais comprido (letra 8: ≈ 1,3 caracteres por unidade de largura na
     # horizontal; ao alto ≈ 4,4 pontos por carácter, com as linhas que couberem na largura)
     linhas_cab = max([math.ceil(len(h) / max((w - 1) * 1.3, 1)) for j, (h, w) in enumerate(zip(cabs, larguras))
@@ -10333,7 +10336,7 @@ def _nas_folhas(ex):
 
 
 def _ja_no_painel(ex):
-    """Tickers e nomes já no painel (linhas das folhas Ações / ETFs + folhas Acrescentados e Apagados) -> onde estão."""
+    """Tickers e nomes já no painel (linhas das folhas Ações / ETFs + folha Acrescentados) -> onde estão."""
     nf = _nas_folhas(ex)
     if nf is None:                         # não se leram as folhas: as listas do script
         ja = {t.upper(): "Ações" for _, _, t, _ in ACOES}
@@ -10345,18 +10348,6 @@ def _ja_no_painel(ex):
     for n, c, t, b, tipo in ler_acrescentados(ex):
         ja.setdefault(t.upper(), "Acrescentados")
         nomes.setdefault(nome_norm(n), "Acrescentados")
-    try:                                   # V353: os da folha Apagados (e os apagados à mão) também não vêm marcados
-        for _m, t, n, _tp, _d in _apag_ler(ex) or []:
-            if t:
-                ja.setdefault(t.upper(), "Apagados")
-            if n:
-                nomes.setdefault(nome_norm(n), "Apagados")
-        for t, v in (apag_mao() or {}).items():
-            ja.setdefault(txt(t).upper(), "Apagados")
-            if isinstance(v, (list, tuple)) and v and txt(v[0]):
-                nomes.setdefault(nome_norm(txt(v[0])), "Apagados")
-    except Exception as e:
-        print("   aviso: folha Apagados não lida:", e)
     try:                                   # a mesma ação noutra bolsa (em euros, nos EUA ou a principal) também conta
         with open(FICH_EUR, encoding="utf-8") as f:
             for cm in json.load(f).values():
