@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V359", "10/12/2026"
+VERSAO, DATA_VERSAO = "V360", "10/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2524,6 +2524,18 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         aplicar_compra(d, estado.get("qtd") or {}, estado.get("pcompra") or {})
         aplicar_corr(d, estado.get("corr") or {})
         carteira(d)
+    try:                                          # V360: Plataforma automática: TRD212 se está na Trading 212, senão IBKR
+        if _t212_tem_chave():                     # (as dos títulos que tens ficam as das tuas posições)
+            sem_ = [(d, "ETF" if i_ else "Ação") for i_, l_ in enumerate((linhas, etfs)) for d in l_
+                    if not txt(d.get("corr"))]
+            nd_ = _t212_nao_disp([{**d, "tipo": t_} for d, t_ in sem_]) if sem_ else set()
+            if nd_ is not None:
+                for d, _t in sem_:
+                    d["corr"] = "IBKR" if txt(d.get("ticker")).upper() in nd_ else "TRD212"
+                print(f"   Plataforma: {sum(1 for d, _t in sem_ if d['corr'] == 'IBKR')} título(s) só na IBKR "
+                      f"(não estão na Trading 212).")
+    except Exception as e_:
+        print("   aviso: plataforma automática:", e_)
     wb = Workbook()
     folha(wb.active, FOLHA_A2, "Painel de ações: nota geral (sinal das médias, valor justo e analistas + qualidade e saúde financeira)",
           sorted(linhas, key=chave_ordem(criterios[1])), at_a, True, criterios[1], 1, estado)
@@ -2819,6 +2831,11 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     dvc.error, dvc.errorTitle = "Escolhe TRD212, IBKR ou TRD212+IBKR (ou deixa em branco).", "Plataforma"
     ws.add_data_validation(dvc)
     dvc.add(f"{lc}{L0 + 1}:{lc}{L0 + MAX_LINHAS}")
+    from openpyxl.formatting.rule import FormulaRule as _FRpl
+    for f_, cor_ in ((f'OR(ISNUMBER(SEARCH("TRD212",{lc}{L0 + 1})),ISNUMBER(SEARCH("T212",{lc}{L0 + 1})))', "0070C0"),
+                     (f'ISNUMBER(SEARCH("IBKR",{lc}{L0 + 1}))', "C00000")):          # V360: azul Trading 212, vermelho IBKR
+        ws.conditional_formatting.add(f"{lc}{L0 + 1}:{lc}{L0 + MAX_LINHAS}",
+                                      _FRpl(formula=[f_], font=Font(color=cor_, bold=True), stopIfTrue=True))
     ws[C_SEL].font = Font(bold=True, size=9)
     ws[C_SEL_V] = val0
     ws[C_SEL_V].fill, ws[C_SEL_V].border = amarelo, borda
@@ -2949,7 +2966,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
         if k_ in COL:
             ws.column_dimensions[let(COL[k_])].width = w_
     for j, (k_, _h, _w, fmt_, _g) in enumerate(COLS, start=1):     # V354 (V355: 12,71): as colunas de preços (cabem todos)
-        if fmt_ in ("preco", "alt"):
+        if fmt_ in ("preco", "alt") or k_ == "preco_hora":
             ws.column_dimensions[let(j)].width = 12.71
     # altura do cabeçalho: chega para o texto mais comprido (letra 8: ≈ 1,3 caracteres por unidade de largura na
     # horizontal; ao alto ≈ 4,4 pontos por carácter, com as linhas que couberem na largura)
@@ -3387,7 +3404,29 @@ def _repor_folhas_antigas(antigo, folhas):
         print(f"   {', '.join(feitas)}: ficaram como estavam (não mexo nelas ao atualizar).")
 
 
+def _larguras_precos(wb):
+    """V360: as colunas de preços com 12,71 em todos os separadores (cabeçalhos de tabela a negrito que dizem preço)."""
+    pat = re.compile(r"^(preço|compra máxima|compra razoável|venda razoável|venda mínima|valor justo|média \d+ dias|"
+                     r"máx\.|mín\.|média (semana|mês|\d+ meses|ano|\d+ anos)|preço-alvo|cotação)", re.I)
+    for ws in wb.worksheets:
+        if ws.title in (FOLHA_A2, FOLHA_E2):       # Ações / ETFs: já feitas pelas chaves das colunas
+            continue
+        largas = {}
+        for r in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 40)):
+            cab = [c for c in r if isinstance(c.value, str) and c.value.strip() and not c.value.startswith("=")]
+            if len(cab) < 4:
+                continue
+            for c in cab:
+                v = c.value.strip()
+                if len(v) <= 70 and c.font is not None and c.font.b and pat.match(v) and "(%" not in v and "%)" not in v:
+                    largas[c.column_letter] = 1
+        for col in largas:
+            if not ws.column_dimensions[col].hidden:
+                ws.column_dimensions[col].width = 12.71
+
+
 def guardar_e_abrir(wb):
+    _larguras_precos(wb)                            # V360
     filtros = ler_filtros()                         # os teus filtros (todas as folhas), para repor no livro novo
     tmp = os.path.join(PASTA_AUX, BASE + "_novo.tmp")      # .tmp: o OneDrive não sincroniza (V222: na Auxiliar)
     wb.save(tmp)                                    # primeiro numa cópia (o painel aberto não é tocado)
@@ -6631,12 +6670,11 @@ _T212_NOMES = {}
 
 
 def _t212_ticker(d, insts, por_curto):
-    """Ticker da Trading 212 de um título do painel: pelo código + moeda; senão pelo código (se for único); senão
-    pelo nome."""
-    cod = txt(d.get("codigo")).upper().split(".")[0]
+    """Ticker da Trading 212 de um título do painel: pelo ticker Yahoo sem a bolsa (V360; era o código) + moeda; senão
+    por esse ticker (se for único); senão pelo nome."""
     tk = txt(d.get("ticker")).upper()
     moeda = txt(d.get("moeda")).upper().replace("GBX", "GBP")
-    cands = por_curto.get(cod) or por_curto.get(tk.split(".")[0]) or []
+    cands = por_curto.get(tk.split(".")[0]) or []    # V360: sempre pelo ticker Yahoo (o que está antes do ponto), não pelo código
     if txt(d.get("tipo")) == "ETF":
         cands = [c for c in cands if txt(c.get("type")).upper() == "ETF"] or cands
     um = [c for c in cands if txt(c.get("currencyCode")).upper().replace("GBX", "GBP") == moeda]
@@ -8871,7 +8909,7 @@ def atualizar_precos(reclassificar=False, ganhos=False):
         ops.append({"op": "escrever", "folha": idx, "rng": "A1", "valores": [[TXT_VERSAO]]})
     for idx in (1, 2):                            # V355: as colunas de preços com 12,71 (também no ↻ PREÇOS)
         for j, (k_, _h, _w, fmt_, _g) in enumerate(COLS, start=1):
-            if fmt_ in ("preco", "alt"):
+            if fmt_ in ("preco", "alt") or k_ == "preco_hora":
                 ops.append({"op": "largura", "folha": idx, "rng": f"{get_column_letter(j)}{L0}", "w": 12.71})
     try:                                          # V339: a folha Carteira também com os preços de agora
         ops += _carteira_ops(folhas[1][1], folhas[2][1])
@@ -9229,12 +9267,13 @@ function calcCompra(){
     const sfx=esc_.filter(d=>!fora(d)&&d.fixo!=null).reduce((s,d)=>s+d.fixo,0),resto=Math.max(0,1-sfx);
     const wd=d=>fora(d)?0:d.fixo!=null?d.fixo/Math.max(1,sfx):(!soma?0:resto*bw(d)/soma);
     let tv=0;
+    const smP={t:0,i:0};esc_.forEach(d=>{smP[d.t2?'i':'t']+=wd(d);});   // V360: peso no grupo só nesta plataforma (o da pie)
     const vis=d=>acha(d)&&(c.vq||!nq.has(T(d)))&&(c.vd||!nd.has(T(d)))&&(c.vn||espF(d)||wd(d)*val>=0.005);
     const cards=esc_.filter(vis).map(d=>{const pl_=d.t2?'i':'t';
       const f=fora(d),w=wd(d),v=w*val,pe=d.p!=null&&d.fx!=null?d.p*d.fx:null,na=pe&&v>0?v/pe:null;
       return [pl_,`<div class="card cmp${f?' fora':''}"><div class="top"><div class="nota" style="background:${corR(d.rb)};font-size:15px" title="Rentabilidade (%/ano; a que ordena e dá os montantes)">${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%'}<small style="display:block;font-size:9.5px;font-weight:700;margin-top:2px;border-radius:4px;background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'}">${d.ok?'✔ critérios':'✘ critérios'}</small>${d.pj!=null?`<small style="display:block;font-size:9.5px;margin-top:1px;border-radius:4px;background:${d.pj<=1?'#C6EFCE':'#FCE4D6'}">preço/justo ${num(d.pj*100,0)}%</small>`:''}</div>
       <div class="nm"><b>${d.forc?'📌 ':''}${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}${d.forc?` <small style="font-weight:400;color:var(--mu)">(forçada${d.fixo!=null?' '+num(d.fixo*100,0)+'%':''})</small>`:''}</b><span>${esc(d.c)} · ${d.t?`<a href="https://finance.yahoo.com/chart/${encodeURIComponent(d.t)}" target="_blank" rel="noopener" style="color:inherit">${esc(d.t)} 📈</a>`:''}</span></div>
-      <div class="px">${eur(v)}<span>${num(w*100,1)}% ${semP?'do total':'do grupo'}</span></div></div>
+      <div class="px">${eur(v)}<span>${num((smP[pl_]?w/smP[pl_]:0)*100,1)}% ${semP?'do total':'do grupo'}</span><span style="font-size:10px">geral ${num(w*100,1)}%</span></div></div>
       <span class="dec" style="background:${corDecF(d)};${dc_(d)}">${esc(d.dc)}${d.dc0?` <small style="font-weight:400">(no painel: ${esc(d.dc0)})</small>`:''}</span>
       <div class="lv3"><div>Preço de Mercado<b class="pm${(d.dc||'').includes(': esperar')?'':' big'}">${pr(d.p)} ${esc(d.m)}</b></div><div>Preço compra (Limite)<b class="cmx${(d.dc||'').includes(': esperar')?' big esp':''}">${pr(d.tm)} <small>${pct(d.tmp)}</small></b></div>
       <div>Nº de ações<b>${na==null?'–':num(na,2)}</b></div></div>
@@ -12062,12 +12101,13 @@ CMP_T212_CAB = "Plataforma"    # V310: coluna F (V358: «Plataforma»: Trading21
 CMP_PLAT = ("Trading212", "IBKR")   # V358
 CMP_T212_NAO = "Não Disp."   # V312: era «Não disp. Trading 212»
 CMP_CAB = ("Não quero (x)", "Não disponível (x)", "Título", "Ticker", "Tipo", CMP_T212_CAB, "Rentabilidade (%/ano)", "Decisão", "Preço de Mercado",
-           "Compra máxima (ordem limite)", "Compra máxima / atual (%)", "Peso no grupo (%)", "Valor a investir (€)",
+           "Compra máxima (ordem limite)", "Compra máxima / atual (%)", "Peso geral (%)",
+           "Peso no grupo (%) (nesta plataforma: vai para a pie)", "Valor a investir (€)",
            "Nº de ações (aprox.)", "Tenho", "Câmbio para €", "Moeda", "Escala", "Visível", "Fixo", "Fixo: % do grupo",
            "Preço / valor justo (%)")   # V302
 # colunas da tabela (letras)
-CQ, CND, CT, CTK, CTP, CT2, CNT, CDC, CPR, CMX, CMXP, CPS, CVL, CNA, CTEM, CFX, CMO, CESC, CVIS, CFIX, CFIXP, CPJ = \
-    "ABCDEFGHIJKLMNOPQRSTUV"   # V310: F = Trading 212
+CQ, CND, CT, CTK, CTP, CT2, CNT, CDC, CPR, CMX, CMXP, CPS, CPG, CVL, CNA, CTEM, CFX, CMO, CESC, CVIS, CFIX, CFIXP, CPJ = \
+    "ABCDEFGHIJKLMNOPQRSTUVW"   # V310: F = Trading 212; V360: L = peso geral (CPS), M = peso no grupo na plataforma (CPG)
 
 
 def _nota_txt_formula(cel, lims=None):
@@ -12145,7 +12185,7 @@ def folha_compra(wb):
         dv_m = _DV(type="list", formula1='"' + ",".join(MOEDA_OPC) + '"', allow_blank=False)
         ws.add_data_validation(dv_m)
         dv_m.add(cel_v)
-    botao(ws, "V3", "✓ MOEDAS", f"{PROTOCOLO}://moedas/compra", "7F6000", "4D3A00", 9)
+    botao(ws, "X3", "✓ MOEDAS", f"{PROTOCOLO}://moedas/compra", "7F6000", "4D3A00", 9)   # V360: V -> X (coluna L nova)
     for r_, k_, t_ in ((4, "n_a", CMP_N_TXT[0]), (5, "n_e", CMP_N_TXT[1])):   # V254: N máximo de cada tipo
         ws[f"{CMP_LB}{r_}"] = t_
         ws[f"{CMP_LB}{r_}"].font, ws[f"{CMP_LB}{r_}"].alignment = Font(bold=True), Alignment(horizontal="right")
@@ -12185,17 +12225,17 @@ def folha_compra(wb):
                  "o valor passa para os outros do grupo. Muda logo, sem recalcular.")
     for c_ in ("E8", "E9", "E10"):
         ws[c_].font = Font(italic=True, size=9, color="808080")
-    botao(ws, "V4", "▶ CALCULAR COMPRA", "painelacoes://compra", "548235", "375623", 14)   # V337: depois das
-    ws.merge_cells("V4:Y5")                                                              # colunas escondidas
-    botao(ws, "V8", "📤 ENVIAR PIE ÚNICA (Trading212)", "painelacoes://pieu", "7030A0", "4B1F6F", 11)   # V320/V322
-    ws.merge_cells("V8:Y8")
-    botao(ws, "V10", "📤 ENVIAR PIES AÇÕES E ETFS (Trading212)", "painelacoes://pie", "8E5BB5", "4B1F6F", 11)
-    ws.merge_cells("V10:Y10")
-    for c_ in ("X", "Y"):
+    botao(ws, "X4", "▶ CALCULAR COMPRA", "painelacoes://compra", "548235", "375623", 14)   # V337: depois das
+    ws.merge_cells("X4:AA5")                                                             # colunas escondidas (V360: X)
+    botao(ws, "X8", "📤 ENVIAR PIE ÚNICA (Trading212)", "painelacoes://pieu", "7030A0", "4B1F6F", 11)   # V320/V322
+    ws.merge_cells("X8:AA8")
+    botao(ws, "X10", "📤 ENVIAR PIES AÇÕES E ETFS (Trading212)", "painelacoes://pie", "8E5BB5", "4B1F6F", 11)
+    ws.merge_cells("X10:AA10")
+    for c_ in ("X", "Y", "Z", "AA"):
         ws.column_dimensions[c_].width = 12
-    ws["V7"] = ("Nota Global (Negócio/Preço + Ganhos, pesos na folha Ponderações): cores ≥ verde-escuro da Ponderações (E78/E79, 4 por omissão) · ≥ 3,5 "
+    ws["X7"] = ("Nota Global (Negócio/Preço + Ganhos, pesos na folha Ponderações): cores ≥ verde-escuro da Ponderações (E78/E79, 4 por omissão) · ≥ 3,5 "
                 "verde · ≥ 3 verde claro · ≥ 2,25 laranja · ≥ 1,5 amarelo · abaixo, vermelho")
-    ws["V7"].font = Font(size=9, color="595959")
+    ws["X7"].font = Font(size=9, color="595959")
     # --- fixos (V163) ---
     ws["C11"] = "Fixos: entram sempre, com esta % do valor do grupo (o resto divide-se pela nota pelos ganhos)"
     ws["C11"].font = Font(bold=True, size=11, color="1F4E79")
@@ -12266,23 +12306,27 @@ def folha_compra(wb):
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
         c.alignment, c.border = Alignment(horizontal="center", vertical="center", wrap_text=True), borda
     ws.row_dimensions[CMP_L0 - 1].height = 60
-    fmts = {CPJ: "0%", CNT: "0.0%", CPR: "#,##0.00", CMX: "#,##0.00", CMXP: "0.0%", CPS: "0.0%", CVL: '#,##0.00 "€"', CNA: "#,##0.00"}
+    fmts = {CPJ: "0%", CNT: "0.0%", CPR: "#,##0.00", CMX: "#,##0.00", CMXP: "0.0%", CPS: "0.0%", CPG: "0.0%",
+            CVL: '#,##0.00 "€"', CNA: "#,##0.00"}
     for r in range(CMP_L0, CMP_L0 + CMP_MAX):
         for col, fm in fmts.items():
             ws[f"{col}{r}"].number_format = fm
         for col in (CQ, CND, CTEM):
             ws[f"{col}{r}"].alignment = Alignment(horizontal="center")
         _cmp_fontes(ws, r, None)                                  # V235: por omissão 11 sem negrito
-    for col, w in zip("ABCDEFGHIJKLMNO", (5, 8, 34, 11, 7, 12, 8, 30, 12, 12, 10, 9, 13, 10, 7)):
+    for col, w in zip("ABCDEFGHIJKLMNOP", (5, 8, 34, 11, 7, 12, 8, 30, 12.71, 12.71, 10, 9, 12, 13, 10, 7)):   # V360: preços 12,71
         ws.column_dimensions[col].width = w
     for r in range(CMP_L0, CMP_L0 + CMP_MAX):      # V310: Trading 212
         ws[f"{CT2}{r}"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        ws[f"{CT2}{r}"].font = Font(size=9, color="C00000")
+        ws[f"{CT2}{r}"].font = Font(size=9, bold=True)
     ws.column_dimensions[CPJ].width = 11                     # V302: preço / valor justo (ETFs: das suas ações)
     from openpyxl.formatting.rule import FormulaRule as FRt2_
-    ws.conditional_formatting.add(f"{CT2}{CMP_L0}:{CT2}{CMP_L0 + CMP_MAX - 1}", FRt2_(     # V310: vermelho claro
-        formula=[f'{CT2}{CMP_L0}="{CMP_T212_NAO}"'], fill=PatternFill("solid", bgColor="C00000"),
-        font=Font(color="FFFFFF", bold=True), stopIfTrue=True))                         # V312: vermelho forte
+    ws.conditional_formatting.add(f"A{CMP_L0}:{CPJ}{CMP_L0 + CMP_MAX - 1}", FRt2_(     # V360: cabeçalho da tabela IBKR
+        formula=[f'AND(${CT}{CMP_L0}="Título",${CTK}{CMP_L0}="Ticker")'], fill=PatternFill("solid", bgColor="1F4E79"),
+        font=Font(color="FFFFFF", bold=True), stopIfTrue=True))
+    for v_, cor_ in ((CMP_PLAT[0], "0070C0"), ("IBKR", "C00000")):                      # V360: azul / vermelho
+        ws.conditional_formatting.add(f"{CT2}{CMP_L0}:{CT2}{CMP_L0 + CMP_MAX - 1}", FRt2_(
+            formula=[f'{CT2}{CMP_L0}="{v_}"'], font=Font(color=cor_, bold=True), stopIfTrue=True))
     from openpyxl.formatting.rule import FormulaRule as FRpj_
     for cond_, cor_ in (("<=1", "C6EFCE"), (">1", "FCE4D6")):
         ws.conditional_formatting.add(f"{CPJ}{CMP_L0}:{CPJ}{CMP_L0 + CMP_MAX - 1}", FRpj_(
@@ -12306,7 +12350,7 @@ def folha_compra(wb):
         formula=[f'AND(${CTK}{a0}<>"",OR(LOWER(TRIM(${CQ}{a0}))="x",LOWER(TRIM(${CND}{a0}))="x"))'],
         fill=PatternFill("solid", bgColor="FFC7CE"), font=Font(color="9C0006", strike=True), stopIfTrue=True))
     ws.conditional_formatting.add(f"{CQ}{a0}:{CND}{an}", FR(          # colunas A e B: amarelas nos títulos
-        formula=[f'AND(${CTK}{a0}<>"",${CT}{a0}<>"Total ações",${CT}{a0}<>"Total ETFs")'],   # V253: não a TotalEnergies
+        formula=[f'AND(${CTK}{a0}<>"",${CTK}{a0}<>"Ticker",LEFT(${CT}{a0},11)<>"Total ações",LEFT(${CT}{a0},10)<>"Total ETFs")'],   # V253; V360
         fill=PatternFill("solid", bgColor="FFF2CC")))
     ws.conditional_formatting.add(f"{CT}{a0}:{CTEM}{an}", FR(          # excluído: cinzento riscado
         formula=[f'OR(LOWER(TRIM(${CQ}{a0}))="x",LOWER(TRIM(${CND}{a0}))="x",'
@@ -12328,7 +12372,7 @@ def folha_compra(wb):
     ws.conditional_formatting.add(f"{CNT}{a0}:{CNT}{an}", CSR_(start_type="num", start_value=0, start_color="FFFFFF",
                                                                end_type="max", end_color="63BE7B"))   # V276
     ws.conditional_formatting.add(f"{CT}{a0}:{CTEM}{an}", FR(
-        formula=[f'AND(${CTK}{a0}="",OR(${CT}{a0}="Total ações",${CT}{a0}="Total ETFs",LEFT(${CT}{a0},15)="Lista de espera"))'],
+        formula=[f'AND(${CTK}{a0}="",OR(LEFT(${CT}{a0},11)="Total ações",LEFT(${CT}{a0},10)="Total ETFs",LEFT(${CT}{a0},15)="Lista de espera"))'],
         font=Font(bold=True),                         # V253: só as linhas de total (a TotalEnergies ficava como um total)
         fill=PatternFill("solid", bgColor="DDEBF7")))
     # decisão: as mesmas cores das folhas Ações / ETFs
@@ -12350,7 +12394,7 @@ def folha_compra(wb):
             formula=[f'LEFT({dcl},{len(txt_)})="{txt_}"'], fill=PatternFill("solid", bgColor=cor), font=Font(bold=b_),
             stopIfTrue=True))
     gj = _ler_json(FICH_COMPRA, {})
-    res = (gj.get("linhas2") or []) if gj.get("l0") == CMP_L0 and gj.get("cv") == 4 else []   # V358: 4 (plataforma); V223: cv 2 = fixos corrigidos     # V163: resultados de antes (outra linha) não
+    res = (gj.get("linhas2") or []) if gj.get("l0") == CMP_L0 and gj.get("cv") == 5 else []   # V360: 5 (peso geral); V358: 4 (plataforma); V223: cv 2 = fixos corrigidos     # V163: resultados de antes (outra linha) não
     for i, lin in enumerate(res[:CMP_MAX]):
         for j, v in enumerate(_link_linha(lin, 2, 3, CTK, CMP_L0 + i), 1):
             c_ = ws.cell(CMP_L0 + i, j, v)
@@ -12459,7 +12503,12 @@ def _compra_ler_opcoes(ex):
         cab_t2 = txt(ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{CT2}{CMP_L0 - 1}"}])[0][0][0])
     except Exception:
         cab_t2 = ""
-    versao_ok = not (cab_t != CMP_CAB[0] or cab_p != "% do grupo" or cab_t2 != CMP_T212_CAB)   # V166/V167/V310
+    try:
+        cab_pg = txt(ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{CPS}{CMP_L0 - 1}"}])[0][0][0])
+    except Exception:
+        cab_pg = ""
+    versao_ok = not (cab_t != CMP_CAB[0] or cab_p != "% do grupo" or cab_t2 != CMP_T212_CAB
+                     or cab_pg != CMP_CAB[ord(CPS) - 65])   # V166/V167/V310; V360: coluna L = peso geral
     if cab_fx in ("Ticker", CMP_FIX_TK):          # V163: ticker escrito; V164: nome escolhido na lista (C/G)
         nv = cab_fx == CMP_FIX_TK
         rf = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{'C' if nv else 'D'}{CMP_FIX_L}:F{fl}"},
@@ -12602,6 +12651,8 @@ def calcular_compra():
     linhas, avisos, espera_l = [], [], []
     L1_, LN_ = CMP_L0, CMP_L0 + CMP_MAX - 1
     R = lambda c, fim=LN_: f"${c}${L1_}:${c}${fim}"
+    pgp_ = lambda r_: (f'=IFERROR({CPS}{r_}/IF(ISNUMBER($D$7),SUMIFS({R(CPS)},{R(CTP)},{CTP}{r_},{R(CT2)},{CT2}{r_}),'
+                       f'SUMIFS({R(CPS)},{R(CT2)},{CT2}{r_})),0)')   # V360: peso no grupo, só nesta plataforma
     por_tk, por_nm = {}, {}
     for d in acoes + etfs + todos_cmp[0] + todos_cmp[1]:
         por_tk.setdefault(txt(d.get("ticker")).upper(), d)
@@ -12729,7 +12780,7 @@ def calcular_compra():
                                                  else ")"),   # V205: os fixos são sempre compra (ordem ao preço atual
                                pr, d.get("teto") if isinstance(d.get("teto"), (int, float)) else pr,   # se não houver
                                d.get("teto_pct") if isinstance(d.get("teto"), (int, float)) else 0.0,   # compra máxima)
-                               f"=IFERROR(${CFIXP}{r_}/MAX(1,{soma_fx}),0)", f"={CPS}{r_}*{val_g}",   # V223: estava num comentário (ref. circular)
+                               f"=IFERROR(${CFIXP}{r_}/MAX(1,{soma_fx}),0)", pgp_(r_), f"={CPS}{r_}*{val_g}",   # V223: estava num comentário (ref. circular)
                                f'=IF(AND(ISNUMBER({CPR}{r_}),ISNUMBER({CFX}{r_}),{CPR}{r_}>0,{CVL}{r_}>0),'
                                f'{CVL}{r_}/({CPR}{r_}*{CFX}{r_}),"")',
                                "★" if tem else "", fx if isinstance(fx, (int, float)) else None, txt(d.get("moeda")),
@@ -12755,7 +12806,7 @@ def calcular_compra():
                 plat_l.append(plat)
                 linhas.append(["x" if tk.upper() in excluir else "", "x" if tk.upper() in indisp else "",
                                txt(d.get("nome")) or tk, tk, tipo, round(ng, 4), txt(d.get("decisao")), pr, d.get("teto"),
-                               d.get("teto_pct"), peso, f"={CPS}{r_}*{val_g}",
+                               d.get("teto_pct"), peso, pgp_(r_), f"={CPS}{r_}*{val_g}",
                                f'=IF(AND(ISNUMBER({CPR}{r_}),ISNUMBER({CFX}{r_}),{CPR}{r_}>0,{CVL}{r_}>0),'
                                f'{CVL}{r_}/({CPR}{r_}*{CFX}{r_}),"")',
                                "★" if tem else "", fx if isinstance(fx, (int, float)) else None, txt(d.get("moeda")),
@@ -12765,7 +12816,8 @@ def calcular_compra():
             lin_t = [""] * len(CMP_CAB)
             lin_t[2] = f"Total {'ações' if nome_g == 'Ações' else 'ETFs'}"
             lin_t[10] = f'=SUMIFS({R(CPS, r_ - 1)},{R(CTP, r_ - 1)},"{tipo}",{R(CT2, r_ - 1)},"{plat}")'
-            lin_t[11] = f'=SUMIFS({R(CVL, r_ - 1)},{R(CTP, r_ - 1)},"{tipo}",{R(CT2, r_ - 1)},"{plat}")'
+            lin_t[11] = f'=SUMIFS({R(CPG, r_ - 1)},{R(CTP, r_ - 1)},"{tipo}",{R(CT2, r_ - 1)},"{plat}")'
+            lin_t[12] = f'=SUMIFS({R(CVL, r_ - 1)},{R(CTP, r_ - 1)},"{tipo}",{R(CT2, r_ - 1)},"{plat}")'
             lin_t[2] += f" ({'Trading 212' if plat == CMP_PLAT[0] else plat})" if len(plats_) > 1 else ""
             linhas.append(lin_t)
             plat_l.append("")
@@ -12781,7 +12833,7 @@ def calcular_compra():
             tk = txt(d.get("ticker"))
             linhas.append(["", "x" if tk.upper() in indisp else "", txt(d.get("nome")) or tk, tk,
                            ("Ação" if nome_g == "Ações" else "ETF") + " (espera)", round(ng, 2), txt(d.get("decisao")), pr,
-                           d.get("teto"), d.get("teto_pct"), None, None, None,
+                           d.get("teto"), d.get("teto_pct"), None, None, None, None,
                            "★" if (e_detido(d.get("det")) or bool(d.get("qtd"))) else "", None, txt(d.get("moeda"))])
             plat_l.append(plat_de(d) if nd_ else "")
         linhas.append([""] * len(CMP_CAB))
@@ -12801,7 +12853,7 @@ def calcular_compra():
         linhas[i_] = (list(lin[:5]) + [pl_] + list(lin[5:]))[:len(CMP_CAB)]
     if nd_:
         print(f"   Trading 212: {len(nd_)} título(s) não disponível(is): vão para a tabela IBKR (por baixo).")
-    _gravar_json(FICH_COMPRA, {**p, "excluir": sorted(excluir), "indisp": sorted(indisp), "linhas2": linhas[:CMP_MAX], "cv": 4,
+    _gravar_json(FICH_COMPRA, {**p, "excluir": sorted(excluir), "indisp": sorted(indisp), "linhas2": linhas[:CMP_MAX], "cv": 5,
                                "l0": CMP_L0, "ts": int(time.time() * 1000)})          # a app usa as escolhas mais recentes
     vazio = [[None] * len(CMP_CAB) for _ in range(CMP_MAX)]
     for i, lin in enumerate(linhas[:CMP_MAX]):
