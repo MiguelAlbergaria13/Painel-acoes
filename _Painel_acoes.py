@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V361", "10/12/2026"
+VERSAO, DATA_VERSAO = "V362", "10/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -7613,6 +7613,14 @@ foreach ($o in $req.ops) {
     try { $h = [string]$o.cor; if (-not $h) { $h = '000000' }; $rg.Font.Size = [double]$o.tam; $rg.Font.Bold = [bool]$o.negrito
           $rg.Font.Color = [Convert]::ToInt32($h.Substring(4,2) + $h.Substring(2,2) + $h.Substring(0,2), 16) } catch {}
     [void]$res.Add($null)
+  } elseif ($o.op -eq 'largura') {
+    try { $rg.EntireColumn.ColumnWidth = [double]$o.w } catch {}
+    [void]$res.Add($null)
+  } elseif ($o.op -eq 'formato') {
+    try { $rg.NumberFormat = [string]$o.fmt } catch {}
+    [void]$res.Add($null)
+  } elseif ($o.op -eq 'pie') {
+    [void]$res.Add($null)
   } else {
     $nr = $o.valores.Count; $nc = $o.valores[0].Count
     $arr = New-Object 'object[,]' $nr, $nc
@@ -7798,6 +7806,39 @@ def _ops_pywin32(livro, ops, guardar):
                 rg.EntireColumn.ColumnWidth = o["w"]
             except Exception:
                 pass
+            res.append(None)
+        elif o["op"] == "pie":                        # V362: gráfico circular (criado uma vez; os dados em rng)
+            try:
+                sh = wb.Worksheets(o["folha"])
+                co = None
+                for k_ in range(1, sh.ChartObjects().Count + 1):
+                    if sh.ChartObjects(k_).Name == o["nome"]:
+                        co = sh.ChartObjects(k_)
+                if co is None:
+                    ar = sh.Range(o["area"])
+                    co = sh.ChartObjects().Add(ar.Left + 4, ar.Top + 2, ar.Width - 8, ar.Height - 4)
+                    co.Name = o["nome"]
+                ch = co.Chart
+                ch.ChartType = 5                      # xlPie
+                ch.SetSourceData(rg)
+                ch.HasTitle = True
+                ch.ChartTitle.Text = o["titulo"]
+                ch.ChartTitle.Font.Size = 11
+                ch.HasLegend = True
+                ch.Legend.Position = -4107            # em baixo
+                s_ = ch.SeriesCollection(1)
+                s_.HasDataLabels = True
+                dl_ = s_.DataLabels()
+                dl_.ShowValue, dl_.ShowPercentage, dl_.ShowCategoryName = True, True, False
+                dl_.NumberFormat = '#,##0 "€"'
+                dl_.Font.Size = 10
+                for k_, h_ in enumerate(o.get("cores") or [], start=1):
+                    try:
+                        s_.Points(k_).Format.Fill.ForeColor.RGB = int(h_[4:6] + h_[2:4] + h_[0:2], 16)
+                    except Exception:
+                        pass
+            except Exception as e:
+                print("   aviso: gráfico:", e)
             res.append(None)
         elif o["op"] == "fonte":                      # V235: tamanho, negrito e cor
             try:
@@ -8070,6 +8111,20 @@ def _ops_ficheiro(caminho, ops, guardar):
         elif o["op"] == "largura":                     # V355
             from openpyxl.utils.cell import coordinate_from_string as _cfs
             folha(o["folha"]).column_dimensions[_cfs(o["rng"].split(":")[0])[0]].width = o["w"]
+            res.append(None)
+        elif o["op"] == "pie":                         # V362
+            from openpyxl.chart import PieChart, Reference
+            from openpyxl.utils.cell import range_boundaries as _rb
+            ws_ = folha(o["folha"])
+            if not any(getattr(c_, "_painel_nome", "") == o["nome"] or
+                       (c_.title is not None and o["titulo"] in str(c_.title)) for c_ in ws_._charts):
+                c1, r1, c2, r2 = _rb(o["rng"])
+                pc_ = PieChart()
+                pc_.title = o["titulo"]
+                pc_.add_data(Reference(ws_, min_col=c2, min_row=r1, max_row=r2))
+                pc_.set_categories(Reference(ws_, min_col=c1, min_row=r1, max_row=r2))
+                pc_.height, pc_.width = 6.5, 9
+                ws_.add_chart(pc_, o["area"].split(":")[0])
             res.append(None)
         elif o["op"] == "fonte":                       # V235
             cel = folha(o["folha"])[o["rng"]]
@@ -19497,6 +19552,12 @@ def simular():
             cl_ = get_column_letter(SIM_COL_DET + j_)
             ops.append({"op": "formato", "folha": FOLHA_SIM, "fmt": SIM_DET_FMT[f_],
                         "rng": f"{cl_}{SIM_LIN_DET}:{cl_}{SIM_LIN_DET + SIM_MAX_DET - 1}"})
+    inv_a_ = sum(v for t, v in inv_t.items() if tipos.get(txt(t).upper()) != "ETF")   # V362: ações vs ETFs comprados
+    inv_e_ = sum(v for t, v in inv_t.items() if tipos.get(txt(t).upper()) == "ETF")
+    ops += [{"op": "escrever", "folha": FOLHA_SIM, "rng": "H16:I17",
+             "valores": [["Ações", round(inv_a_, 2)], ["ETFs", round(inv_e_, 2)]]},
+            {"op": "pie", "folha": FOLHA_SIM, "rng": "H16:I17", "area": "H15:M27", "nome": "PieAcoesETFs",
+             "titulo": "Valor comprado: ações vs ETFs", "cores": ["1F4E79", "ED7D31"]}]
     ops += [{"op": "escrever", "folha": FOLHA_SIM, "rng": f"N{SIM_LIN_TIT}:T{SIM_LIN_TIT + SIM_MAX_TIT - 1}",
              "valores": tit_w},
             {"op": "escrever", "folha": FOLHA_SIM, "rng": f"U{SIM_LIN_SER}:Y{SIM_LIN_SER + SIM_MAX_SER - 1}",
