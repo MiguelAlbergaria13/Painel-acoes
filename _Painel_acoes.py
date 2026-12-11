@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V367", "11/12/2026"
+VERSAO, DATA_VERSAO = "V368", "11/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -833,7 +833,15 @@ def carteira(d):
     e do preço médio de compra (por ação, na moeda da cotação)."""
     num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else qtd_detida(v)
     q = num(d.get("qtd")) or qtd_detida(d.get("det"))
-    pc, p = num(d.get("pcompra")), d.get("preco")
+    p = d.get("preco")
+    fx = 1.0 if txt(d.get("moeda")) == "EUR" else (d.get("fx_alt") if txt(d.get("moeda_alt")) == "EUR" else None)
+    pc = num(d.get("pcompra"))                     # V368: o preço médio vem da Trading 212 em €; nas linhas noutra
+    if pc is not None and (d.get("pcompra_eur") is None or d.get("_pc_src") != d.get("pcompra")):   # moeda passa
+        d["pcompra_eur"] = pc                      # para a moeda da cotação (ao câmbio de hoje): o lucro em € fica
+    pe_ = d.get("pcompra_eur") if pc is not None else None                                     # o da Trading 212
+    if pe_ is not None and isinstance(fx, (int, float)) and fx > 0:
+        pc = pe_ if txt(d.get("moeda")) == "EUR" else pe_ / fx
+        d["pcompra"] = d["_pc_src"] = pc
     d["valor_eur"] = d["lp_eur"] = d["lp_pct"] = d["venda_min_compra"] = None
     if isinstance(d.get("pont"), (int, float)) and (d.get("pont") == 1 or d.get("_vigiar")):
         d["decisao"] = decisao_global(d)       # com o preço de compra já conhecido: « · +x% sobre a tua compra»
@@ -846,7 +854,6 @@ def carteira(d):
         d["venda_min_compra"] = vm / pc - 1      # se vender na rede de segurança: ganho (+) ou perda (−) sobre a compra
     if not q or not isinstance(p, (int, float)):
         return
-    fx = 1.0 if txt(d.get("moeda")) == "EUR" else (d.get("fx_alt") if txt(d.get("moeda_alt")) == "EUR" else None)
     if not isinstance(fx, (int, float)):
         return
     d["valor_eur"] = q * p * fx                # todas as casas decimais (a folha mostra 2)
@@ -2521,10 +2528,11 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
                 d["corr"] = None
     for d in list(linhas) + list(etfs):
         d["horario"] = horario_bolsa(d.get("ticker")) or d.get("horario")                 # x nos títulos que tens (lidos do painel anterior)
-        if not e_detido(d.get("det")):
-            d["det"] = marca_detido(d, det, estado.get("qtd") or {})
-        aplicar_compra(d, estado.get("qtd") or {}, estado.get("pcompra") or {})
-        aplicar_corr(d, estado.get("corr") or {})
+        if not mov_tk:                                # V368: com a Trading 212, só as posições (pelo ticker)
+            if not e_detido(d.get("det")):
+                d["det"] = marca_detido(d, det, estado.get("qtd") or {})
+            aplicar_compra(d, estado.get("qtd") or {}, estado.get("pcompra") or {})
+            aplicar_corr(d, estado.get("corr") or {})
         carteira(d)
     try:                                          # V360: Plataforma automática: TRD212 se está na Trading 212, senão IBKR
         if _t212_tem_chave():                     # (as dos títulos que tens ficam as das tuas posições)
@@ -8687,12 +8695,12 @@ def ler_estado():
                 for nm_, tk_, _ in estado.get("tit_mov") or []:
                     if tk_ in pos_ and pos_[tk_][0] > 1e-9:
                         q, pm, pl = pos_[tk_]
-                        det_ |= {nm_, tk_}
-                        q_.update({nm_: q, tk_: q})
+                        det_ |= {tk_}                     # V368: só pelo ticker (o nome também marcava a mesma
+                        q_.update({tk_: q})               # empresa noutra bolsa, p. ex. MSF.DE além da MSFT)
                         if pm is not None:
-                            pc_.update({nm_: pm, tk_: pm})
+                            pc_.update({tk_: pm})
                         if pl:
-                            co_.update({nm_: pl, tk_: pl})
+                            co_.update({tk_: pl})
                 estado["det"], estado["qtd"], estado["pcompra"], estado["corr"] = det_, q_, pc_, co_
             guardar_detidos(estado["det"], estado.get("qtd", {}), estado.get("pcompra", {}), estado.get("corr", {}))
             for idx, suf in ((1, ""), (2, "_e")):     # cada folha com a sua data de referência e a sua seleção
