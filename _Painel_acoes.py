@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V363", "11/12/2026"
+VERSAO, DATA_VERSAO = "V364", "11/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2336,6 +2336,8 @@ def folha_cart(wb):
     wsR.column_dimensions["D"].width = 22
     wsR.sheet_properties.tabColor = "1F3864"
     botao(wsR, "D3", "▣ VER POSIÇÃO", f"{PROTOCOLO}://posicao", "595959", "3A3A3A", 10)   # V347: era na folha Ordens
+    botao(wsR, "D5", "⬇ IMPORTAR DA TRADING 212", f"{PROTOCOLO}://t212imp", "1F3864", "0E1F3D", 10)   # V364
+    wsR.row_dimensions[5].height = 24
     wsR.row_dimensions[3].height = 22
     if "Carteira" in wb.sheetnames:                     # V347: a seguir à Carteira (no lugar da antiga folha Ordens)
         for k_, nm in enumerate((FOLHA_CR, FOLHA_CP, FOLHA_CD, FOLHA_CC), 1):
@@ -6652,6 +6654,149 @@ def _t212(metodo, caminho, corpo=None):
             raise SystemExit(f"Trading 212 recusou a chave ({e.code}). Se a mudaste, apaga {FICH_T212} e tenta outra vez. "
                              f"A chave tem de ter as permissões «pies:write» e «metadata». {corpo_e}")
         raise SystemExit(f"Trading 212: erro {e.code} em {caminho}: {corpo_e}")
+
+
+def _t212_rep(metodo, caminho, corpo=None, tentativas=6):
+    """V364: pedido à Trading 212 com nova tentativa quando o limite de pedidos (429) é atingido."""
+    for k_ in range(tentativas):
+        try:
+            return _t212(metodo, caminho, corpo)
+        except SystemExit as e:
+            m_ = str(e)
+            if "erro 429" in m_ and k_ < tentativas - 1:
+                print("   Trading 212: limite de pedidos; espero 65 s...")
+                time.sleep(65)
+                continue
+            if "recusou a chave" in m_:
+                raise SystemExit(m_.split(" A chave tem de ter")[0] + " Para importar, a chave tem de ter as permissões "
+                                 "de leitura do histórico (history: orders, dividends, transactions) e de exportação "
+                                 "(history:exports).")
+            raise
+
+
+def _t212_csv_num(v):
+    try:
+        return float(v) if re.fullmatch(r"-?\d+(\.\d+)?([eE]-?\d+)?", v.strip()) else (v if v.strip() else None)
+    except Exception:
+        return v
+
+
+def importar_t212():
+    """V364: ⬇ IMPORTAR DA TRADING 212 (folha Cart-Res): pede pela API o mesmo relatório CSV da exportação (ordens,
+    dividendos, juros, depósitos / levantamentos), em blocos de 1 ano do mais recente para trás, junta-o ao que já está
+    na Cart-Dados (sem repetir: pelo ID) e escreve a Cart-Dados. Só lê: não compra nem vende nada."""
+    import csv
+    import io
+    import urllib.request
+    status = lambda m_: print("   " + m_)
+    ex = Excel(FICHEIRO)
+    try:
+        ler_cart(ex)
+    except BaseException as e:
+        print("   aviso: Cart-Dados não lida:", e)
+    st = _ler_json(FICH_CART, {}) or {}
+    ant = st.get("dados") or []
+    cab_a = [txt(v) for v in ant[0]] if ant else []
+    it_ = next((cab_a.index(n) for n in ("Time", "Time (UTC)") if n in cab_a), None)
+    datas_a = []
+    for l_ in ant[1:]:
+        try:
+            datas_a.append(datetime.fromisoformat(txt(l_[it_])[:19]))
+        except Exception:
+            pass
+    mais_antiga = min(datas_a) if datas_a else None
+    fim = datetime.utcnow()
+    blocos, n_bl = [], 0
+    while n_bl < 10:
+        ini = fim - timedelta(days=365)
+        status(f"Trading 212: a pedir o relatório de {ini:%d/%m/%Y} a {fim:%d/%m/%Y}...")
+        r = _t212_rep("POST", "/equity/history/exports", {
+            "dataIncluded": {"includeDividends": True, "includeInterest": True, "includeOrders": True,
+                             "includeTransactions": True},
+            "timeFrom": ini.strftime("%Y-%m-%dT%H:%M:%SZ"), "timeTo": fim.strftime("%Y-%m-%dT%H:%M:%SZ")})
+        rid = (r or {}).get("reportId")
+        if rid is None:
+            raise SystemExit(f"Trading 212: o pedido do relatório não devolveu número: {r}")
+        link, t0 = None, time.time()
+        time.sleep(15)
+        while time.time() - t0 < 900:
+            for x_ in _t212_rep("GET", "/equity/history/exports") or []:
+                if x_.get("reportId") == rid:
+                    stt = txt(x_.get("status"))
+                    if stt == "Finished" and x_.get("downloadLink"):
+                        link = x_["downloadLink"]
+                    elif stt in ("Failed", "Canceled"):
+                        raise SystemExit(f"Trading 212: o relatório falhou ({stt}).")
+            if link:
+                break
+            status(f"Trading 212: à espera do relatório ({int(time.time() - t0)} s)...")
+            time.sleep(61)
+        if not link:
+            raise SystemExit("Trading 212: o relatório não ficou pronto em 15 minutos; tenta mais tarde.")
+        with urllib.request.urlopen(link, timeout=120) as f_:
+            texto = f_.read().decode("utf-8-sig", errors="replace")
+        try:
+            os.makedirs(PASTA_T212_DL, exist_ok=True)
+            with open(os.path.join(PASTA_T212_DL, f"api_{ini:%Y%m%d}_{fim:%Y%m%d}.csv"), "w", encoding="utf-8") as f_:
+                f_.write(texto)
+        except Exception:
+            pass
+        l_ = list(csv.reader(io.StringIO(texto)))
+        n_lin = len([x for x in l_[1:] if any(v.strip() for v in x)]) if l_ else 0
+        print(f"   {n_lin} linha(s) nesse período")
+        if l_:
+            blocos.append(l_)
+        n_bl += 1
+        if n_lin == 0 and (mais_antiga is None or ini <= mais_antiga):
+            break
+        if mais_antiga is not None and ini <= mais_antiga and n_lin == 0:
+            break
+        fim = ini
+        time.sleep(31)                             # 1 pedido de relatório por 30 s
+    # juntar: cabeçalhos pela ordem em que aparecem; sem repetir (pelo ID)
+    cab = list(cab_a)
+    for b_ in blocos:
+        for h_ in b_[0]:
+            if h_ and h_ not in cab:
+                cab.append(h_)
+    pos = {h_: i for i, h_ in enumerate(cab)}
+    linhas, vistos = [], set()
+    def junta(cab_l, rows, conv):
+        for x in rows:
+            if not any(txt(v).strip() for v in x if v is not None):
+                continue
+            nova = [None] * len(cab)
+            for h_, v in zip(cab_l, x):
+                if h_ in pos:
+                    nova[pos[h_]] = conv(v) if isinstance(v, str) else v
+            idv = txt(nova[pos["ID"]]) if "ID" in pos else ""
+            chave = ("id", idv) if idv else ("l", tuple(txt(v) for v in nova))
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            linhas.append(nova)
+    for b_ in blocos:
+        junta(b_[0], b_[1:], _t212_csv_num)
+    n_api = len(linhas)
+    junta(cab_a, ant[1:], lambda v: v)
+    it2 = next((pos[n] for n in ("Time", "Time (UTC)") if n in pos), None)
+    if it2 is not None:
+        linhas.sort(key=lambda x: txt(x[it2]))
+    dados = _cart_aparar([cab] + linhas)
+    st["dados"] = dados
+    st["quando"] = datetime.now().isoformat(timespec="seconds")
+    _gravar_json(FICH_CART, st)
+    nlin = max(len(dados), len(ant), 2)
+    ncol = 52
+    vals = [(list(l) + [None] * ncol)[:ncol] for l in dados] + [[None] * ncol] * (nlin - len(dados))
+    ex.ops([{"op": "escrever", "folha": FOLHA_CD, "rng": f"A1:AZ{nlin}", "valores": vals}], guardar=True)
+    print(f"Cart-Dados: {len(dados) - 1} linha(s) ({n_api} da Trading 212, sem repetidas).")
+    try:
+        atualizar_precos()                         # as posições, o detido e a app com o histórico novo
+    except SystemExit:
+        raise
+    except Exception as e:
+        print("   aviso: ↻ PREÇOS depois de importar:", e)
 
 
 def _t212_instrumentos():
@@ -11270,6 +11415,8 @@ def main():
         reordenar_folhas((2,) if etf_c else (1,))
     elif "://comprent" in arg:               # folha Comp Rent Títulos: ▶ CALCULAR
         calcular_comp_rent()
+    elif "://t212imp" in arg:                # V364: Cart-Res: ⬇ IMPORTAR DA TRADING 212 (histórico pela API)
+        importar_t212()
     elif "://pieu" in arg:                   # V320: folha Compra: 📤 ENVIAR PIE ÚNICA (Trading 212)
         enviar_pie("u")
     elif "://pie" in arg:                    # V304/V320: folha Compra: 📤 ENVIAR PIES AÇÕES E ETFS
