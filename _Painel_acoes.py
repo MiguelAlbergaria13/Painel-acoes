@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V366", "11/12/2026"
+VERSAO, DATA_VERSAO = "V367", "11/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -15225,6 +15225,12 @@ def _crt_col(j, k):
         return CRT_C0 + 1 + CRT_N + 2 * j + (k == "fy")
     if k in ("mx", "my"):
         return CRT_C0 + 1 + 3 * CRT_N + 2 * j + (k == "my")
+    if k == "bx":                                      # V367: barra vertical do tempo mínimo (x; y geral; y de cada título)
+        return CRT_C0 + 2 + 5 * CRT_N
+    if k == "by":
+        return CRT_C0 + 3 + 5 * CRT_N
+    if k == "bj":
+        return CRT_C0 + 4 + 5 * CRT_N + j
     return CRT_C0 + 1 + 5 * CRT_N                      # referência
 
 
@@ -15263,7 +15269,7 @@ def folha_comp_rent(wb):
     ws["A1"] = "Comparar a rentabilidade dos títulos: quanto se teria ganho por ano, comprando em cada data e mantendo até hoje"
     ws["A1"].font = Font(size=14, bold=True)
     ws["B2"] = ("Escolhe até 20 títulos (listas com os nomes das folhas Ações e ETFs) e carrega em ▶ CALCULAR. Para cada "
-                "data, de há «extensão» anos até hoje menos o «tempo mínimo», de «periodicidade» em «periodicidade» dias de "
+                "data, de há «extensão» anos até hoje (as contas só até hoje menos o «tempo mínimo»: a barra vermelha), de «periodicidade» em «periodicidade» dias de "
                 "bolsa, a curva mostra a rentabilidade anual média de comprar nessa data e manter até hoje (em euros, com "
                 "dividendos). Perto de hoje a anualização multiplica o ruído (1 mês com +5% = +80%/ano), por isso o tempo "
                 "mínimo deve ser ≥ 6 meses (12 por omissão). A curva ajustada liga 3 ou 4 pontos (a média da curva em cada "
@@ -15334,7 +15340,7 @@ def folha_comp_rent(wb):
     for col, w in zip("ABCDEFGHIJK", (2, 5, 34, 11, 12, 12, 12, 11, 11, 11, 8)):
         ws.column_dimensions[col].width = w
     # dados (escondidos)
-    for c_ in range(CRT_C0, _crt_col(0, "r") + 1):
+    for c_ in range(CRT_C0, _crt_col(CRT_N - 1, "bj") + 1):     # V367: + barra
         ws.column_dimensions[get_column_letter(c_)].hidden = True
     dados = g.get("dados") or {}
     ws.cell(CRT_D0 - 1, CRT_C0, "Data")
@@ -15355,6 +15361,14 @@ def folha_comp_rent(wb):
             ws.cell(CRT_D0 + i, CRT_C0 + k_, v_)
     for r in range(CRT_D0, CRT_D0 + CRT_PTS):
         ws.cell(r, CRT_C0).number_format = "dd/mm/yyyy"
+    bar_ = dados.get("barra") or {}                    # V367
+    ws.cell(CRT_D0 - 1, _crt_col(0, "by"), "Tempo mínimo (à direita não conta)")
+    if bar_.get("x"):
+        for i_ in range(2):
+            ws.cell(CRT_D0 + i_, _crt_col(0, "bx"), datetime.strptime(bar_["x"], "%Y-%m-%d"))
+            ws.cell(CRT_D0 + i_, _crt_col(0, "by"), (bar_.get("y") or [None, None])[i_])
+            for j_, yj_ in enumerate((bar_.get("yj") or [])[:CRT_N]):
+                ws.cell(CRT_D0 + i_, _crt_col(j_, "bj"), (yj_ or [None, None])[i_])
     for j, blk in enumerate(dados.get("aux") or []):
         for i, (x_, y_) in enumerate(blk.get("f") or []):
             ws.cell(CRT_D0 + i, _crt_col(j, "fx"), datetime.strptime(x_, "%Y-%m-%d"))
@@ -15393,6 +15407,11 @@ def folha_comp_rent(wb):
     sr = Series(Reference(ws, min_col=_crt_col(0, "r"), min_row=CRT_D0 - 1, max_row=CRT_D0 + CRT_PTS - 1), xs,
                 title_from_data=True)
     linha(sr, "000000", 28000, "dash")
+    ch.series.append(sr)
+    xb_ = Reference(ws, min_col=_crt_col(0, "bx"), min_row=CRT_D0, max_row=CRT_D0 + 1)     # V367: barra
+    sr = Series(Reference(ws, min_col=_crt_col(0, "by"), min_row=CRT_D0 - 1, max_row=CRT_D0 + 1), xb_,
+                title_from_data=True)
+    linha(sr, "C00000", 22000, "dash")
     ch.series.append(sr)
     eixos(ch)
     ch.legend.position = "r"
@@ -15435,6 +15454,10 @@ def folha_comp_rent(wb):
         sr = Series(Reference(ws, min_col=_crt_col(j, "my"), min_row=CRT_D0, max_row=CRT_D0 + 1),
                     Reference(ws, min_col=_crt_col(j, "mx"), min_row=CRT_D0, max_row=CRT_D0 + 1), title="Média ponderada")
         linha(sr, "1E7B34", 28000, "sysDash")
+        ch.series.append(sr)
+        sr = Series(Reference(ws, min_col=_crt_col(j, "bj"), min_row=CRT_D0, max_row=CRT_D0 + 1), xb_,
+                    title="Tempo mínimo")                                                   # V367: barra
+        linha(sr, "C00000", 19000, "dash")
         ch.series.append(sr)
         eixos(ch)
         ch.legend.position = "b"
@@ -15498,7 +15521,7 @@ def calcular_comp_rent():
     hoje = date_.today()
     ini = hoje - timedelta(days=int(p["anos"] * 365.25) + 5)
     print(f"Comp Rent Títulos: {len(esc)} títulos, {p['anos']:.2f} anos, um ponto a cada {p['passo']} dias de bolsa, "
-          f"até hoje menos {p['tmin']:.0f} meses ...")
+          f"até hoje (as contas só até hoje menos {p['tmin']:.0f} meses: a barra vermelha) ...")
     eur, _ = _sim_cotacoes_eur(sorted(set(hist.values()) | set(hist)), moedas, ini, hoje)
     P = {}
     for t, th in hist.items():
@@ -15512,14 +15535,15 @@ def calcular_comp_rent():
     inicio = pd.Timestamp(fim) - pd.Timedelta(days=int(p["anos"] * 365.25))
     corte = pd.Timestamp(fim) - pd.DateOffset(months=int(round(p["tmin"])))
     dias = pd.DatetimeIndex(sorted(set().union(*[set(s.index) for s in P.values()])))
-    dias = dias[(dias >= inicio) & (dias <= corte)]
+    dias = dias[(dias >= inicio) & (dias <= pd.Timestamp(fim) - pd.Timedelta(days=21))]   # V367: até quase hoje
     passo = p["passo"]
     while len(dias) / passo > CRT_PTS:
         passo += 1
     grelha = list(dias[::passo])
-    if not grelha:
+    if not grelha or grelha[0] > corte:
         print("   período curto demais (extensão menor do que o tempo mínimo).")
         sys.exit(1)
+    conta = [g_ <= corte for g_ in grelha]            # V367: as contas só até ao tempo mínimo (a barra no gráfico)
     meia = p["meia"] or 3.0
 
     def curva(s):
@@ -15551,6 +15575,15 @@ def calcular_comp_rent():
         pond = float(np.exp(12 * float((w * r.values).sum() / w.sum())) - 1)
         vol = float(np.log(s / s.shift(1)).dropna().std() * np.sqrt(252))
         return simples, pond, vol
+    def corta(c):                                      # V367: depois da barra (pouco tempo até hoje) o valor anual dispara;
+        a_ = [y_ for y_, k_ in zip(c, conta) if y_ is not None and k_]   # fica limitado à faixa de antes da barra
+        if not a_:
+            return c
+        lo, hi = min(a_), max(a_)
+        m_ = max(0.5 * (hi - lo), 0.05)
+        return [y_ if (y_ is None or k_) else max(lo - m_, min(hi + m_, y_)) for y_, k_ in zip(c, conta)]
+    _curva0 = curva
+    curva = lambda s: corta(_curva0(s))
     t_ref = txt(d_ref.get("ticker")).upper() if d_ref else None
     c_ref = curva(P[t_ref]) if t_ref in P else [None] * len(grelha)
     m_ref = medidas(P[t_ref]) if t_ref in P else (None, None, None)
@@ -15566,7 +15599,7 @@ def calcular_comp_rent():
         c = curva(P[t])
         curvas[j] = c
         simples, pond, vol = medidas(P[t])
-        val = [(g_, y_) for g_, y_ in zip(grelha, c) if y_ is not None]
+        val = [(g_, y_) for g_, y_, k_ in zip(grelha, c, conta) if y_ is not None and k_]
         if val:
             partes = np.array_split(np.arange(len(val)), p["pontos"])
             aux[j]["f"] = [((val[pt[0]][0] + (val[pt[-1]][0] - val[pt[0]][0]) / 2).strftime("%Y-%m-%d"),
@@ -15574,7 +15607,7 @@ def calcular_comp_rent():
             aux[j]["m"] = [(val[0][0].strftime("%Y-%m-%d"), round(pond, 5) if pond is not None else None),
                            (val[-1][0].strftime("%Y-%m-%d"), round(pond, 5) if pond is not None else None)]
         dif = pond - m_ref[1] if pond is not None and m_ref[1] is not None else None
-        ambos = [(a, b) for a, b in zip(c, c_ref) if a is not None and b is not None]
+        ambos = [(a, b) for a, b, k_ in zip(c, c_ref, conta) if a is not None and b is not None and k_]
         acima = sum(a > b for a, b in ambos) / len(ambos) if ambos else None
         res[j] = [simples, pond, dif, vol, (pond / vol) if pond is not None and vol else None, acima, None]
         desde = f" (só desde {val[0][0]:%m/%Y})" if val and val[0][0] > grelha[0] + pd.Timedelta(days=40) else ""
@@ -15591,8 +15624,14 @@ def calcular_comp_rent():
     gerado = (f"Calculado em {datetime.now():%d/%m/%Y %H:%M} · {grelha[0]:%d/%m/%Y} a {grelha[-1]:%d/%m/%Y} "
               f"({len(grelha)} pontos, de {passo} em {passo} dias de bolsa) · meia-vida {meia:.2f} anos"
               + (f" · referência: {p['ref']} (ponderada {m_ref[1]:+.1%})" if m_ref[1] is not None else ""))
+    def _mm(vs):
+        vs = [x for x in vs if x is not None]
+        return [round(min(vs), 5), round(max(vs), 5)] if vs else [None, None]
+    barra = {"x": corte.strftime("%Y-%m-%d"),
+             "y": _mm([x for j in range(CRT_N) for x in curvas[j]] + list(c_ref)),
+             "yj": [_mm(list(curvas[j]) + list(c_ref)) if nomes_s[j] else [None, None] for j in range(CRT_N)]}
     dados = {"nomes": nomes_s, "ref_nome": p["ref"] or "Referência", "linhas": linhas, "aux": aux,
-             "ref": [None if x is None else round(x, 5) for x in c_ref]}
+             "ref": [None if x is None else round(x, 5) for x in c_ref], "barra": barra}
     _gravar_json(FICH_CRT, {"p": p, "titulos": titulos, "res": res, "rotulos": rot, "gerado": gerado, "dados": dados})
     # escrever na folha
     from datetime import datetime as dt_
@@ -15616,6 +15655,10 @@ def calcular_comp_rent():
             blocof[i][2 * CRT_N + 2 * j], blocof[i][2 * CRT_N + 2 * j + 1] = dt_.strptime(x_, "%Y-%m-%d"), y_
     ops.append({"op": "escrever", "folha": FOLHA_CRT, "rng": f"{C(_crt_col(0, 'fx'))}{CRT_D0}:{C(_crt_col(CRT_N - 1, 'my'))}{CRT_D0 + 3}",
                 "valores": blocof})
+    bl_ = [[dt_.strptime(barra["x"], "%Y-%m-%d"), barra["y"][i_]] + [barra["yj"][j][i_] for j in range(CRT_N)]
+           for i_ in range(2)]                                                               # V367: barra
+    ops.append({"op": "escrever", "folha": FOLHA_CRT,
+                "rng": f"{C(_crt_col(0, 'bx'))}{CRT_D0}:{C(_crt_col(CRT_N - 1, 'bj'))}{CRT_D0 + 1}", "valores": bl_})
     for j in range(CRT_N):
         r0 = CRT_LBL + (j // 2) * CRT_H
         ops.append({"op": "escrever", "folha": FOLHA_CRT, "rng": f"{'B' if j % 2 == 0 else 'G'}{r0}",
