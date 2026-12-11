@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V365", "11/12/2026"
+VERSAO, DATA_VERSAO = "V366", "11/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -8395,7 +8395,46 @@ def sem_esp(v):
     return None if isinstance(v, str) and not v.strip() else v
 
 
-URL_GRAFICO = "https://finance.yahoo.com/quote/"
+URL_GRAFICO = "painelacoes://grafico/"   # V366: abre o Yahoo e a TradingView (era "https://finance.yahoo.com/quote/")
+URL_YAHOO = "https://finance.yahoo.com/quote/"
+TV_BOLSAS = {"DE": "XETR", "F": "FWB", "AS": "EURONEXT", "PA": "EURONEXT", "BR": "EURONEXT", "LS": "EURONEXT",
+             "IR": "EURONEXT", "MI": "MIL", "L": "LSE", "IL": "LSE", "SW": "SIX", "MC": "BME", "ST": "OMXSTO",
+             "CO": "OMXCOP", "HE": "OMXHEX", "OL": "OSL", "VI": "VIE", "WA": "GPW", "TO": "TSX", "V": "TSXV",
+             "HK": "HKEX", "T": "TSE", "KS": "KRX", "KQ": "KOSDAQ", "AX": "ASX", "NZ": "NZX", "SA": "BMFBOVESPA",
+             "MX": "BMV", "TW": "TWSE", "TWO": "TPEX", "SS": "SSE", "SZ": "SZSE", "NS": "NSE", "BO": "BSE", "SI": "SGX",
+             "JK": "IDX", "BK": "SET", "TA": "TASE", "JO": "JSE", "IS": "BIST", "AT": "ATHEX", "PR": "PSECZ",
+             "DU": "DUS", "MU": "MUN", "SG": "SWB", "BE": "BER", "HM": "HAM"}
+
+
+def url_tradingview(tk):
+    """V366: página da TradingView do mesmo título, na mesma bolsa / moeda do ticker Yahoo (MSF.DE -> XETR-MSF)."""
+    tk = txt(tk).strip().upper()
+    if not tk or tk.startswith("^") or "=" in tk:
+        return None
+    base, _, suf = tk.rpartition(".") if "." in tk else (tk, "", "")
+    if not base:
+        base, suf = tk, ""
+    ex = TV_BOLSAS.get(suf)
+    if suf and not ex:                                   # bolsa que não conheço: procura só pelo símbolo
+        return f"https://www.tradingview.com/symbols/{base}/"
+    if ex == "HKEX":
+        base = base.lstrip("0") or base
+    base = base.replace("-", ".") if not suf else base.replace("-", "_")
+    return f"https://www.tradingview.com/symbols/{ex}-{base}/" if ex else f"https://www.tradingview.com/symbols/{base}/"
+
+
+def abrir_graficos(arg):
+    """V366: clique no nome de um título (painelacoes://grafico/TICKER/): abre o Yahoo e a TradingView."""
+    import webbrowser
+    from urllib.parse import unquote
+    tk = unquote(arg.split("://grafico/", 1)[1]).strip("/ ").split("/")[0]
+    if not tk:
+        return
+    webbrowser.open_new_tab(URL_YAHOO + tk + "/")
+    u = url_tradingview(tk)
+    if u:
+        time.sleep(0.4)
+        webbrowser.open_new_tab(u)
 
 
 def link_nome(nome, r):
@@ -9343,6 +9382,8 @@ const pct=v=>v==null?'':(v>0?'+':'')+num(v*100,1)+'%';
 const pct2=v=>v==null?'':(v>0?'+':'')+num(v*100,2)+'%';
 const pr=v=>v==null?'–':num(v,v>=1000?0:2);
 const eur=v=>'€ '+num(v,2);
+const TVB={"DE":"XETR","F":"FWB","AS":"EURONEXT","PA":"EURONEXT","BR":"EURONEXT","LS":"EURONEXT","IR":"EURONEXT","MI":"MIL","L":"LSE","IL":"LSE","SW":"SIX","MC":"BME","ST":"OMXSTO","CO":"OMXCOP","HE":"OMXHEX","OL":"OSL","VI":"VIE","WA":"GPW","TO":"TSX","V":"TSXV","HK":"HKEX","T":"TSE","KS":"KRX","KQ":"KOSDAQ","AX":"ASX","NZ":"NZX","SA":"BMFBOVESPA","MX":"BMV","TW":"TWSE","TWO":"TPEX","SS":"SSE","SZ":"SZSE","NS":"NSE","BO":"BSE","SI":"SGX","JK":"IDX","BK":"SET","TA":"TASE","JO":"JSE","IS":"BIST","AT":"ATHEX","PR":"PSECZ","DU":"DUS","MU":"MUN","SG":"SWB","BE":"BER","HM":"HAM"};
+const tvU=t=>{t=String(t||'').trim().toUpperCase();if(!t||t[0]==='^'||t.includes('='))return null;let b=t,x='';const i=t.lastIndexOf('.');if(i>0){b=t.slice(0,i);x=t.slice(i+1);}const e=TVB[x];if(x&&!e)return `https://www.tradingview.com/symbols/${encodeURIComponent(b)}/`;if(e==='HKEX')b=b.replace(/^0+/,'')||b;b=x?b.replace(/-/g,'_'):b.replace(/-/g,'.');return e?`https://www.tradingview.com/symbols/${e}-${encodeURIComponent(b)}/`:`https://www.tradingview.com/symbols/${encodeURIComponent(b)}/`;};   // V366
 const esc=s=>(s==null?'':String(s)).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const corR=v=>v==null?'#d0d3d8':v>=0.3?'#63BE7B':v>=0.15?'#A9D18E':v>0?'#E2EFDA':'#eceff3';   // V302/V303: Rentabilidade
 function cartao(d){
@@ -9354,7 +9395,7 @@ function cartao(d){
   const G5=d.g5, GL=d.gl!=null?d.gl:NG;   // V221: em grande a Nota Global; em baixo Ganhos e Negócio/Preço
   const pq=(t,v,c)=>`<small style="display:block;font-size:9.5px;font-weight:700;margin-top:2px;border-radius:4px;padding:0 2px;background:${c}">${t} ${num(v,2)}</small>`;
   let h=`<div class="card${d.ds?' ds':''}"><div class="top"><div class="nota" style="background:${corR(d.rb)};color:#1c1e21;font-size:15px" title="Rentabilidade (%/ano; a que ordena e escolhe) · em baixo: Nota Global e Nota pelos Ganhos">${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%'}${GL!=null?pq('global',GL,corGL(GL,d.lf)):''}${G5!=null?pq('ganhos',G5,corG5(G5,d.lf)):''}</div>
-  <div class="nm"><b>${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/quote/${encodeURIComponent(d.t)}/" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}</b><span>${esc(d.c)} · ${esc(d.t)}</span></div>
+  <div class="nm"><b>${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/quote/${encodeURIComponent(d.t)}/" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}${tvU(d.t)?` <a href="${tvU(d.t)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="TradingView" style="text-decoration:none;font-size:11px;font-weight:400;color:#2962FF;border:1px solid #2962FF;border-radius:4px;padding:0 3px">TV</a>`:''}</b><span>${esc(d.c)} · ${esc(d.t)}</span></div>
   <div class="px">${pr(d.p)} ${esc(d.m)}<span>sinal ${d.pt==null?'–':num(d.pt,d.pt%1?1:0)}</span></div></div>
   ${(d.be!=null||(d.pr!=null&&d.pr>0))?`<span style="float:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:4px">${d.pr!=null&&d.pr>0?`<span class="dec" title="PER (preço / lucro dos últimos 12 meses)" style="background:${d.pr<=15?'#C6E5B3':d.pr>40?'#F8A5A6':d.pr>25?'#FCE4D6':'#eceff3'};color:#1c1e21">PE ${num(d.pr,d.pr>=100?0:1)}</span>`:''}${d.be!=null?`<span class="dec" title="Beta: volatilidade face ao S&amp;P 500" style="background:${d.be<0.8?'#C6E5B3':d.be>1.5?'#F8A5A6':d.be>1.2?'#FCE4D6':'#eceff3'};color:#1c1e21">β ${num(d.be,2)}</span>`:''}</span>`:''}<span class="dec" title="✔ cumpre os critérios da folha Critérios" style="background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'};font-weight:700">${d.ok?'✔ critérios':'✘ critérios'}</span>${d.pj!=null?` <span class="dec" title="Preço / valor justo (ETFs: das suas ações ou pela tendência de 5 anos)" style="background:${d.pj<=1?'#C6EFCE':'#FCE4D6'};color:#1c1e21">preço/justo ${num(d.pj*100,0)}%</span>`:''}${d.t2?` <span class="dec" title="Não disponível na Trading212" style="background:#C00000;color:#fff;font-weight:700">Não Disp. Trading212</span>`:''} <span class="dec" style="background:${corDec};${dc.includes(': esperar')?'color:#7030A0;font-weight:700':''}">${esc(dc)}</span>${d.gn!=null?` <span class="dec" style="background:#eceff3" title="Rentabilidade anual da base da nota pelos ganhos (sem os fatores preço e volatilidade)">ganhos <small>${d.gn>=0?'+':''}${num(d.gn*100,1)}%/ano</small></span>`:''}${d.np!=null?` <span class="dec" style="background:${d.nc||'#eceff3'};color:${/muito/.test(d.nr||'')?'#fff':'#1c1e21'}">${num(d.np,2)} ${esc(d.nr||'')}</span>`:''}${d.qn!=null?`<div class="pos"><div>Nº${d.br?' · '+d.br:''}<b>${num(d.qn,2)}</b></div><div>Preço médio<b>${d.pc!=null?pr(d.pc):'–'}</b></div>
   <div>Valor total<b>${d.vd!=null?eur(d.vd):'–'}${d.lpp!=null?` <span style="color:${d.lpp>=0?'#1e8e3e':'#d93025'}">(${pct2(d.lpp)})</span>`:''}</b></div>
@@ -20163,6 +20204,9 @@ def usar_janela_progresso():
     return sys.stdout is None or "--janela-progresso" in sys.argv
 
 
+if __name__ == "__main__" and any("://grafico/" in a_ for a_ in sys.argv[1:]):   # V366: só abrir as páginas
+    abrir_graficos(next(a_ for a_ in sys.argv[1:] if "://grafico/" in a_))
+    sys.exit(0)
 if __name__ == "__main__" and usar_janela_progresso():
     if "--janela-progresso" in sys.argv:
         sys.argv.remove("--janela-progresso")
