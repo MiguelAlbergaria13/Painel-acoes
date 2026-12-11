@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V362", "10/12/2026"
+VERSAO, DATA_VERSAO = "V363", "11/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -7831,7 +7831,18 @@ def _ops_pywin32(livro, ops, guardar):
                 dl_ = s_.DataLabels()
                 dl_.ShowValue, dl_.ShowPercentage, dl_.ShowCategoryName = True, True, False
                 dl_.NumberFormat = '#,##0 "€"'
-                dl_.Font.Size = 10
+                dl_.Font.Size = 9
+                for k_, t_ in enumerate(o.get("rotulos") or [], start=1):   # V363: valor e % em cada fatia
+                    try:
+                        s_.Points(k_).HasDataLabel = True
+                        s_.Points(k_).DataLabel.Text = t_
+                    except Exception:
+                        pass
+                try:                                  # V363: sempre do tamanho da área (H14:K25)
+                    ar = sh.Range(o["area"])
+                    co.Left, co.Top, co.Width, co.Height = ar.Left + 2, ar.Top + 2, ar.Width - 4, ar.Height - 4
+                except Exception:
+                    pass
                 for k_, h_ in enumerate(o.get("cores") or [], start=1):
                     try:
                         s_.Points(k_).Format.Fill.ForeColor.RGB = int(h_[4:6] + h_[2:4] + h_[0:2], 16)
@@ -8123,7 +8134,7 @@ def _ops_ficheiro(caminho, ops, guardar):
                 pc_.title = o["titulo"]
                 pc_.add_data(Reference(ws_, min_col=c2, min_row=r1, max_row=r2))
                 pc_.set_categories(Reference(ws_, min_col=c1, min_row=r1, max_row=r2))
-                pc_.height, pc_.width = 6.5, 9
+                pc_.height, pc_.width = 6.3, 8.3
                 ws_.add_chart(pc_, o["area"].split(":")[0])
             res.append(None)
         elif o["op"] == "fonte":                       # V235
@@ -19556,8 +19567,10 @@ def simular():
     inv_e_ = sum(v for t, v in inv_t.items() if tipos.get(txt(t).upper()) == "ETF")
     ops += [{"op": "escrever", "folha": FOLHA_SIM, "rng": "H16:I17",
              "valores": [["Ações", round(inv_a_, 2)], ["ETFs", round(inv_e_, 2)]]},
-            {"op": "pie", "folha": FOLHA_SIM, "rng": "H16:I17", "area": "H15:M27", "nome": "PieAcoesETFs",
-             "titulo": "Valor comprado: ações vs ETFs", "cores": ["1F4E79", "ED7D31"]}]
+            {"op": "pie", "folha": FOLHA_SIM, "rng": "H16:I17", "area": "H14:K25", "nome": "PieAcoesETFs",
+             "titulo": "Valor comprado: ações vs ETFs", "cores": ["1F4E79", "ED7D31"],
+             "rotulos": [f"€ {v_:,.0f}\n{(v_ / (inv_a_ + inv_e_) if inv_a_ + inv_e_ else 0):.1%}"
+                         .replace(",", " ").replace(".", ",") for v_ in (inv_a_, inv_e_)]}]
     ops += [{"op": "escrever", "folha": FOLHA_SIM, "rng": f"N{SIM_LIN_TIT}:T{SIM_LIN_TIT + SIM_MAX_TIT - 1}",
              "valores": tit_w},
             {"op": "escrever", "folha": FOLHA_SIM, "rng": f"U{SIM_LIN_SER}:Y{SIM_LIN_SER + SIM_MAX_SER - 1}",
