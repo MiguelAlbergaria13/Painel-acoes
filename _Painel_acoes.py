@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V364", "11/12/2026"
+VERSAO, DATA_VERSAO = "V365", "11/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -6683,7 +6683,7 @@ def _t212_csv_num(v):
 
 def importar_t212():
     """V364: ⬇ IMPORTAR DA TRADING 212 (folha Cart-Res): pede pela API o mesmo relatório CSV da exportação (ordens,
-    dividendos, juros, depósitos / levantamentos), em blocos de 1 ano do mais recente para trás, junta-o ao que já está
+    dividendos, juros, depósitos / levantamentos) desde a 1.ª data da Cart-Dados até hoje (V365), junta-o ao que já está
     na Cart-Dados (sem repetir: pelo ID) e escreve a Cart-Dados. Só lê: não compra nem vende nada."""
     import csv
     import io
@@ -6705,10 +6705,17 @@ def importar_t212():
         except Exception:
             pass
     mais_antiga = min(datas_a) if datas_a else None
-    fim = datetime.utcnow()
-    blocos, n_bl = [], 0
-    while n_bl < 10:
-        ini = fim - timedelta(days=365)
+    agora = datetime.utcnow()
+    ini0 = (mais_antiga - timedelta(days=1)) if mais_antiga else agora - timedelta(days=365)   # V365: só desde a 1.ª
+    periodos, a_ = [], ini0                                                                    # data da Cart-Dados
+    while a_ < agora:                                       # (sem dados: o último ano); em blocos de 1 ano no máximo
+        b_ = min(a_ + timedelta(days=365), agora)
+        periodos.append((a_, b_))
+        a_ = b_
+    blocos = []
+    for k_, (ini, fim) in enumerate(periodos):
+        if k_:
+            time.sleep(31)                         # 1 pedido de relatório por 30 s
         status(f"Trading 212: a pedir o relatório de {ini:%d/%m/%Y} a {fim:%d/%m/%Y}...")
         r = _t212_rep("POST", "/equity/history/exports", {
             "dataIncluded": {"includeDividends": True, "includeInterest": True, "includeOrders": True,
@@ -6742,17 +6749,9 @@ def importar_t212():
         except Exception:
             pass
         l_ = list(csv.reader(io.StringIO(texto)))
-        n_lin = len([x for x in l_[1:] if any(v.strip() for v in x)]) if l_ else 0
-        print(f"   {n_lin} linha(s) nesse período")
+        print(f"   {len([x for x in l_[1:] if any(v.strip() for v in x)]) if l_ else 0} linha(s) nesse período")
         if l_:
             blocos.append(l_)
-        n_bl += 1
-        if n_lin == 0 and (mais_antiga is None or ini <= mais_antiga):
-            break
-        if mais_antiga is not None and ini <= mais_antiga and n_lin == 0:
-            break
-        fim = ini
-        time.sleep(31)                             # 1 pedido de relatório por 30 s
     # juntar: cabeçalhos pela ordem em que aparecem; sem repetir (pelo ID)
     cab = list(cab_a)
     for b_ in blocos:
