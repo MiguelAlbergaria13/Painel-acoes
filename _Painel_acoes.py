@@ -800,7 +800,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V368", "11/12/2026"
+VERSAO, DATA_VERSAO = "V369", "12/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1984,6 +1984,7 @@ def marca_detido(d, det, qtd):
 # ajustes manuais da Cart-Pos são lidos do painel aberto (ler_cart) e repostos no livro novo (folha_cart).
 FOLHA_CR, FOLHA_CP, FOLHA_CD, FOLHA_CC = "Cart-Res", "Cart-Pos", "Cart-Dados", "Cart-Calc"
 FICH_CART = os.path.join(PASTA_AUX, BASE + "_cart.json")
+FICH_LOTE_PCT = os.path.join(PASTA_AUX, BASE + "_lote_pct.py")   # V369: estudo temporário (apaga-se no fim)
 PASTA_T212_DL = os.path.join(PASTA, "_Trading_Downloads")
 CART_N, CART_NPOS, CART_P0, CART_NMAN = 3000, 100, 6, 30
 CART_MAN_COL = 23                                  # W: ajustes manuais (ISIN | Ticker Yahoo | Preço manual €)
@@ -7773,6 +7774,10 @@ foreach ($o in $req.ops) {
     [void]$res.Add($null)
   } elseif ($o.op -eq 'pie') {
     [void]$res.Add($null)
+  } elseif ($o.op -eq 'apagar_botao') {
+    try { $rg.Hyperlinks.Delete() } catch {}
+    try { $rg.UnMerge(); $rg.Clear() } catch {}
+    [void]$res.Add($null)
   } else {
     $nr = $o.valores.Count; $nc = $o.valores[0].Count
     $arr = New-Object 'object[,]' $nr, $nc
@@ -7956,6 +7961,17 @@ def _ops_pywin32(livro, ops, guardar):
         elif o["op"] == "largura":                    # V355: largura da coluna
             try:
                 rg.EntireColumn.ColumnWidth = o["w"]
+            except Exception:
+                pass
+            res.append(None)
+        elif o["op"] == "apagar_botao":               # V369: tira um botão (texto, ligação, cores, células juntas)
+            try:
+                rg.Hyperlinks.Delete()
+            except Exception:
+                pass
+            try:
+                rg.UnMerge()
+                rg.Clear()
             except Exception:
                 pass
             res.append(None)
@@ -8274,6 +8290,16 @@ def _ops_ficheiro(caminho, ops, guardar):
         elif o["op"] == "largura":                     # V355
             from openpyxl.utils.cell import coordinate_from_string as _cfs
             folha(o["folha"]).column_dimensions[_cfs(o["rng"].split(":")[0])[0]].width = o["w"]
+            res.append(None)
+        elif o["op"] == "apagar_botao":                # V369
+            ws_ = folha(o["folha"])
+            try:
+                ws_.unmerge_cells(o["rng"])
+            except Exception:
+                pass
+            for lin_ in ws_[o["rng"]]:
+                for c_ in lin_:
+                    c_.value, c_.hyperlink, c_.fill, c_.border = None, None, PatternFill(), Border()
             res.append(None)
         elif o["op"] == "pie":                         # V362
             from openpyxl.chart import PieChart, Reference
@@ -11441,6 +11467,16 @@ def main():
             estudar_esperar()
         finally:
             _sim_cache_fim()
+    elif "://lotepct" in arg:                # V369: folha Compra: simulações com várias % em ações (temporário)
+        try:
+            if os.path.exists(FICH_LOTE_PCT):
+                with open(FICH_LOTE_PCT, encoding="utf-8") as f_:
+                    exec(compile(f_.read(), FICH_LOTE_PCT, "exec"), globals())
+                correr_lote_pct()
+            else:
+                print("Este estudo já foi feito (o ficheiro do estudo já foi apagado).")
+        finally:
+            _sim_cache_fim()
     elif "://otimcrit" in arg:               # V327: folha Simulador: ▶ OTIMIZAR CRITÉRIOS
         try:
             otimizar_criterios()
@@ -12492,6 +12528,9 @@ def folha_compra(wb):
     ws.merge_cells("X8:AA8")
     botao(ws, "X10", "📤 ENVIAR PIES AÇÕES E ETFS (Trading212)", "painelacoes://pie", "8E5BB5", "4B1F6F", 11)
     ws.merge_cells("X10:AA10")
+    if os.path.exists(FICH_LOTE_PCT):            # V369: botão temporário (sai quando o estudo acaba)
+        botao(ws, "X12", "▶ SIMULAR % AÇÕES 100%→0% (início 2011 a 2025)", f"{PROTOCOLO}://lotepct", "C55A11", "843C0C", 10)
+        ws.merge_cells("X12:AA13")
     for c_ in ("X", "Y", "Z", "AA"):
         ws.column_dimensions[c_].width = 12
     ws["X7"] = ("Nota Global (Negócio/Preço + Ganhos, pesos na folha Ponderações): cores ≥ verde-escuro da Ponderações (E78/E79, 4 por omissão) · ≥ 3,5 "
@@ -19198,6 +19237,8 @@ def simular():
     if _sim_cod(p["comprar"]) == 0:                      # V287: «Respeitando os critérios»: a Rentabilidade dos que
         nota_u = SIM_NOTA[0]                             # cumprem os critérios em cada data
         cmp0 = _sim_ler_compra(ex)                       # V296: e o que está na folha Compra
+        if _OTIM.get("on") and _OTIM.get("pa") is not None:   # V369: estudo das % em ações
+            cmp0["pct_a"] = _OTIM["pa"]
         if cmp0.get("dist"):
             p["dist"] = cmp0["dist"]
     usa_nc = nota_u == SIM_NOTA[1]                       # V284: os que NÃO cumprem os critérios (para comparar)
