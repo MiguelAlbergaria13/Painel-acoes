@@ -537,6 +537,9 @@ def cambios_alt(linhas):
 
 
 assert len({h for _, h, *_ in COLS}) == len(COLS), "há dois cabeçalhos iguais em COLS"
+_v374 = [c for c in COLS if c[0] in ("p_alvo", "pe_v", "pe_rel")]             # V374: as 3 colunas de valorização
+COLS = [c for c in COLS if c[0] not in ("p_alvo", "pe_v", "pe_rel")]           # passam a começar na coluna AY
+COLS = COLS[:50] + _v374 + COLS[50:]
 COL = {k: j for j, (k, *_) in enumerate(COLS, start=1)}   # chave -> nº da coluna (1 = A)
 # cabeçalhos que mudam na folha ETFs (a mesma coluna, outro texto)
 CAB_ETF = {"nota": "Nota geral ETF (pesos na folha Ponderações)"}
@@ -805,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V373", "14/12/2026"
+VERSAO, DATA_VERSAO = "V374", "14/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3270,7 +3273,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     # colunas sem uso nesta folha: na Ações, as dos ETFs; na ETFs, as que nenhum ETF preenche
     for j, (k, *_) in enumerate(COLS, start=1):
         vazia = all(not txt(d.get(k)) for d in linhas)
-        if k in OCULTAS or (ranking and k in SO_ETF) or (not ranking and vazia and k not in ("sel", "ncomp", "det", "corr", "nome", "ticker", "preco", "qtd", "pcompra", "falha",
+        if k in OCULTAS or (ranking and k in SO_ETF) or (not ranking and k in ("p_alvo", "pe_v", "pe_rel")) or \
+                (not ranking and vazia and k not in ("sel", "ncomp", "det", "corr", "nome", "ticker", "preco", "qtd", "pcompra", "falha",
                                                                                     "valor_eur", "lp_eur", "lp_pct")):
             ws.column_dimensions[let(j)].hidden = True
     ws.freeze_panes = None                         # V190: sem painéis fixos
