@@ -492,7 +492,8 @@ _i = [c[0] for c in COLS].index("nota_glob")
 COLS = [c for c in COLS[:_i] if c[0] not in _mov] + R_COLS + _movc + [c for c in COLS[_i:] if c[0] not in _mov]
 G_KEYS = [c[0] for c in G_COLS + G_COLS2]
 CORRETORAS = ["T212", "TRD212", "IBKR", "TRD212+IBKR"]   # V358: sem as da Trade Republic   # V237: + as da folha Ordens
-FONTE9 = {"corr", "qtd", "pcompra", "valor_eur", "lp_eur", "lp_pct", "preco_hora", "sinal", "saude", "lp_txt"}
+FONTE9 = {"corr", "qtd", "pcompra", "valor_eur", "lp_eur", "lp_pct", "preco_hora", "sinal", "saude", "lp_txt",
+          "p_alvo", "pe_v", "pe_rel"}   # V373
 SIMBOLO = {"EUR": "€", "USD": "$", "GBP": "£", "GBp": "p", "CHF": "CHF", "JPY": "¥", "DKK": "DKK", "SEK": "SEK",
            "NOK": "NOK", "CAD": "C$", "AUD": "A$", "HKD": "HK$", "ARS": "ARS", "BRL": "R$", "TWD": "NT$", "KRW": "₩",
            "CNY": "CN¥", "INR": "₹", "PLN": "zł", "ZAc": "ZAc", "ILA": "ILA", "MXN": "MX$", "SGD": "S$"}
@@ -804,7 +805,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V371", "14/12/2026"
+VERSAO, DATA_VERSAO = "V373", "14/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1992,6 +1993,47 @@ def marca_detido(d, det, qtd):
 FOLHA_CR, FOLHA_CP, FOLHA_CD, FOLHA_CC = "Cart-Res", "Cart-Pos", "Cart-Dados", "Cart-Calc"
 FICH_CART = os.path.join(PASTA_AUX, BASE + "_cart.json")
 FICH_LOTE_PCT = os.path.join(PASTA_AUX, BASE + "_lote_pct.py")   # V369: estudo temporário (apaga-se no fim)
+FICH_SETOR = os.path.join(PASTA_AUX, BASE + "_setores.json")     # V372: setor e indústria de cada ação (Yahoo)
+
+
+def _setores_completar(linhas):
+    """V372: setor e indústria de todas as ações (para o P/E do setor). Guardados num ficheiro (num ATUALIZAR normal
+    só se descarregam os títulos desatualizados); os que faltam pedem-se ao Yahoo (8 de cada vez, até ~2 minutos)."""
+    cache = _ler_json(FICH_SETOR, {}) or {}
+    for d in linhas:
+        tk = txt(d.get("ticker")).upper()
+        if tk and (d.get("setor") or d.get("industria")):
+            cache[tk] = [d.get("setor"), d.get("industria")]
+    falta = sorted({txt(d.get("ticker")).upper() for d in linhas
+                    if txt(d.get("ticker")) and txt(d.get("ticker")).upper() not in cache and _num(d.get("pe"))})
+    if falta:
+        print(f"   P/E do setor: a pedir ao Yahoo o setor de {len(falta)} ação(ões)...")
+        try:
+            import yfinance as yf
+            from concurrent.futures import ThreadPoolExecutor, wait
+            def um(t):
+                try:
+                    inf = yf.Ticker(t).info or {}
+                    return t, [txt(inf.get("sector")) or None, txt(inf.get("industry")) or None]
+                except Exception:
+                    return t, None
+            with ThreadPoolExecutor(8) as ex_:
+                fs = [ex_.submit(um, t) for t in falta]
+                feitos, _ = wait(fs, timeout=150)
+                for f_ in feitos:
+                    t, v = f_.result()
+                    if v and (v[0] or v[1]):
+                        cache[t] = v
+        except Exception as e_:
+            print("   aviso: setores:", e_)
+    for d in linhas:
+        v = cache.get(txt(d.get("ticker")).upper())
+        if v:
+            d["setor"], d["industria"] = d.get("setor") or v[0], d.get("industria") or v[1]
+    try:
+        _gravar_json(FICH_SETOR, cache)
+    except Exception:
+        pass
 PASTA_T212_DL = os.path.join(PASTA, "_Trading_Downloads")
 CART_N, CART_NPOS, CART_P0, CART_NMAN = 3000, 100, 6, 30
 CART_MAN_COL = 23                                  # W: ajustes manuais (ISIN | Ticker Yahoo | Preço manual €)
@@ -2544,6 +2586,7 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         carteira(d)
     try:                                          # V371: P/E ÷ P/E do setor (medianas das ações do painel)
         import statistics as _st
+        _setores_completar(linhas)                # V372: setor de todas (não só das descarregadas agora)
         grp_ = {}
         for d in linhas:
             pe_ = _num(d.get("pe"))
@@ -3006,6 +3049,17 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
             ws.column_dimensions[let(j)].width = 9
         elif k_ in ("p_alvo", "pe_v", "pe_rel"):
             ws.column_dimensions[let(j)].width = 6
+            from openpyxl.formatting.rule import ColorScaleRule as _CSR3      # V373: verde (barato) -> vermelho (caro),
+            rg_ = f"{let(j)}{L0 + 1}:{let(j)}{L0 + MAX_LINHAS}"              # uma escala própria em cada coluna
+            if k_ == "pe_v":
+                ws.conditional_formatting.add(rg_, _CSR3(start_type="percentile", start_value=10, start_color="63BE7B",
+                                                         mid_type="percentile", mid_value=50, mid_color="FFFFFF",
+                                                         end_type="percentile", end_value=90, end_color="F8696B"))
+            else:
+                a_, b_ = (0.7, 1.3) if k_ == "p_alvo" else (0.6, 1.6)
+                ws.conditional_formatting.add(rg_, _CSR3(start_type="num", start_value=a_, start_color="63BE7B",
+                                                         mid_type="num", mid_value=1, mid_color="FFFFFF",
+                                                         end_type="num", end_value=b_, end_color="F8696B"))
         elif fmt_ in ("preco", "alt") or k_ == "preco_hora":
             ws.column_dimensions[let(j)].width = 12.71
     # altura do cabeçalho: chega para o texto mais comprido (letra 8: ≈ 1,3 caracteres por unidade de largura na
