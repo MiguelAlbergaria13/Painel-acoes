@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V375", "14/12/2026"
+VERSAO, DATA_VERSAO = "V376", "14/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -12629,9 +12629,7 @@ def folha_compra(wb):
     ws.merge_cells("X8:AA8")
     botao(ws, "X10", "📤 ENVIAR PIES AÇÕES E ETFS (Trading212)", "painelacoes://pie", "8E5BB5", "4B1F6F", 11)
     ws.merge_cells("X10:AA10")
-    if os.path.exists(FICH_LOTE_PCT):            # V369: botão temporário (sai quando o estudo acaba)
-        botao(ws, "X12", "▶ SIMULAR % AÇÕES 100%→0% (início 2011 a 2025)", f"{PROTOCOLO}://lotepct", "C55A11", "843C0C", 10)
-        ws.merge_cells("X12:AA13")
+    # V376: botão «SIMULAR % AÇÕES» retirado a pedido
     if os.path.exists(FICH_EST_CRIT):            # V375: botão temporário (sai quando o estudo acaba)
         botao(ws, "X15", "▶ ESTUDAR: QUE CRITÉRIOS EXCLUEM CADA TÍTULO", f"{PROTOCOLO}://estcrit", "2F5597", "1F3864", 10)
         ws.merge_cells("X15:AA16")
