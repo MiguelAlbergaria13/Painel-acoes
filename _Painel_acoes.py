@@ -477,7 +477,11 @@ _i = [c[0] for c in COLS].index("preco_alt") + 1
 COLS = [c for c in COLS[:_i] if c[0] != "nota_geral"] + [_nglob, _dec] + G_COLS + [_ngc] + G_COLS2 + \
     [c for c in COLS[_i:] if c[0] not in ("decisao", "nota_geral")]
 # V276 (nova abordagem): Rentabilidade (ordena) + «cumpre os mínimos» + as subidas e o fator de tendência à vista
-R_COLS = [("rentab", "Rentabilidade (%/ano: média dos rendimentos mensais ponderada pela meia-vida; ordena)", 12, "pct", "rent"),
+R_COLS = [("p_alvo", "P / P alvo (preço atual ÷ preço-alvo médio dos analistas)", 6, "num1", "id"),   # V370
+          ("pe_v", "P/E (preço ÷ lucro dos últimos 12 meses; igual à coluna P/E)", 6, "num1", "id"),
+          ("pe_rel", "P/E ÷ P/E do setor (mediana do P/E das ações do painel da mesma indústria; com menos de 3, "
+                     "do mesmo setor)", 6, "num1", "id"),                                             # V371                     # V370
+          ("rentab", "Rentabilidade (%/ano: média dos rendimentos mensais ponderada pela meia-vida; ordena)", 12, "pct", "rent"),
           ("entra", "Cumpre os critérios (folha Critérios)", 7, "txt", "rent"),
           ("vis", "À vista (filtro da ordenação: sim)", 5, "txt", "rent"),                     # V283 (V325: escondida)
           ("falha", "Critérios que falham (nº da linha na folha Critérios)", 10, "txt", "rent")]   # V325 (V338: 10)
@@ -800,7 +804,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V369", "12/12/2026"
+VERSAO, DATA_VERSAO = "V371", "14/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -834,6 +838,9 @@ def carteira(d):
     num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else qtd_detida(v)
     q = num(d.get("qtd")) or qtd_detida(d.get("det"))
     p = d.get("preco")
+    a_ = num(d.get("alvo"))                        # V370: P / P alvo e P/E ao lado do preço
+    d["p_alvo"] = round(p / a_, 3) if isinstance(p, (int, float)) and a_ and a_ > 0 else None
+    d["pe_v"] = d.get("pe")
     fx = 1.0 if txt(d.get("moeda")) == "EUR" else (d.get("fx_alt") if txt(d.get("moeda_alt")) == "EUR" else None)
     pc = num(d.get("pcompra"))                     # V368: o preço médio vem da Trading 212 em €; nas linhas noutra
     if pc is not None and (d.get("pcompra_eur") is None or d.get("_pc_src") != d.get("pcompra")):   # moeda passa
@@ -2535,6 +2542,24 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
             aplicar_compra(d, estado.get("qtd") or {}, estado.get("pcompra") or {})
             aplicar_corr(d, estado.get("corr") or {})
         carteira(d)
+    try:                                          # V371: P/E ÷ P/E do setor (medianas das ações do painel)
+        import statistics as _st
+        grp_ = {}
+        for d in linhas:
+            pe_ = _num(d.get("pe"))
+            if pe_ and 0 < pe_ < 300:
+                for k_ in ("industria", "setor"):
+                    if txt(d.get(k_)):
+                        grp_.setdefault((k_, txt(d[k_])), []).append(pe_)
+        med_ = {g_: _st.median(v_) for g_, v_ in grp_.items() if len(v_) >= 3}
+        for d in list(linhas) + list(etfs):
+            pe_, m_ = _num(d.get("pe")), None
+            for k_ in ("industria", "setor"):
+                if m_ is None and txt(d.get(k_)):
+                    m_ = med_.get((k_, txt(d[k_])))
+            d["pe_rel"] = round(pe_ / m_, 2) if pe_ and m_ else None
+    except Exception as e_:
+        print("   aviso: P/E do setor:", e_)
     try:                                          # V360: Plataforma automática: TRD212 se está na Trading 212, senão IBKR
         if _t212_tem_chave():                     # (as dos títulos que tens ficam as das tuas posições)
             sem_ = [(d, "ETF" if i_ else "Ação") for i_, l_ in enumerate((linhas, etfs)) for d in l_
@@ -2685,7 +2710,7 @@ def _fmt_cel_base(c, k, fmt):
         c.number_format = "+0.00%;-0.00%;0.00%" if k == "lp_pct" else "+0.0%;-0.0%;0.0%"
     elif fmt == "num1":
         c.number_format = "0.00" if k in ("beta", "r2_1a", "r2_6m", "fator_tend", "rec_media", "g_medida", "g_fpreco",
-                                          "g_fvol") else "#,##0.0"
+                                          "g_fvol", "p_alvo", "pe_rel") else "#,##0.0"
     elif fmt == "qtd":
         c.number_format = "#,##0.00"
     elif fmt == "eur":
@@ -2809,7 +2834,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
           "BF8F00", "7F6000", 9)                   # V334
     ws.merge_cells("R4:T4")
-    ws["R5"] = "Média rentabilidades (col. X a AA) <"   # 6 meses e Val 1, 5 e 10 anos
+    ws["R5"] = f"Média rentabilidades (col. {get_column_letter(COL['mom6'])} a {get_column_letter(COL['val10'])}) <"
     ws["R5"].font = Font(size=9, bold=True)
     ws["R5"].alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
     ws.row_dimensions[5].height = 26
@@ -2977,7 +3002,11 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
         if k_ in COL:
             ws.column_dimensions[let(COL[k_])].width = w_
     for j, (k_, _h, _w, fmt_, _g) in enumerate(COLS, start=1):     # V354 (V355: 12,71): as colunas de preços (cabem todos)
-        if fmt_ in ("preco", "alt") or k_ == "preco_hora":
+        if k_ in ("preco", "preco_alt"):                            # V370: R e S com 9
+            ws.column_dimensions[let(j)].width = 9
+        elif k_ in ("p_alvo", "pe_v", "pe_rel"):
+            ws.column_dimensions[let(j)].width = 6
+        elif fmt_ in ("preco", "alt") or k_ == "preco_hora":
             ws.column_dimensions[let(j)].width = 12.71
     # altura do cabeçalho: chega para o texto mais comprido (letra 8: ≈ 1,3 caracteres por unidade de largura na
     # horizontal; ao alto ≈ 4,4 pontos por carácter, com as linhas que couberem na largura)
@@ -3202,10 +3231,10 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
                 ws.cell(L0 + 1 + linhas.index(d_), COL["vis"]).value = None
                 ws.row_dimensions[L0 + 1 + linhas.index(d_)].hidden = True   # V303: o filtro «À vista» já aplicado
         ws.auto_filter.add_filter_column(COL["vis"] - 1, ["sim"])
-        for k_, w_ in (("rentab", 11), ("entra", 9), ("vis", 5), ("falha", 10), ("mom6", 7), ("val1", 7), ("val5", 7), ("val10", 7), ("val_sempre", 7),
+        for k_, w_ in (("rentab", 9), ("entra", 9), ("vis", 5), ("falha", 10), ("mom6", 7), ("val1", 7), ("val5", 7), ("val10", 7), ("val_sempre", 7),
                        ("fator_tend", 8)):           # V277: cabem percentagens acima de 100%
             ws.column_dimensions[let(COL[k_])].width = w_
-        for r_ in range(L0 + 1, L0 + MAX_LINHAS + 1):  # V338: colunas W a AB em letra 9
+        for r_ in range(L0 + 1, L0 + MAX_LINHAS + 1):  # V338: «falha» e «desde sempre» em letra 9
             for k_ in ("falha", "val_sempre"):
                 c_ = ws.cell(r_, COL[k_])
                 c_.font = Font(size=9, bold=c_.font.bold, color=c_.font.color)
@@ -6426,6 +6455,8 @@ def dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, eur, tx_orig):
     d["_cap_local"] = _num(info.get("marketCap"))
     bt = _num(info.get("beta")) if not etf else _num(info.get("beta3Year"))
     d["beta"] = round(bt, 2) if bt is not None and -3 < bt < 6 else None   # ETFs: depois pelas ações (ponderar_etfs)
+    if not etf:                                         # V371: setor e indústria (para o P/E do setor)
+        d["setor"], d["industria"] = txt(info.get("sector")) or None, txt(info.get("industry")) or None
     d.update(moeda=info.get("currency", ""), preco=preco, alvo=alvo,
              pot=(alvo / preco - 1) if (preco and alvo) else None,
              nanal=nanal, rec=info.get("recommendationKey"), rec_media=_num(info.get("recommendationMean")), notas=nota)
@@ -9192,8 +9223,9 @@ def atualizar_precos(reclassificar=False, ganhos=False):
         ops.append({"op": "escrever", "folha": idx, "rng": "A1", "valores": [[TXT_VERSAO]]})
     for idx in (1, 2):                            # V355: as colunas de preços com 12,71 (também no ↻ PREÇOS)
         for j, (k_, _h, _w, fmt_, _g) in enumerate(COLS, start=1):
-            if fmt_ in ("preco", "alt") or k_ == "preco_hora":
-                ops.append({"op": "largura", "folha": idx, "rng": f"{get_column_letter(j)}{L0}", "w": 12.71})
+            if fmt_ in ("preco", "alt") or k_ in ("preco_hora", "p_alvo", "pe_v", "pe_rel"):
+                ops.append({"op": "largura", "folha": idx, "rng": f"{get_column_letter(j)}{L0}",
+                            "w": 9 if k_ in ("preco", "preco_alt") else 6 if k_ in ("p_alvo", "pe_v", "pe_rel") else 12.71})
     try:                                          # V339: a folha Carteira também com os preços de agora
         ops += _carteira_ops(folhas[1][1], folhas[2][1])
     except Exception as e:
