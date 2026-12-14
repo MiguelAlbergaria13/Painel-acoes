@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V374", "14/12/2026"
+VERSAO, DATA_VERSAO = "V375", "14/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1997,6 +1997,7 @@ FOLHA_CR, FOLHA_CP, FOLHA_CD, FOLHA_CC = "Cart-Res", "Cart-Pos", "Cart-Dados", "
 FICH_CART = os.path.join(PASTA_AUX, BASE + "_cart.json")
 FICH_LOTE_PCT = os.path.join(PASTA_AUX, BASE + "_lote_pct.py")   # V369: estudo temporário (apaga-se no fim)
 FICH_SETOR = os.path.join(PASTA_AUX, BASE + "_setores.json")     # V372: setor e indústria de cada ação (Yahoo)
+FICH_EST_CRIT = os.path.join(PASTA_AUX, BASE + "_estudo_criterios.py")   # V375: estudo temporário (apaga-se no fim)
 
 
 def _setores_completar(linhas):
@@ -11557,6 +11558,16 @@ def main():
             estudar_esperar()
         finally:
             _sim_cache_fim()
+    elif "://estcrit" in arg:                # V375: folha Compra: que critérios excluem cada título (temporário)
+        try:
+            if os.path.exists(FICH_EST_CRIT):
+                with open(FICH_EST_CRIT, encoding="utf-8") as f_:
+                    exec(compile(f_.read(), FICH_EST_CRIT, "exec"), globals())
+                correr_estudo_criterios()
+            else:
+                print("Este estudo já foi feito (o ficheiro do estudo já foi apagado).")
+        finally:
+            _sim_cache_fim()
     elif "://lotepct" in arg:                # V369: folha Compra: simulações com várias % em ações (temporário)
         try:
             if os.path.exists(FICH_LOTE_PCT):
@@ -12621,6 +12632,9 @@ def folha_compra(wb):
     if os.path.exists(FICH_LOTE_PCT):            # V369: botão temporário (sai quando o estudo acaba)
         botao(ws, "X12", "▶ SIMULAR % AÇÕES 100%→0% (início 2011 a 2025)", f"{PROTOCOLO}://lotepct", "C55A11", "843C0C", 10)
         ws.merge_cells("X12:AA13")
+    if os.path.exists(FICH_EST_CRIT):            # V375: botão temporário (sai quando o estudo acaba)
+        botao(ws, "X15", "▶ ESTUDAR: QUE CRITÉRIOS EXCLUEM CADA TÍTULO", f"{PROTOCOLO}://estcrit", "2F5597", "1F3864", 10)
+        ws.merge_cells("X15:AA16")
     for c_ in ("X", "Y", "Z", "AA"):
         ws.column_dimensions[c_].width = 12
     ws["X7"] = ("Nota Global (Negócio/Preço + Ganhos, pesos na folha Ponderações): cores ≥ verde-escuro da Ponderações (E78/E79, 4 por omissão) · ≥ 3,5 "
@@ -19646,6 +19660,7 @@ def simular():
                     if PAR.get("x_tend") and isinstance(ft_, (int, float)) and ft_ > 0:
                         r_ = r_ * ft_ if r_ >= 0 else r_ / ft_
                     ok_ = r_ > 0
+                    mot_ = None if ok_ else "r0"              # V375: o 1.º critério que falha (estudo dos excluídos)
                     for k_, campo, _, _ in PAR_LINHAS:
                         mn_ = PAR[tp_].get(k_)
                         cp_ = PAR_CAMPO_E.get(k_, campo) if tp_ == "e" else campo   # V282
@@ -19653,6 +19668,10 @@ def simular():
                         if ok_ and mn_ is not None and isinstance(v_, (int, float)) and \
                                 ((v_ > mn_ + 1e-12) if k_ in PAR_MAX else (v_ < mn_ - 1e-12)):
                             ok_ = False
+                            mot_ = k_
+                    if isinstance(_SIM_LOCAL.get("motivos"), dict):
+                        c_m = _SIM_LOCAL["motivos"].setdefault(t, {})
+                        c_m[mot_ or "ok"] = c_m.get(mot_ or "ok", 0) + 1
                     n_tot += 1
                     n_ok += ok_
                     rent_all.at[dia, t] = r_                     # V296: para o detalhe
