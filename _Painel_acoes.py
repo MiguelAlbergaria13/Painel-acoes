@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V376", "14/12/2026"
+VERSAO, DATA_VERSAO = "V377", "14/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -16955,9 +16955,29 @@ def g_notas_datas(grupo, todos_nm, etf_, dias, pre=None, campo="g_n5"):
     C["_usado"] = datetime.now().isoformat()
     hoje = pd.Timestamp(datetime.now().date())
     out, n_calc, n_cache = {}, 0, 0
+    # V377: um título calculado quando ainda não havia cotações ficava guardado «sem nota» em todas as datas (ex.:
+    # MSF.DE, NVD.DE: só a última data entrava na simulação). Os que estão sem nota em mais de metade das datas pedidas
+    # voltam a calcular-se UMA vez (ficam marcados em "_rev377").
+    rev_ = C.setdefault("_rev377", [])
+    ks_ = [pd.Timestamp(d_).date().isoformat() for d_ in dias if pd.Timestamp(d_) < hoje]
+    reconf = set()
+    if ks_:
+        for d in grupo:
+            t = txt(d.get("ticker")).upper()
+            if t and t not in rev_:
+                n_v = sum(1 for k_ in ks_ if t in (C.get(k_) or {}))
+                n_n = sum(1 for k_ in ks_ if t in (C.get(k_) or {}) and (C.get(k_) or {}).get(t) is None)
+                if n_v and n_n > 0.5 * len(ks_):
+                    reconf.add(t)
+    if reconf:
+        print(f"   a recalcular {len(reconf)} títulos que tinham ficado guardados sem nota: "
+              + ", ".join(sorted(reconf)[:12]) + (" ..." if len(reconf) > 12 else ""))
     for dia in sorted(dias):
         k_ = pd.Timestamp(dia).date().isoformat()
         guard = dict(C.get(k_) or {}) if pd.Timestamp(dia) < hoje else {}
+        for t_ in reconf:
+            if guard.get(t_) is None:
+                guard.pop(t_, None)
         faltam = [d for d in grupo if txt(d.get("ticker")).upper() not in guard]
         if faltam:
             try:
@@ -16978,6 +16998,7 @@ def g_notas_datas(grupo, todos_nm, etf_, dias, pre=None, campo="g_n5"):
         out[dia] = guard
     if n_cache:
         print(f"   ({n_cache} datas com as notas guardadas; {n_calc} calculadas)")
+    rev_.extend(sorted(reconf))                       # V377: só uma vez por título
     _sim_cache_gravar(cache)
     return out
 
