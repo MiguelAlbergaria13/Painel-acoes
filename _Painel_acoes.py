@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V386", "15/12/2026"
+VERSAO, DATA_VERSAO = "V387", "15/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -14200,7 +14200,9 @@ def _sim_formatar_resumo(ws):
         ws[f"E{i}"] = rot
         ws[f"E{i}"].alignment = Alignment(horizontal="right")
         ws[f"F{i}"].number_format = f
-        ws[f"F{i}"].font = Font(bold=True, size=12 if i < SIM_R0 + 6 else 10)
+        ws[f"F{i}"].font = Font(bold=True, size=12 if i < SIM_R0 + 5 else 10)
+    for c_ in "EF":                                       # V387: a TWR em letra pequena (9, sem negrito)
+        ws[f"{c_}{SIM_R0 + 5}"].font = Font(bold=False, size=9)
     try:                                                  # V386: o que é cada uma (comentários)
         from openpyxl.comments import Comment as _Com
         c_tir = _Com("TIR: o rendimento anual EXATO desta simulação. É a taxa que, aplicada a cada reforço desde a data "
@@ -20100,6 +20102,8 @@ def simular():
     ser_w = (serie + vazio(SIM_MAX_SER, 5))[:SIM_MAX_SER]
     det_w = _sim_detalhe(tab, nomes, tipos if "tipos" in dir() else {}, acoes + etfs, dinamico)   # V296
     ops = [{"op": "escrever", "folha": FOLHA_SIM, "rng": cel, "valores": [[v]]} for cel, v in resumo]
+    ops += [{"op": "fonte", "folha": FOLHA_SIM, "rng": f"{c_}{SIM_R0 + 5}", "tam": 9, "negrito": False}
+            for c_ in "EF"]                               # V387: a TWR em letra pequena (9, sem negrito)
     c0d_, c1d_ = get_column_letter(SIM_COL_DET), get_column_letter(SIM_COL_DET + len(SIM_DET_CAB) - 1)
     ops += [{"op": "escrever", "folha": FOLHA_SIM, "rng": f"{c0d_}{SIM_LIN_DET}:{c1d_}{SIM_LIN_DET + SIM_MAX_DET - 1}",
              "valores": det_w}]                    # apaga sempre as 20000 linhas (também as da simulação anterior)
