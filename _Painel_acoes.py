@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V391", "15/12/2026"
+VERSAO, DATA_VERSAO = "V392", "15/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -15416,6 +15416,49 @@ CRT_LBL = 37                       # 1.ª linha dos gráficos de cada título
 CRT_H = 18                         # linhas por par de gráficos
 
 
+def _crt_suave(xs, ys, n_nos, n_out):
+    """V392: curva ajustada com n_nos pontos de controlo, do princípio ao fim. Cada nó (igualmente espaçados, o 1.º no
+    início e o último no fim) é uma regressão linear local (pesos gaussianos, largura = distância entre nós), por isso
+    nas pontas não fica puxado para o meio; entre nós, interpolação cúbica monótona (PCHIP: sem ondas a mais).
+    3 nós = só a tendência geral; 20 = segue mais. -> (x de saída, y de saída)."""
+    import numpy as np
+    xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+    n_nos = int(max(2, min(n_nos, len(xs))))
+    xn = np.linspace(xs[0], xs[-1], n_nos)
+    h = max((xs[-1] - xs[0]) / (n_nos - 1), 1e-9)
+    yn = []
+    for x0 in xn:
+        w = np.exp(-0.5 * ((xs - x0) / h) ** 2)
+        a = np.vstack([np.ones_like(xs), xs - x0]).T * np.sqrt(w)[:, None]
+        coef = np.linalg.lstsq(a, ys * np.sqrt(w), rcond=None)[0]
+        yn.append(coef[0])
+    yn = np.asarray(yn)
+    dx = np.diff(xn)
+    dl = np.diff(yn) / dx
+    m = np.zeros(n_nos)                                   # derivadas (Fritsch-Carlson)
+    if n_nos == 2:
+        m[:] = dl[0]
+    else:
+        for k in range(1, n_nos - 1):
+            if dl[k - 1] * dl[k] > 0:
+                w1, w2 = 2 * dx[k] + dx[k - 1], dx[k] + 2 * dx[k - 1]
+                m[k] = (w1 + w2) / (w1 / dl[k - 1] + w2 / dl[k])
+        m[0] = dl[0] if dl[0] * (dl[0] - m[1]) >= 0 else 0.0
+        m[-1] = dl[-1] if dl[-1] * (dl[-1] - m[-2]) >= 0 else 0.0
+        m[0], m[-1] = (3 * dl[0] - m[1]) / 2, (3 * dl[-1] - m[-2]) / 2
+        for k_, d_ in ((0, dl[0]), (-1, dl[-1])):
+            if m[k_] * d_ <= 0:
+                m[k_] = 0.0
+            elif abs(m[k_]) > 3 * abs(d_):
+                m[k_] = 3 * d_
+    xo = np.linspace(xs[0], xs[-1], int(max(2, n_out)))
+    k = np.clip(np.searchsorted(xn, xo, side="right") - 1, 0, n_nos - 2)
+    t = (xo - xn[k]) / dx[k]
+    h00, h10, h01, h11 = 2 * t ** 3 - 3 * t ** 2 + 1, t ** 3 - 2 * t ** 2 + t, -2 * t ** 3 + 3 * t ** 2, t ** 3 - t ** 2
+    yo = h00 * yn[k] + h10 * dx[k] * m[k] + h01 * yn[k + 1] + h11 * dx[k] * m[k + 1]
+    return xo, yo
+
+
 def _crt_col(j, k):
     """Coluna dos dados: k = 'c' curva do título j, 'fx'/'fy' curva ajustada, 'mx'/'my' média ponderada, 'r' referência."""
     if k == "d":
@@ -15473,9 +15516,10 @@ def folha_comp_rent(wb):
                 "data, de há «extensão» anos até hoje (as contas só até hoje menos o «tempo mínimo»: a barra vermelha), de «periodicidade» em «periodicidade» dias de "
                 "bolsa, a curva mostra a rentabilidade anual média de comprar nessa data e manter até hoje (em euros, com "
                 "dividendos). Perto de hoje a anualização multiplica o ruído (1 mês com +5% = +80%/ano), por isso o tempo "
-                "mínimo deve ser ≥ 6 meses (12 por omissão). A curva ajustada vai do princípio ao fim: é a média "
-                "móvel da curva (janela = período ÷ o número indicado; 3 = muito suave, 12 = segue mais as oscilações; "
-                "depois da barra vale pouco). A média ponderada usa as rentabilidades mensais, cada mês com metade do peso "
+                "mínimo deve ser ≥ 6 meses (12 por omissão). A curva ajustada vai do princípio ao fim e passa por "
+                "«n.º de pontos» pontos (igualmente espaçados; cada um é a tendência da curva à volta dessa data), "
+                "ligados por uma linha suave: 3 = só a tendência geral, 20 = segue mais as oscilações (depois da barra "
+                "vale pouco). A média ponderada usa as rentabilidades mensais, cada mês com metade do peso "
                 "do mês «meia-vida» anos mais recente (3 anos por omissão: análise de 5 anos 1,5 a 2; de 10-15 anos 3; de 20 ou mais 4 a 5): mais peso ao passado recente. «Ponderada − "
                 "referência»: pontos por ano acima / abaixo do título de referência (mesmo cálculo). «Ponderada ÷ "
                 "volatilidade»: rentabilidade por unidade de risco. «% do tempo acima»: em quantas datas da curva comprar o "
@@ -15493,7 +15537,7 @@ def folha_comp_rent(wb):
     ref_nome = p.get("ref") or next((n_ for n_, t_ in nomes if t_ == "SXR8.DE"), None) \
         or next((n_ for n_, t_ in nomes if "S&P 500" in n_), None)
     entradas = (("Extensão da análise (anos)", p["anos"], "0.00"), ("Periodicidade (dias de bolsa entre pontos)", p["passo"], "0"),
-                ("Tempo mínimo até hoje (meses; ≥ 6)", p["tmin"], "0"), ("Curva ajustada: 3 = muito suave … 12 = segue mais", p["pontos"], "0"),
+                ("Tempo mínimo até hoje (meses; ≥ 6)", p["tmin"], "0"), ("Curva ajustada: n.º de pontos (3 = muito suave … 20)", p["pontos"], "0"),
                 ("Meia-vida da média ponderada (anos; 3 por omissão)", p["meia"] or 3.0, "0.00"),
                 ("Referência (para comparar)", ref_nome, "@"),
                 ("Pontos desenhados da curva ajustada (10 a 100)", p.get("fpts") or 40, "0"))   # V391
@@ -15690,7 +15734,7 @@ def calcular_comp_rent():
     p = {"anos": _num_ou(v[0], CRT_PADRAO["anos"]) or CRT_PADRAO["anos"],
          "passo": int(max(1, _num_ou(v[1], CRT_PADRAO["passo"]) or CRT_PADRAO["passo"])),
          "tmin": max(1.0, _num_ou(v[2], CRT_PADRAO["tmin"]) or CRT_PADRAO["tmin"]),
-         "pontos": int(min(12, max(3, round(_num_ou(v[3], 4) or 4)))),   # V390: 3 a 12
+         "pontos": int(min(20, max(2, round(_num_ou(v[3], 4) or 4)))),   # V390/V392: 2 a 20 pontos de controlo
          "meia": _num_ou(v[4]) if _num_ou(v[4]) and _num_ou(v[4]) > 0 else None,
          "ref": txt(v[5]).strip() or None,
          "fpts": int(min(CRT_FPTS, max(10, round(_num_ou(v[6] if len(v) > 6 else None, 40) or 40))))}   # V391
@@ -15806,13 +15850,11 @@ def calcular_comp_rent():
         simples, pond, vol = medidas(P[t])
         val = [(g_, y_) for g_, y_, k_ in zip(grelha, c, conta) if y_ is not None and k_]
         val_t = [(g_, y_) for g_, y_ in zip(grelha, c) if y_ is not None]   # V390: do princípio ao fim
-        if len(val_t) > 2:
-            n_v = len(val_t)
-            w_ = max(3, int(round(n_v / p["pontos"])))     # média móvel centrada (nas pontas, a meia janela)
-            ys_ = pd.Series([y_ for _, y_ in val_t]).rolling(w_, center=True, min_periods=max(1, w_ // 3)).mean()
-            ks_ = np.unique(np.linspace(0, n_v - 1, min(p["fpts"], n_v)).round().astype(int))
-            aux[j]["f"] = [(val_t[k][0].strftime("%Y-%m-%d"), round(float(ys_.iloc[k]), 5)) for k in ks_
-                           if pd.notna(ys_.iloc[k])]
+        if len(val_t) > 2:                             # V392: p["pontos"] pontos de controlo, curva suave entre eles
+            x0_ = val_t[0][0]
+            xo_, yo_ = _crt_suave([(g_ - x0_).days for g_, _ in val_t], [y_ for _, y_ in val_t], p["pontos"], p["fpts"])
+            aux[j]["f"] = [((x0_ + pd.Timedelta(days=float(a_))).strftime("%Y-%m-%d"), round(float(b_), 5))
+                           for a_, b_ in zip(xo_, yo_)]
         if val:
             aux[j]["m"] = [(val[0][0].strftime("%Y-%m-%d"), round(pond, 5) if pond is not None else None),
                            (val[-1][0].strftime("%Y-%m-%d"), round(pond, 5) if pond is not None else None)]
