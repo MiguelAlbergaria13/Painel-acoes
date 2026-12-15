@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V378", "15/12/2026"
+VERSAO, DATA_VERSAO = "V380", "15/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -16964,6 +16964,7 @@ def _sim_pre_princ(lst, tab_h):
     if ch_ not in memo:
         eur = tab_h
         if falta:
+            tab_loc_ = _SIM_LOCAL.get("tab")             # V379: _sim_cotacoes_eur troca _SIM_LOCAL["tab"]; repor
             try:
                 ex_, _ = _sim_cotacoes_eur(sorted(set(falta)), moedas, tab_h.index[0].to_pydatetime(),
                                            tab_h.index[-1].to_pydatetime())
@@ -16971,6 +16972,7 @@ def _sim_pre_princ(lst, tab_h):
                 eur = pd.concat([tab_h, ex_[[c for c in ex_.columns if c not in tab_h.columns]]], axis=1)
             except Exception as e:
                 print("   aviso: cotações das bolsas principais não descarregadas:", e)
+            _SIM_LOCAL["tab"] = tab_loc_
         memo.clear()
         memo[ch_] = eur
         print(f"   nota pelos ganhos de {len(hist)} títulos com as cotações da bolsa principal (ex.: "
@@ -19704,6 +19706,8 @@ def simular():
                         if isinstance(v_, (int, float)):
                             rent_.at[dia, t] = float(v_)
             ims_ = {campo: SIM_MET.index(campo) for campo in SIM_MET}
+            if "met_sim" not in locals():                  # V380: sem as métricas de cada data
+                met_sim = {}
             n_ok = n_tot = 0
             for dia in dias_c:
                 for t in cols:
@@ -19717,6 +19721,11 @@ def simular():
                         r_ = r_ * ft_ if r_ >= 0 else r_ / ft_
                     ok_ = r_ > 0
                     mot_ = None if ok_ else "r0"              # V375: o 1.º critério que falha (estudo dos excluídos)
+                    c1_ = PAR_CAMPO_E.get("m1", "val1") if tp_ == "e" else "val1"   # V380: como no painel (V361):
+                    v1_ = m_[ims_[c1_]] if c1_ in ims_ and len(m_) > ims_[c1_] else None   # sem subida a 1 ano
+                    if ok_ and met_sim and not (isinstance(v1_, (int, float)) and v1_ == v1_):   # (nem a 6 meses) não compra
+                        ok_ = False
+                        mot_ = "s1"
                     for k_, campo, _, _ in PAR_LINHAS:
                         mn_ = PAR[tp_].get(k_)
                         cp_ = PAR_CAMPO_E.get(k_, campo) if tp_ == "e" else campo   # V282
