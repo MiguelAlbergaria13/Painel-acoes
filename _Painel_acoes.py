@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V383", "15/12/2026"
+VERSAO, DATA_VERSAO = "V385", "15/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3409,7 +3409,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L20", "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L21", "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def marcar_folha_fixa(ws):
@@ -13781,7 +13781,7 @@ SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 20
               "nota_min": 4}
 SIM_LIN_CART, SIM_MAX_CART = 16, 30          # carteira escolhida: B16:C45
 SIM_LIN_TIT, SIM_MAX_TIT = 16, 1000          # resultado por título: N16:T1015 (V250: eram 60; V258: 300)
-SIM_R0 = 15                                  # resumo do resultado: E15:F25
+SIM_R0 = 15                                  # resumo do resultado: E15:F29 (V384: + TWR)
 SIM_LIN_DET, SIM_MAX_DET, SIM_COL_DET = 16, 20000, 27  # V296: compras por data (V321: AA16:AU20015, eram 3000)
 SIM_DET_CAB = [("Data", 11, "data"), ("Título", 28, "txt"), ("Ticker", 10, "txt"), ("Tipo", 6, "txt"),
                ("€ comprado", 11, "eur"), ("Rentabilidade ponderada (a que classifica)", 11, "pct"),
@@ -14166,9 +14166,12 @@ def folha_simulador(wb):
     ch.visible_cells_only = False                   # os dados estão em colunas escondidas
     ws.add_chart(ch, f"B{SIM_LIN_CART + SIM_MAX_CART + 2}")
     res = g.get("res")
-    if res and res.get("v") == 3:                                         # o último resultado continua à vista depois de um ▶ ATUALIZAR
-        for cel, v in res.get("resumo", []):
-            ws[cel] = v
+    if res and res.get("v") in (3, 4):                                    # o último resultado continua à vista depois de um ▶ ATUALIZAR
+        rs_ = [v for _, v in res.get("resumo", [])]
+        if res.get("v") == 3 and len(rs_) > 5:          # V384: a TWR entrou a seguir à TIR
+            rs_.insert(5, None)
+        for k_, v in enumerate(rs_):
+            ws[f"F{SIM_R0 + k_}"] = v
         for i, lin in enumerate(res.get("titulos", [])[:SIM_MAX_TIT]):
             for j, v in enumerate(_link_linha(lin, 0, 1, "O", SIM_LIN_TIT + i), 14):
                 c_ = ws.cell(SIM_LIN_TIT + i, j, v)
@@ -14182,6 +14185,7 @@ def folha_simulador(wb):
 
 SIM_RESUMO = ["Total investido", "Valor final", "Ganho (€)", "Ganho (% do investido)",
               "Rendimento anual (TIR, conta as datas dos reforços)",
+              "Rendimento anual por períodos (TWR, sem o efeito dos reforços)",
               "Valor final descontado da inflação (em € da data inicial)", "Ganho real (acima da inflação)",
               "Inflação acumulada (data inicial → final)", "Maior queda pelo caminho (sem contar reforços)",
               "Comparação: valor final com o mesmo dinheiro", "Comparação: rendimento anual (TIR)", "Títulos comprados",
@@ -14190,13 +14194,13 @@ SIM_RESUMO = ["Total investido", "Valor final", "Ganho (€)", "Ganho (% do inve
 
 def _sim_formatar_resumo(ws):
     fmts = ['"€" #,##0.00', '"€" #,##0.00', '+"€" #,##0.00;-"€" #,##0.00', "+0.0%;-0.0%", "+0.00%;-0.00%",
-            '"€" #,##0.00', '+"€" #,##0.00;-"€" #,##0.00', "+0.0%;-0.0%", "0.0%", '"€" #,##0.00', "+0.00%;-0.00%",
+            "+0.00%;-0.00%", '"€" #,##0.00', '+"€" #,##0.00;-"€" #,##0.00', "+0.0%;-0.0%", "0.0%", '"€" #,##0.00', "+0.00%;-0.00%",
             "General", "General", "General"]
     for i, (rot, f) in enumerate(zip(SIM_RESUMO, fmts), SIM_R0):
         ws[f"E{i}"] = rot
         ws[f"E{i}"].alignment = Alignment(horizontal="right")
         ws[f"F{i}"].number_format = f
-        ws[f"F{i}"].font = Font(bold=True, size=12 if i < SIM_R0 + 5 else 10)
+        ws[f"F{i}"].font = Font(bold=True, size=12 if i < SIM_R0 + 6 else 10)
     fim_ = SIM_R0 + len(SIM_RESUMO) - 1
     ws[f"F{fim_}"].alignment = Alignment(wrap_text=True, vertical="top")
     ws.merge_cells(f"F{fim_}:L{fim_ + 5}")
@@ -17005,7 +17009,8 @@ def _sim_pre_princ(lst, tab_h):
             except Exception as e:
                 print("   aviso: cotações das bolsas principais não descarregadas:", e)
             _SIM_LOCAL["tab"] = tab_loc_
-        memo.clear()
+        if len(memo) > 3:                                # V385: guarda as últimas (ações, ETFs, todos)
+            memo.pop(next(iter(memo)))
         memo[ch_] = eur
         print(f"   nota pelos ganhos de {len(hist)} títulos com as cotações da bolsa principal (ex.: "
               + ", ".join(f"{a}→{b}" for a, b in list(hist.items())[:4]) + ")")
@@ -17074,7 +17079,7 @@ def g_notas_datas(grupo, todos_nm, etf_, dias, pre=None, campo="g_n5"):
     return out
 
 
-def _sim_notas_painel_g(P, tipos, dias, sec, niveis, etf_hold, metricas=None):
+def _sim_notas_painel_g(P, tipos, dias, sec, niveis, etf_hold, metricas=None, princ=None):
     """V258: _sim_notas_painel com as datas passadas guardadas.
     V330: guardadas por DIA e por TÍTULO: primeiro vê o que já está no ficheiro de dados (Auxiliar) e só calcula os
     pares dia × título que faltam (um título novo, ou um ETF cuja composição mudou, não obriga a refazer os outros)."""
@@ -17085,8 +17090,10 @@ def _sim_notas_painel_g(P, tipos, dias, sec, niveis, etf_hold, metricas=None):
     C["_usado"] = datetime.now().isoformat()
     hoje = pd.Timestamp(datetime.now().date())
     hold = etf_hold or {}
+    princ = princ or set()                                # V385: cotações da bolsa principal (outra assinatura)
     sig = {t: _sim_chave("s", tipos.get(t), bool(isinstance(sec, dict) and t in sec),
-                         hold.get(t) if tipos.get(t) == "ETF" else None) for t in P.columns}
+                         hold.get(t) if tipos.get(t) == "ETF" else None, *(["princ"] if t in princ else []))
+           for t in P.columns}
     dias_ = sorted({d for d in dias if d in P.index})
     falta = {}
     for d in dias_:
@@ -17764,6 +17771,24 @@ def _sim_maior_queda(serie_v, serie_i):
         pico = max(pico, idx_)
         pior = min(pior, idx_ / pico - 1)
     return pior
+
+
+def _sim_twr(serie_v, serie_i):
+    """V384: TWR anual (rendimento por períodos): encadeia a variação da carteira de cada dia sem o dinheiro que entrou
+    nesse dia, por isso não depende de quando nem de quanto se reforçou. -> (anual, total) ou (None, None)."""
+    v, i, d = serie_v.values, serie_i.values, serie_v.index
+    idx_, k0 = 1.0, None
+    for k in range(1, len(v)):
+        if v[k - 1] > 0:
+            if k0 is None:
+                k0 = k - 1
+            idx_ *= (v[k] - (i[k] - i[k - 1])) / v[k - 1]
+    if k0 is None:
+        return None, None
+    anos = (d[-1] - d[k0]).days / 365.25
+    if anos <= 0 or idx_ <= 0:
+        return None, idx_ - 1
+    return idx_ ** (1 / anos) - 1, idx_ - 1
 
 
 def _sim_notas_precos(tab):
@@ -19687,8 +19712,25 @@ def simular():
         if cod in (10, 12) or usa_n or float(PESOS.get("neg_min", 0.0) or 0.0) > 0:   # V272: também p/ o mínimo
             print(f"   a calcular a nota pelo negócio/preço de {len(cols)} títulos em {len(dias_c)} datas ...")
             met_sim = {}                                  # V276: subidas, tendência, nível de preço, saúde (cada data)
-            notas_neg = _sim_notas_painel_g(loc[cols + cols_h], tipos, dias_c, sec, niveis_p, hold, met_sim)[cols]
-            n_ac_ = met_acertar(met_sim, acoes + etfs, loc)   # V295/V297
+            loc_m, sub_ = loc, {}                         # V385: subidas etc. com as cotações da bolsa principal
+            try:
+                pp_ = _sim_pre_princ(acoes + etfs, tab_h)
+                for t_, pr_ in pp_["hist"].items():
+                    if t_ in loc.columns and (moeda_prevista(t_) or "EUR") == "EUR" and pr_ in pp_["eur"].columns:
+                        s_ = pp_["eur"][pr_].reindex(loc.index).ffill(limit=5)
+                        if s_.notna().sum() > loc[t_].notna().sum() * 0.8:
+                            sub_[t_] = s_
+                if sub_:
+                    loc_m = loc.copy()
+                    for t_, s_ in sub_.items():
+                        loc_m[t_] = s_
+                    print(f"   subidas, tendência e nível de preço de {len(sub_)} títulos com as cotações da bolsa "
+                          "principal (em €): " + ", ".join(sorted(sub_)[:8]) + (" ..." if len(sub_) > 8 else ""))
+            except Exception as e_:
+                print("   aviso: bolsa principal nas subidas:", e_)
+            notas_neg = _sim_notas_painel_g(loc_m[cols + cols_h], tipos, dias_c, sec, niveis_p, hold, met_sim,
+                                            princ=set(sub_))[cols]
+            n_ac_ = met_acertar(met_sim, acoes + etfs, loc_m)   # V295/V297
             _SIM_LOCAL["det_loc"] = loc
             _SIM_LOCAL["det_met"] = met_sim
             print(f"   critérios de cada data: nível de preço com o preço de cada data (fundamentos de hoje); Nota pelo "
@@ -19935,6 +19977,7 @@ def simular():
         unid, inv_t, sv, si, fluxos = _sim_correr(tab, pesos_ok, compras, fim, esp_df)
     investido, final = float(si.iloc[-1]), float(sv.iloc[-1])
     tir = _xirr(fluxos)
+    twr, _twr_tot = _sim_twr(sv, si)                    # V384
     queda = _sim_maior_queda(sv, si)
     b_final = b_tir = None
     sb = None
@@ -19942,7 +19985,7 @@ def simular():
         _, _, sb, _, fb = _sim_correr(tab, {bench: 1.0}, compras, fim)
         b_final, b_tir = float(sb.iloc[-1]), _xirr(fb)
     if _OTIM.get("on"):                                   # V327: otimização: só o resultado (não escreve na folha)
-        _OTIM["res"] = {"tir": tir, "final": final, "investido": investido, "b_tir": b_tir,
+        _OTIM["res"] = {"tir": tir, "twr": twr, "final": final, "investido": investido, "b_tir": b_tir,
                         "esp_pct": _SIM_LOCAL.get("esp_pct")}
         return
     notas = []
@@ -20007,7 +20050,7 @@ def simular():
     else:
         infl_fim = infl_acum = None
     final_real = final / (1 + infl_acum) if infl_acum is not None else None
-    vals = [investido, final, final - investido, (final / investido - 1) if investido else None, tir,
+    vals = [investido, final, final - investido, (final / investido - 1) if investido else None, tir, twr,
             final_real, (final - infl_fim) if infl_fim is not None else None, infl_acum, queda or 0,
             b_final if b_final is not None else (f"(sem {bench})" if bench else "–"), b_tir,
             f"{len(pesos_ok)} de {len(pesos)}" if not dinamico else
@@ -20065,10 +20108,10 @@ def simular():
             {"op": "escrever", "folha": FOLHA_SIM, "rng": f"U{SIM_LIN_SER}:Y{SIM_LIN_SER + SIM_MAX_SER - 1}",
              "valores": ser_w}]
     ex.ops(ops, guardar=True)
-    _sim_gravar(res={"v": 3, "resumo": resumo, "titulos": titulos,
+    _sim_gravar(res={"v": 4, "resumo": resumo, "titulos": titulos,
                      "serie": [[d_.strftime("%Y-%m-%d"), a, b, c, e] for d_, a, b, c, e in serie]})
     print(f"Investido € {investido:,.2f} -> valor final € {final:,.2f} ({(final / investido - 1):+.1%}); "
-          f"TIR {tir:+.2%}/ano" if tir is not None else f"Investido € {investido:,.2f} -> € {final:,.2f}")
+          f"TIR {tir:+.2%}/ano" + (f"; TWR {twr:+.2%}/ano" if twr is not None else "") if tir is not None else f"Investido € {investido:,.2f} -> € {final:,.2f}")
     if b_final is not None:
         print(f"Comparação {bench}: € {b_final:,.2f}" + (f" (TIR {b_tir:+.2%}/ano)" if b_tir is not None else ""))
 
