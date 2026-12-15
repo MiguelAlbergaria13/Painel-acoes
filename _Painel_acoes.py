@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V381", "15/12/2026"
+VERSAO, DATA_VERSAO = "V382", "15/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1996,6 +1996,7 @@ def marca_detido(d, det, qtd):
 FOLHA_CR, FOLHA_CP, FOLHA_CD, FOLHA_CC = "Cart-Res", "Cart-Pos", "Cart-Dados", "Cart-Calc"
 FICH_CART = os.path.join(PASTA_AUX, BASE + "_cart.json")
 FICH_LOTE_PCT = os.path.join(PASTA_AUX, BASE + "_lote_pct.py")   # V369: estudo temporário (apaga-se no fim)
+FICH_NIVEL_P = os.path.join(PASTA_AUX, BASE + "_nivel_preco.py")   # V382: estudo temporário do Nível de preço
 FICH_SETOR = os.path.join(PASTA_AUX, BASE + "_setores.json")     # V372: setor e indústria de cada ação (Yahoo)
 FICH_EST_CRIT = os.path.join(PASTA_AUX, BASE + "_estudo_criterios.py")   # V375: estudo temporário (apaga-se no fim)
 
@@ -11568,6 +11569,16 @@ def main():
                 print("Este estudo já foi feito (o ficheiro do estudo já foi apagado).")
         finally:
             _sim_cache_fim()
+    elif "://nivelp" in arg:                 # V382: folha Compra: simulações com vários mínimos do Nível de preço
+        try:
+            if os.path.exists(FICH_NIVEL_P):
+                with open(FICH_NIVEL_P, encoding="utf-8") as f_:
+                    exec(compile(f_.read(), FICH_NIVEL_P, "exec"), globals())
+                correr_nivel_preco()
+            else:
+                print("Este estudo já foi feito (o ficheiro do estudo já foi apagado).")
+        finally:
+            _sim_cache_fim()
     elif "://lotepct" in arg:                # V369: folha Compra: simulações com várias % em ações (temporário)
         try:
             if os.path.exists(FICH_LOTE_PCT):
@@ -12630,6 +12641,10 @@ def folha_compra(wb):
     botao(ws, "X10", "📤 ENVIAR PIES AÇÕES E ETFS (Trading212)", "painelacoes://pie", "8E5BB5", "4B1F6F", 11)
     ws.merge_cells("X10:AA10")
     # V376: botão «SIMULAR % AÇÕES» retirado a pedido
+    if os.path.exists(FICH_NIVEL_P):             # V382: botão temporário (sai quando o estudo acaba)
+        botao(ws, "X12", "▶ SIMULAR NÍVEL DE PREÇO 1,75→3,5 (início 2011, 2016, 2021, 2024)", f"{PROTOCOLO}://nivelp",
+              "C55A11", "843C0C", 10)
+        ws.merge_cells("X12:AA13")
     if os.path.exists(FICH_EST_CRIT):            # V375: botão temporário (sai quando o estudo acaba)
         botao(ws, "X15", "▶ ESTUDAR: QUE CRITÉRIOS EXCLUEM CADA TÍTULO", f"{PROTOCOLO}://estcrit", "2F5597", "1F3864", 10)
         ws.merge_cells("X15:AA16")
