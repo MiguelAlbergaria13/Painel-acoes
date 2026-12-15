@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V382", "15/12/2026"
+VERSAO, DATA_VERSAO = "V383", "15/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1997,6 +1997,8 @@ FOLHA_CR, FOLHA_CP, FOLHA_CD, FOLHA_CC = "Cart-Res", "Cart-Pos", "Cart-Dados", "
 FICH_CART = os.path.join(PASTA_AUX, BASE + "_cart.json")
 FICH_LOTE_PCT = os.path.join(PASTA_AUX, BASE + "_lote_pct.py")   # V369: estudo temporário (apaga-se no fim)
 FICH_NIVEL_P = os.path.join(PASTA_AUX, BASE + "_nivel_preco.py")   # V382: estudo temporário do Nível de preço
+FICH_DIAG = os.path.join(PASTA_AUX, BASE + "_diag_sim.py")   # V383: estudo temporário (V378/V380 ligados ou não)
+_SIM_TESTE = {}   # V383: só para o estudo: {"sem_s1": 1} desliga a regra V380; {"sem_princ": 1} volta ao antes da V378
 FICH_SETOR = os.path.join(PASTA_AUX, BASE + "_setores.json")     # V372: setor e indústria de cada ação (Yahoo)
 FICH_EST_CRIT = os.path.join(PASTA_AUX, BASE + "_estudo_criterios.py")   # V375: estudo temporário (apaga-se no fim)
 
@@ -11569,6 +11571,17 @@ def main():
                 print("Este estudo já foi feito (o ficheiro do estudo já foi apagado).")
         finally:
             _sim_cache_fim()
+    elif "://diagsim" in arg:                # V383: folha Compra: o efeito das correções V378 e V380 na TIR
+        try:
+            if os.path.exists(FICH_DIAG):
+                with open(FICH_DIAG, encoding="utf-8") as f_:
+                    exec(compile(f_.read(), FICH_DIAG, "exec"), globals())
+                correr_diag()
+            else:
+                print("Este estudo já foi feito (o ficheiro do estudo já foi apagado).")
+        finally:
+            _SIM_TESTE.clear()
+            _sim_cache_fim()
     elif "://nivelp" in arg:                 # V382: folha Compra: simulações com vários mínimos do Nível de preço
         try:
             if os.path.exists(FICH_NIVEL_P):
@@ -12641,7 +12654,11 @@ def folha_compra(wb):
     botao(ws, "X10", "📤 ENVIAR PIES AÇÕES E ETFS (Trading212)", "painelacoes://pie", "8E5BB5", "4B1F6F", 11)
     ws.merge_cells("X10:AA10")
     # V376: botão «SIMULAR % AÇÕES» retirado a pedido
-    if os.path.exists(FICH_NIVEL_P):             # V382: botão temporário (sai quando o estudo acaba)
+    if os.path.exists(FICH_DIAG):                # V383: botão temporário (sai quando o estudo acaba)
+        botao(ws, "X12", "▶ VERIFICAR: EFEITO DAS CORREÇÕES V378 E V380 NA TIR", f"{PROTOCOLO}://diagsim",
+              "C55A11", "843C0C", 10)
+        ws.merge_cells("X12:AA13")
+    elif os.path.exists(FICH_NIVEL_P):             # V382: botão temporário (sai quando o estudo acaba)
         botao(ws, "X12", "▶ SIMULAR NÍVEL DE PREÇO 1,75→3,5 (início 2011, 2016, 2021, 2024)", f"{PROTOCOLO}://nivelp",
               "C55A11", "843C0C", 10)
         ws.merge_cells("X12:AA13")
@@ -19720,6 +19737,10 @@ def simular():
                         v_ = (gd.get(dia) or {}).get(t)
                         if isinstance(v_, (int, float)):
                             rent_.at[dia, t] = float(v_)
+                if _SIM_TESTE.get("sem_princ"):            # V383 (estudo): como antes da V378, estes não tinham nota
+                    for t in _sim_pre_princ(lst_, tab_h)["hist"]:
+                        if t in rent_.columns:
+                            rent_[t] = float("nan")
             ims_ = {campo: SIM_MET.index(campo) for campo in SIM_MET}
             if "met_sim" not in locals():                  # V380: sem as métricas de cada data
                 met_sim = {}
@@ -19738,7 +19759,7 @@ def simular():
                     mot_ = None if ok_ else "r0"              # V375: o 1.º critério que falha (estudo dos excluídos)
                     c1_ = PAR_CAMPO_E.get("m1", "val1") if tp_ == "e" else "val1"   # V380: como no painel (V361):
                     v1_ = m_[ims_[c1_]] if c1_ in ims_ and len(m_) > ims_[c1_] else None   # sem subida a 1 ano
-                    if ok_ and met_sim and not (isinstance(v1_, (int, float)) and v1_ == v1_):   # (nem a 6 meses) não compra
+                    if ok_ and met_sim and not _SIM_TESTE.get("sem_s1") and not (isinstance(v1_, (int, float)) and v1_ == v1_):   # (nem a 6 meses) não compra
                         ok_ = False
                         mot_ = "s1"
                     for k_, campo, _, _ in PAR_LINHAS:
