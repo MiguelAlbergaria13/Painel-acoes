@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V385", "15/12/2026"
+VERSAO, DATA_VERSAO = "V386", "15/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -14201,6 +14201,19 @@ def _sim_formatar_resumo(ws):
         ws[f"E{i}"].alignment = Alignment(horizontal="right")
         ws[f"F{i}"].number_format = f
         ws[f"F{i}"].font = Font(bold=True, size=12 if i < SIM_R0 + 6 else 10)
+    try:                                                  # V386: o que é cada uma (comentários)
+        from openpyxl.comments import Comment as _Com
+        c_tir = _Com("TIR: o rendimento anual EXATO desta simulação. É a taxa que, aplicada a cada reforço desde a data "
+                     "em que foi feito, dá exatamente o valor final. Conta quando e quanto se investiu: é o ganho efetivo "
+                     "do dinheiro posto.", "Painel")
+        c_twr = _Com("TWR: o rendimento anual da carteira sem o efeito dos reforços (encadeia a variação de cada dia, "
+                     "tirando o dinheiro que entrou). NÃO corresponde ao ganho desta simulação: é o que rendeu 1 € posto "
+                     "no 1.º dia. Serve para comparar a estratégia com ETFs e fundos (que publicam a TWR).", "Painel")
+        for c_, k_ in ((c_tir, 4), (c_twr, 5)):
+            c_.width, c_.height = 320, 120
+            ws[f"E{SIM_R0 + k_}"].comment = c_
+    except Exception:
+        pass
     fim_ = SIM_R0 + len(SIM_RESUMO) - 1
     ws[f"F{fim_}"].alignment = Alignment(wrap_text=True, vertical="top")
     ws.merge_cells(f"F{fim_}:L{fim_ + 5}")
