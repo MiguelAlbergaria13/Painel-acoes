@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V387", "15/12/2026"
+VERSAO, DATA_VERSAO = "V391", "15/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -15405,10 +15405,11 @@ FICH_CRT = os.path.join(PASTA_AUX, BASE + "_comp_rent.json")
 CRT_N = 20                         # títulos
 CRT_L1 = 12                        # 1.ª linha dos títulos (cabeçalho na 11)
 CRT_PTS = 400                      # pontos por curva (no máximo)
+CRT_FPTS = 100                     # V390/V391: pontos da curva ajustada (do princípio ao fim), no máximo
 CRT_CN = 39                        # coluna AM: lista de nomes (para as listas de escolha)
 CRT_C0 = 40                        # coluna AN: dados dos gráficos (escondidos)
 CRT_D0 = 4                         # 1.ª linha dos dados (a 3 tem os nomes das séries)
-CRT_PADRAO = {"anos": 5.0, "passo": 5, "tmin": 12, "pontos": 4, "meia": 3.0}   # V170: meia-vida 3 anos
+CRT_PADRAO = {"anos": 5.0, "passo": 5, "tmin": 12, "pontos": 4, "meia": 3.0, "fpts": 40}   # V170: meia-vida 3 anos
 CRT_COLS = ("Rent. anual simples (do início)", "Rent. anual ponderada (meia-vida)", "Ponderada − referência",
             "Volatilidade anual", "Ponderada ÷ volatilidade", "% do tempo acima da referência", "Ordem")
 CRT_LBL = 37                       # 1.ª linha dos gráficos de cada título
@@ -15472,8 +15473,9 @@ def folha_comp_rent(wb):
                 "data, de há «extensão» anos até hoje (as contas só até hoje menos o «tempo mínimo»: a barra vermelha), de «periodicidade» em «periodicidade» dias de "
                 "bolsa, a curva mostra a rentabilidade anual média de comprar nessa data e manter até hoje (em euros, com "
                 "dividendos). Perto de hoje a anualização multiplica o ruído (1 mês com +5% = +80%/ano), por isso o tempo "
-                "mínimo deve ser ≥ 6 meses (12 por omissão). A curva ajustada liga 3 ou 4 pontos (a média da curva em cada "
-                "terço / quarto do período). A média ponderada usa as rentabilidades mensais, cada mês com metade do peso "
+                "mínimo deve ser ≥ 6 meses (12 por omissão). A curva ajustada vai do princípio ao fim: é a média "
+                "móvel da curva (janela = período ÷ o número indicado; 3 = muito suave, 12 = segue mais as oscilações; "
+                "depois da barra vale pouco). A média ponderada usa as rentabilidades mensais, cada mês com metade do peso "
                 "do mês «meia-vida» anos mais recente (3 anos por omissão: análise de 5 anos 1,5 a 2; de 10-15 anos 3; de 20 ou mais 4 a 5): mais peso ao passado recente. «Ponderada − "
                 "referência»: pontos por ano acima / abaixo do título de referência (mesmo cálculo). «Ponderada ÷ "
                 "volatilidade»: rentabilidade por unidade de risco. «% do tempo acima»: em quantas datas da curva comprar o "
@@ -15491,9 +15493,10 @@ def folha_comp_rent(wb):
     ref_nome = p.get("ref") or next((n_ for n_, t_ in nomes if t_ == "SXR8.DE"), None) \
         or next((n_ for n_, t_ in nomes if "S&P 500" in n_), None)
     entradas = (("Extensão da análise (anos)", p["anos"], "0.00"), ("Periodicidade (dias de bolsa entre pontos)", p["passo"], "0"),
-                ("Tempo mínimo até hoje (meses; ≥ 6)", p["tmin"], "0"), ("Pontos da curva ajustada (3 ou 4)", p["pontos"], "0"),
+                ("Tempo mínimo até hoje (meses; ≥ 6)", p["tmin"], "0"), ("Curva ajustada: 3 = muito suave … 12 = segue mais", p["pontos"], "0"),
                 ("Meia-vida da média ponderada (anos; 3 por omissão)", p["meia"] or 3.0, "0.00"),
-                ("Referência (para comparar)", ref_nome, "@"))
+                ("Referência (para comparar)", ref_nome, "@"),
+                ("Pontos desenhados da curva ajustada (10 a 100)", p.get("fpts") or 40, "0"))   # V391
     for i, (rot, v_, fm) in enumerate(entradas):
         r = 4 + i
         ws.cell(r, 2, rot).font = Font(bold=True, size=9)
@@ -15647,9 +15650,10 @@ def folha_comp_rent(wb):
                     title_from_data=True)
         linha(sr, "A6A6A6", 15000, "dash")
         ch.series.append(sr)
-        sr = Series(Reference(ws, min_col=_crt_col(j, "fy"), min_row=CRT_D0, max_row=CRT_D0 + 3),
-                    Reference(ws, min_col=_crt_col(j, "fx"), min_row=CRT_D0, max_row=CRT_D0 + 3), title="Curva ajustada")
-        linha(sr, "ED7D31", 28000, None, True, "circle")
+        sr = Series(Reference(ws, min_col=_crt_col(j, "fy"), min_row=CRT_D0, max_row=CRT_D0 + CRT_FPTS - 1),
+                    Reference(ws, min_col=_crt_col(j, "fx"), min_row=CRT_D0, max_row=CRT_D0 + CRT_FPTS - 1),
+                    title="Curva ajustada")
+        linha(sr, "ED7D31", 28000, None, True, "circle" if (p.get("fpts") or 40) <= 20 else None)   # V391
         ch.series.append(sr)
         sr = Series(Reference(ws, min_col=_crt_col(j, "my"), min_row=CRT_D0, max_row=CRT_D0 + 1),
                     Reference(ws, min_col=_crt_col(j, "mx"), min_row=CRT_D0, max_row=CRT_D0 + 1), title="Média ponderada")
@@ -15673,7 +15677,7 @@ def calcular_comp_rent():
     ex = Excel(FICHEIRO)
     ultima = get_column_letter(len(COLS))
     rr = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for idx in (1, 2)]
-                + [{"op": "ler", "folha": FOLHA_CRT, "rng": "D4:D9"},
+                + [{"op": "ler", "folha": FOLHA_CRT, "rng": "D4:D10"},
                    {"op": "ler", "folha": FOLHA_CRT, "rng": f"C{CRT_L1}:C{CRT_L1 + CRT_N - 1}"}])
     por_nome, por_t = {}, {}
     for i, tab in zip((1, 2), rr[:2]):
@@ -15686,9 +15690,10 @@ def calcular_comp_rent():
     p = {"anos": _num_ou(v[0], CRT_PADRAO["anos"]) or CRT_PADRAO["anos"],
          "passo": int(max(1, _num_ou(v[1], CRT_PADRAO["passo"]) or CRT_PADRAO["passo"])),
          "tmin": max(1.0, _num_ou(v[2], CRT_PADRAO["tmin"]) or CRT_PADRAO["tmin"]),
-         "pontos": 3 if (_num_ou(v[3], 4) or 4) <= 3 else 4,
+         "pontos": int(min(12, max(3, round(_num_ou(v[3], 4) or 4)))),   # V390: 3 a 12
          "meia": _num_ou(v[4]) if _num_ou(v[4]) and _num_ou(v[4]) > 0 else None,
-         "ref": txt(v[5]).strip() or None}
+         "ref": txt(v[5]).strip() or None,
+         "fpts": int(min(CRT_FPTS, max(10, round(_num_ou(v[6] if len(v) > 6 else None, 40) or 40))))}   # V391
     titulos = [txt(lin[0]).strip() or None for lin in rr[3]]
     esc = []                                           # (posição, nome, d)
     for i, n_ in enumerate(titulos):
@@ -15735,11 +15740,11 @@ def calcular_comp_rent():
     inicio = pd.Timestamp(fim) - pd.Timedelta(days=int(p["anos"] * 365.25))
     corte = pd.Timestamp(fim) - pd.DateOffset(months=int(round(p["tmin"])))
     dias = pd.DatetimeIndex(sorted(set().union(*[set(s.index) for s in P.values()])))
-    dias = dias[(dias >= inicio) & (dias <= pd.Timestamp(fim) - pd.Timedelta(days=21))]   # V367: até quase hoje
+    dias = dias[(dias >= inicio) & (dias <= pd.Timestamp(fim) - pd.Timedelta(days=7))]    # V367/V388: até 1 semana antes de hoje
     passo = p["passo"]
     while len(dias) / passo > CRT_PTS:
         passo += 1
-    grelha = list(dias[::passo])
+    grelha = list(dias[::-1][::passo])[::-1]           # V389: a grelha acaba no último dia (não até 1 passo antes)
     if not grelha or grelha[0] > corte:
         print("   período curto demais (extensão menor do que o tempo mínimo).")
         sys.exit(1)
@@ -15800,10 +15805,15 @@ def calcular_comp_rent():
         curvas[j] = c
         simples, pond, vol = medidas(P[t])
         val = [(g_, y_) for g_, y_, k_ in zip(grelha, c, conta) if y_ is not None and k_]
+        val_t = [(g_, y_) for g_, y_ in zip(grelha, c) if y_ is not None]   # V390: do princípio ao fim
+        if len(val_t) > 2:
+            n_v = len(val_t)
+            w_ = max(3, int(round(n_v / p["pontos"])))     # média móvel centrada (nas pontas, a meia janela)
+            ys_ = pd.Series([y_ for _, y_ in val_t]).rolling(w_, center=True, min_periods=max(1, w_ // 3)).mean()
+            ks_ = np.unique(np.linspace(0, n_v - 1, min(p["fpts"], n_v)).round().astype(int))
+            aux[j]["f"] = [(val_t[k][0].strftime("%Y-%m-%d"), round(float(ys_.iloc[k]), 5)) for k in ks_
+                           if pd.notna(ys_.iloc[k])]
         if val:
-            partes = np.array_split(np.arange(len(val)), p["pontos"])
-            aux[j]["f"] = [((val[pt[0]][0] + (val[pt[-1]][0] - val[pt[0]][0]) / 2).strftime("%Y-%m-%d"),
-                            round(float(np.mean([val[k][1] for k in pt])), 5)) for pt in partes if len(pt)]
             aux[j]["m"] = [(val[0][0].strftime("%Y-%m-%d"), round(pond, 5) if pond is not None else None),
                            (val[-1][0].strftime("%Y-%m-%d"), round(pond, 5) if pond is not None else None)]
         dif = pond - m_ref[1] if pond is not None and m_ref[1] is not None else None
@@ -15847,14 +15857,17 @@ def calcular_comp_rent():
     gr += [[None]] * (CRT_PTS + 1 - len(gr))
     ops.append({"op": "escrever", "folha": FOLHA_CRT, "rng": f"{C(_crt_col(0, 'r'))}{CRT_D0 - 1}:{C(_crt_col(0, 'r'))}{CRT_D0 + CRT_PTS - 1}",
                 "valores": gr})
-    blocof = [[None] * (4 * CRT_N) for _ in range(4)]
+    blocof = [[None] * (2 * CRT_N) for _ in range(CRT_FPTS)]        # V390: curva ajustada com até 40 pontos
+    blocom = [[None] * (2 * CRT_N) for _ in range(4)]
     for j in range(CRT_N):
-        for i, (x_, y_) in enumerate((aux[j].get("f") or [])[:4]):
+        for i, (x_, y_) in enumerate((aux[j].get("f") or [])[:CRT_FPTS]):
             blocof[i][2 * j], blocof[i][2 * j + 1] = dt_.strptime(x_, "%Y-%m-%d"), y_
         for i, (x_, y_) in enumerate((aux[j].get("m") or [])[:2]):
-            blocof[i][2 * CRT_N + 2 * j], blocof[i][2 * CRT_N + 2 * j + 1] = dt_.strptime(x_, "%Y-%m-%d"), y_
-    ops.append({"op": "escrever", "folha": FOLHA_CRT, "rng": f"{C(_crt_col(0, 'fx'))}{CRT_D0}:{C(_crt_col(CRT_N - 1, 'my'))}{CRT_D0 + 3}",
+            blocom[i][2 * j], blocom[i][2 * j + 1] = dt_.strptime(x_, "%Y-%m-%d"), y_
+    ops.append({"op": "escrever", "folha": FOLHA_CRT, "rng": f"{C(_crt_col(0, 'fx'))}{CRT_D0}:{C(_crt_col(CRT_N - 1, 'fy'))}{CRT_D0 + CRT_FPTS - 1}",
                 "valores": blocof})
+    ops.append({"op": "escrever", "folha": FOLHA_CRT, "rng": f"{C(_crt_col(0, 'mx'))}{CRT_D0}:{C(_crt_col(CRT_N - 1, 'my'))}{CRT_D0 + 3}",
+                "valores": blocom})
     bl_ = [[dt_.strptime(barra["x"], "%Y-%m-%d"), barra["y"][i_]] + [barra["yj"][j][i_] for j in range(CRT_N)]
            for i_ in range(2)]                                                               # V367: barra
     ops.append({"op": "escrever", "folha": FOLHA_CRT,
