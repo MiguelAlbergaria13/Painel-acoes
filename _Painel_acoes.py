@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V377", "14/12/2026"
+VERSAO, DATA_VERSAO = "V378", "15/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -16942,6 +16942,43 @@ def _sim_chave(*partes):
     return hashlib.sha1(json.dumps(partes, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def _sim_pre_princ(lst, tab_h):
+    """V378: como no painel, a nota pelos ganhos de um título cotado fora da bolsa principal (ex.: MSF.DE, NVD.DE,
+    APC.DE) usa as cotações da bolsa principal (MSFT, NVDA, AAPL), em euros. As da Xetra destes títulos têm dias parados
+    e saltos, e ficavam «cotações suspeitas: sem nota» em quase todas as datas (nunca entravam na simulação)."""
+    import pandas as pd
+    hist, falta, moedas = {}, [], {}
+    for d in lst or []:
+        t = txt(d.get("ticker")).upper()
+        m_ = re.search(r"principal: .* (\S+)$", txt(d.get("bolsa")))
+        if t and m_ and m_.group(1).upper() != t:
+            pr = m_.group(1).upper()
+            hist[t] = pr
+            if pr not in tab_h.columns:
+                falta.append(pr)
+                moedas[pr] = moeda_prevista(pr) or "USD"
+    if not hist:
+        return {"hist": {}, "eur": tab_h}
+    memo = _SIM_LOCAL.setdefault("pre_princ", {})
+    ch_ = (id(tab_h), tuple(sorted(set(falta))))
+    if ch_ not in memo:
+        eur = tab_h
+        if falta:
+            try:
+                ex_, _ = _sim_cotacoes_eur(sorted(set(falta)), moedas, tab_h.index[0].to_pydatetime(),
+                                           tab_h.index[-1].to_pydatetime())
+                ex_ = ex_.reindex(tab_h.index).ffill(limit=5)
+                eur = pd.concat([tab_h, ex_[[c for c in ex_.columns if c not in tab_h.columns]]], axis=1)
+            except Exception as e:
+                print("   aviso: cotações das bolsas principais não descarregadas:", e)
+        memo.clear()
+        memo[ch_] = eur
+        print(f"   nota pelos ganhos de {len(hist)} títulos com as cotações da bolsa principal (ex.: "
+              + ", ".join(f"{a}→{b}" for a, b in list(hist.items())[:4]) + ")")
+    eur = memo[ch_]
+    return {"hist": {t: pr for t, pr in hist.items() if pr in eur.columns and eur[pr].dropna().size > 60}, "eur": eur}
+
+
 def g_notas_datas(grupo, todos_nm, etf_, dias, pre=None, campo="g_n5"):
     """V206: nota pelos ganhos (0-5) de cada título do grupo em cada data passada (só com as cotações até essa data; o
     preço pela distância à tendência, como na «Data de cálculo»), com os parâmetros da folha. {dia: {ticker: nota}}.
@@ -16958,7 +16995,7 @@ def g_notas_datas(grupo, todos_nm, etf_, dias, pre=None, campo="g_n5"):
     # V377: um título calculado quando ainda não havia cotações ficava guardado «sem nota» em todas as datas (ex.:
     # MSF.DE, NVD.DE: só a última data entrava na simulação). Os que estão sem nota em mais de metade das datas pedidas
     # voltam a calcular-se UMA vez (ficam marcados em "_rev377").
-    rev_ = C.setdefault("_rev377", [])
+    rev_ = C.setdefault("_rev378", [])   # V378: outra vez, já com as cotações da bolsa principal
     ks_ = [pd.Timestamp(d_).date().isoformat() for d_ in dias if pd.Timestamp(d_) < hoje]
     reconf = set()
     if ks_:
@@ -19028,7 +19065,7 @@ def otimizar():
             continue
         print(f"   a calcular a rentabilidade ajustada (ganhos) de {len(lst_)} {'ETFs' if etf_ else 'ações'} em "
               f"{len(dias_c)} datas ...")
-        gd = g_notas_datas(lst_, todos_nm, etf_, dias_c, pre={"hist": {}, "eur": tab_h}, campo="g_ajust")
+        gd = g_notas_datas(lst_, todos_nm, etf_, dias_c, pre=_sim_pre_princ(lst_, tab_h), campo="g_ajust")
         for dia in dias_c:
             for t, v_ in (gd.get(dia) or {}).items():
                 if t in gaj.columns and isinstance(v_, (int, float)):
@@ -19636,7 +19673,7 @@ def simular():
                 continue
             print(f"   a calcular a nota pelos ganhos de {len(lst_)} {'ETFs' if etf_ else 'ações'} em {len(grelha)} datas "
                   "(só com as cotações de cada data) ...")
-            gd = g_notas_datas(lst_, todos_nm, etf_, grelha, pre={"hist": {}, "eur": tab_h})   # V209: as mesmas cotações
+            gd = g_notas_datas(lst_, todos_nm, etf_, grelha, pre=_sim_pre_princ(lst_, tab_h))   # V209: as mesmas cotações
             for dia in dias_c:
                 ant_ = [x for x in grelha if x <= dia and x in gd]
                 if ant_:
@@ -19660,7 +19697,7 @@ def simular():
                     continue
                 print(f"   a calcular a Rentabilidade de {len(meus)} {'ETFs' if etf_ else 'ações'} em {len(dias_c)} datas "
                       "(só com as cotações de cada data) ...")
-                gd = g_notas_datas(lst_, todos_nm, etf_, list(dias_c), pre={"hist": {}, "eur": tab_h}, campo="g_nota")
+                gd = g_notas_datas(lst_, todos_nm, etf_, list(dias_c), pre=_sim_pre_princ(lst_, tab_h), campo="g_nota")
                 for dia in dias_c:
                     for t in meus:
                         v_ = (gd.get(dia) or {}).get(t)
