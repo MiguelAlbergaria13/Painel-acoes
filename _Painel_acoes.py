@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V394", "16/12/2026"
+VERSAO, DATA_VERSAO = "V396", "16/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -15639,7 +15639,7 @@ def folha_comp_rent(wb):
     c_.font, c_.alignment = Font(bold=True), Alignment(horizontal="center")
     ws["F7"] = g.get("gerado") or "Ainda não calculado."
     ws["F7"].font = Font(size=9, color="7030A0")
-    cab = ["N.º", "Título (escolhe na lista)", "Ticker"] + list(CRT_COLS)
+    cab = ["N.º", "Título (escolhe na lista)", "Ticker"] + list(CRT_COLS) + ["Classificação = 2×F×J÷(1+H)"]   # V395
     for j, h_ in enumerate(cab, 2):
         c = ws.cell(CRT_L1 - 1, j, h_)
         c.font, c.fill = Font(bold=True, color="FFFFFF", size=9), PatternFill("solid", fgColor="1F4E79")
@@ -15660,12 +15660,18 @@ def folha_comp_rent(wb):
         for j, fm in enumerate(("0.0%", "0.0%", "+0.0%;-0.0%;0.0%", "0.0%", "0.00", "0%", "0")):
             c = ws.cell(r, 5 + j, lin[j] if j < len(lin) else None)
             c.number_format, c.border, c.alignment = fm, borda, Alignment(horizontal="center")
+        c = ws.cell(r, 12, f'=IF(OR(F{r}="",H{r}="",J{r}=""),"",2*F{r}*J{r}/(1+H{r}))')   # V395: classificação
+        c.number_format, c.border = "+0.0%;-0.0%;0.0%", borda
+        c.alignment, c.font = Alignment(horizontal="center"), Font(bold=True)
     from openpyxl.formatting.rule import ColorScaleRule
-    for col in ("F", "G", "I"):
+    for col in ("F", "G", "I", "L"):                                 # V395: + L
         ws.conditional_formatting.add(f"{col}{CRT_L1}:{col}{CRT_L1 + CRT_N - 1}", ColorScaleRule(
             start_type="min", start_color="F8696B", mid_type="percentile", mid_value=50, mid_color="FFEB84",
             end_type="max", end_color="63BE7B"))
-    for col, w in zip("ABCDEFGHIJK", (2, 5, 34, 11, 12, 12, 12, 11, 11, 11, 8)):
+    ws.conditional_formatting.add(f"K{CRT_L1}:K{CRT_L1 + CRT_N - 1}", ColorScaleRule(   # V396: 1.º = verde
+        start_type="min", start_color="63BE7B", mid_type="percentile", mid_value=50, mid_color="FFEB84",
+        end_type="max", end_color="F8696B"))
+    for col, w in zip("ABCDEFGHIJKL", (2, 5, 34, 11, 12, 12, 12, 11, 11, 11, 8, 13)):
         ws.column_dimensions[col].width = w
     # dados (escondidos)
     for c_ in range(CRT_C0, _crt_col(CRT_N - 1, "bj") + 1):     # V367: + barra
@@ -15957,8 +15963,10 @@ def calcular_comp_rent():
         desde = f" (só desde {val[0][0]:%m/%Y})" if val and val[0][0] > grelha[0] + pd.Timedelta(days=40) else ""
         rot[j] = (f"{j + 1}. {n_}{desde}: simples {simples:+.1%} · ponderada {pond:+.1%}"
                   if simples is not None and pond is not None else f"{j + 1}. {n_}{desde}").replace("+-", "−")
-    ordem = sorted([j for j in range(CRT_N) if res[j][2] is not None or res[j][1] is not None],
-                   key=lambda j: -(res[j][2] if res[j][2] is not None else res[j][1]))
+    def clas_(j):                                      # V396: a ordem pela classificação 2×F×J÷(1+H) (coluna L)
+        pd_, vo_, ac_ = res[j][1], res[j][3], res[j][5]
+        return 2 * pd_ * ac_ / (1 + vo_) if None not in (pd_, vo_, ac_) else None
+    ordem = sorted([j for j in range(CRT_N) if clas_(j) is not None], key=lambda j: -clas_(j))
     for k, j in enumerate(ordem, 1):
         res[j][6] = k
     linhas = []
