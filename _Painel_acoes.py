@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V396", "16/12/2026"
+VERSAO, DATA_VERSAO = "V397", "16/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -4317,6 +4317,53 @@ def valor_justo(tk, h, preco, info):
     return None, None
 
 
+VERIF_2A = []          # V397: o que a verificação de 2.ª ordem corrigiu ou descartou nesta atualização
+
+
+def _verificar_2a(d, info, preco, etf, ticker):
+    """V397: verificação de 2.ª ordem dos dados de avaliação de uma ação, antes de entrarem nas notas e nos critérios.
+    1) Unidades: o lucro por ação do Yahoo noutra unidade que o preço (ex.: TSFA.F, ADR em Frankfurt, com o lucro de
+       cada ação de Taiwan): u = (preço ÷ P/E) ÷ lucro por ação; se u ≠ 1, corrige o número de Graham e o P/E futuro.
+    2) Limites: valor justo fora de 1/6 a 6× o preço, preço-alvo fora de 0,4 a 2,5× o preço, P/E futuro mais de 3× o
+       atual ou dividend yield acima de 20% são incoerentes: saem (não contam) e fica a nota."""
+    if etf or not preco:
+        return
+    P = float(preco)
+    av = []
+    px_i = _num(info.get("currentPrice")) or _num(info.get("regularMarketPrice"))
+    pe, eps = _num(info.get("trailingPE")), _num(info.get("trailingEps"))
+    u = (px_i / pe / eps) if (px_i and pe and pe > 0 and eps and eps > 0) else None
+    errado = u is not None and not (0.77 < u < 1.3)
+    if errado and "Graham" in txt(d.get("notas")) and d.get("justo"):
+        d["justo"] = d["justo"] * u
+        d["justo_pct"] = d["justo"] / P - 1
+        av.append(f"valor justo corrigido (lucro por ação noutra unidade: × {u:.3g})")
+    fe = _num(info.get("forwardEps"))
+    if errado and fe and fe > 0 and px_i:
+        pf = px_i / (fe * u)
+        d["pe_fwd"] = pf if 0 < pf < 500 else None
+        av.append("P/E futuro corrigido (mesma unidade)")
+    j = d.get("justo")
+    if j and not (P / 6 < j < P * 6):
+        av.append(f"valor justo descartado ({j / P:.0%} do preço: dados incoerentes)")
+        for k in ("justo", "justo_pct", "pe_hab"):
+            d[k] = None
+    a = d.get("alvo") if isinstance(d.get("alvo"), (int, float)) else None
+    if a and not (0.4 * P < a < 2.5 * P):
+        av.append(f"preço-alvo descartado ({a / P - 1:+.0%}: dados incoerentes)")
+        for k in ("alvo", "pot", "nanal", "rec", "rec_media"):
+            d[k] = None
+    if d.get("pe") and d.get("pe_fwd") and d["pe_fwd"] > 3 * d["pe"]:
+        av.append(f"P/E futuro descartado ({d['pe_fwd']:.0f} contra {d['pe']:.0f} atual)")
+        d["pe_fwd"] = None
+    if isinstance(d.get("div_yield"), (int, float)) and d["div_yield"] > 0.2:
+        av.append(f"dividendo descartado (yield {d['div_yield']:.0%})")
+        d["div_yield"] = d["div"] = None
+    if av:
+        d["notas"] = (txt(d.get("notas")) + "; " if d.get("notas") else "") + "verificação: " + "; ".join(av)
+        VERIF_2A.append(f"{ticker}: " + "; ".join(av))
+
+
 def alvo_em(tk, data):
     """Preço-alvo médio dos analistas numa data passada, a partir do histórico de alterações do Yahoo
     (upgrades_downgrades): para cada corretora, o último preço-alvo dado nos 12 meses antes da data. (alvo, nº)."""
@@ -4522,6 +4569,33 @@ def guardar_modo(m):
         pass
 
 
+_SUFIXOS_NOME = {"inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc", "ag", "sa",
+                 "se", "nv", "n", "v", "spa", "s", "a", "ab", "publ", "asa", "oyj", "group", "holdings", "holding",
+                 "the", "class", "cl", "adr", "ads", "de", "and", "&", "gmbh", "kgaa", "bv", "as", "tbk", "pt"}
+
+
+def _nome_tokens(n):
+    """V397: palavras que identificam a empresa (sem «Inc», «Corp», «plc», «Class A»…)."""
+    t = re.sub(r"[^a-z0-9 ]", " ", txt(n).lower().replace("&", " "))
+    return [w for w in t.split() if w not in _SUFIXOS_NOME and len(w) > 1]
+
+
+def mesmo_nome(a, b):
+    """V397: duas listagens são da mesma empresa se a 1.ª palavra do nome for igual ou se partilharem metade das
+    palavras (Netflix ≠ Micron, mesmo com preços parecidos)."""
+    ta, tb = _nome_tokens(a), _nome_tokens(b)
+    if not ta or not tb:
+        return False
+    genericas = {"bank", "banco", "banca", "banque", "american", "first", "general", "china", "international",
+                 "united", "national", "new", "global", "royal", "deutsche", "credit", "société", "societe", "at"}
+    if ta[0] not in genericas and (ta[0] == tb[0] or ta[0].startswith(tb[0]) or tb[0].startswith(ta[0])):
+        return True
+    sa, sb = set(ta) - genericas, set(tb) - genericas      # as palavras genéricas não contam
+    if not sa or not sb:                                   # só palavras genéricas («Deutsche Bank»): todas iguais
+        return set(ta) - {"of"} == set(tb) - {"of"}
+    return len(sa & sb) / min(len(sa), len(sb)) >= 0.5
+
+
 def fonte_analistas(yf, nome, ticker, preco, moeda):
     """Listagem principal (com analistas) da mesma ação, procurada pelo nome e confirmada pelo preço (±5%, ou um
     múltiplo nos ADR). Guardada em FICH_EUR ("principal"), revista de DIAS_REVER_EUR em DIAS_REVER_EUR dias."""
@@ -4530,9 +4604,10 @@ def fonte_analistas(yf, nome, ticker, preco, moeda):
             cache = json.load(f)
     except Exception:
         cache = {}
-    cp = cache.setdefault("principal", {})
+    cp = cache.setdefault("principal2", {})             # V397: «principal2» = com o nome confirmado (revê tudo 1 vez)
     v = cp.get(ticker)
-    if v and (datetime.now() - datetime.strptime(v.get("data", "01/01/2000"), "%d/%m/%Y")).days <= DIAS_REVER_EUR:
+    if v and (datetime.now() - datetime.strptime(v.get("data", "01/01/2000"), "%d/%m/%Y")).days <= \
+            (DIAS_REVER_EUR if v.get("alt") else 3):      # V397: sem resultado, tenta outra vez ao fim de 3 dias
         return v.get("alt")
     escolha = None
     try:
@@ -4545,6 +4620,8 @@ def fonte_analistas(yf, nome, ticker, preco, moeda):
             p = _num(inf.get("regularMarketPrice") or inf.get("currentPrice"))
             if not (p and inf.get("targetMeanPrice") and ref):
                 continue
+            if not mesmo_nome(nome, inf.get("longName") or inf.get("shortName")):
+                continue                              # V397: outra empresa com um preço parecido (Netflix -> Micron)
             m = inf.get("currency")
             r = p * (taxas_eur({m}).get(m, (None, None))[1] or 0) / ref
             if r and min(abs(r / k - 1) for k in RATIOS_ADR) < 0.05:
@@ -6600,6 +6677,10 @@ def dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, eur, tx_orig):
         mx = d.get(f"max{i}")
         d[f"dist{i}"] = (float(preco) / mx - 1) if (preco and mx) else None
     try:
+        _verificar_2a(d, info, preco, etf, ticker_orig)   # V397: verificação de 2.ª ordem (antes das notas)
+    except Exception as e_:
+        registo(f"verificação 2.ª ordem {ticker_orig}: {e_}")
+    try:
         d.update(ordens(h, float(preco) if preco else None, None))
         niveis(d, float(preco) if preco else None)
         if d.get("mm200") and preco:
@@ -7752,6 +7833,12 @@ def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
         print(f"\nSem dados no Yahoo ({len(falhas)}): {', '.join(falhas)} — confirma estes códigos nas listas do script.")
     valores_eur(linhas)
     acoes, etfs = linhas[:len(lista_a)], linhas[len(lista_a):]
+    if VERIF_2A:                                       # V397: o que a verificação de 2.ª ordem apanhou
+        print(f"Verificação de 2.ª ordem: {len(VERIF_2A)} título(s) com dados incoerentes corrigidos ou descartados "
+              "(nota na coluna Notas):")
+        for l_ in VERIF_2A:
+            print("   " + l_)
+            registo("verificação 2.ª ordem: " + l_)
     return acoes, etfs   # a ordem é aplicada em construir() conforme o "Ordenar por" de cada folha
 
 
