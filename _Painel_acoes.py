@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V393", "16/12/2026"
+VERSAO, DATA_VERSAO = "V394", "16/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -15611,7 +15611,7 @@ def folha_comp_rent(wb):
     ref_nome = p.get("ref") or next((n_ for n_, t_ in nomes if t_ == "SXR8.DE"), None) \
         or next((n_ for n_, t_ in nomes if "S&P 500" in n_), None)
     entradas = (("Extensão da análise (anos)", p["anos"], "0.00"), ("Periodicidade (dias de bolsa entre pontos)", p["passo"], "0"),
-                ("Tempo mínimo até hoje (meses; ≥ 6)", p["tmin"], "0"), ("Curva ajustada: n.º de pontos (3 = muito suave … 20)", p["pontos"], "0"),
+                ("Tempo mínimo até ao fim (meses; ≥ 6)", p["tmin"], "0"), ("Curva ajustada: n.º de pontos (3 = muito suave … 20)", p["pontos"], "0"),
                 ("Meia-vida da média ponderada (anos; 3 por omissão)", p["meia"] or 3.0, "0.00"),
                 ("Referência (para comparar)", ref_nome, "@"),
                 ("Pontos desenhados da curva ajustada (10 a 100)", p.get("fpts") or 40, "0"))   # V391
@@ -15630,6 +15630,13 @@ def folha_comp_rent(wb):
     ws.merge_cells("D9:F9")
     botao(ws, "F4", "▶ CALCULAR", "painelacoes://comprent", "1F4E79", "16365C", 12)
     ws.merge_cells("F4:G5")
+    ws["F6"] = "Data de fim (vazia = hoje):"                 # V394
+    ws["F6"].font = Font(bold=True, size=9)
+    ws["F6"].alignment = Alignment(horizontal="right")
+    c_ = ws["G6"]
+    c_.value = datetime.fromisoformat(p["fim"]) if p.get("fim") else None
+    c_.fill, c_.border, c_.number_format = amarelo, borda, "dd/mm/yyyy"
+    c_.font, c_.alignment = Font(bold=True), Alignment(horizontal="center")
     ws["F7"] = g.get("gerado") or "Ainda não calculado."
     ws["F7"].font = Font(size=9, color="7030A0")
     cab = ["N.º", "Título (escolhe na lista)", "Ticker"] + list(CRT_COLS)
@@ -15796,7 +15803,8 @@ def calcular_comp_rent():
     ultima = get_column_letter(len(COLS))
     rr = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for idx in (1, 2)]
                 + [{"op": "ler", "folha": FOLHA_CRT, "rng": "D4:D10"},
-                   {"op": "ler", "folha": FOLHA_CRT, "rng": f"C{CRT_L1}:C{CRT_L1 + CRT_N - 1}"}])
+                   {"op": "ler", "folha": FOLHA_CRT, "rng": f"C{CRT_L1}:C{CRT_L1 + CRT_N - 1}"},
+                   {"op": "ler", "folha": FOLHA_CRT, "rng": "G6:G6"}])          # V394: data de fim
     por_nome, por_t = {}, {}
     for i, tab in zip((1, 2), rr[:2]):
         for d in linhas_por_cabecalho(tab, i):
@@ -15811,7 +15819,14 @@ def calcular_comp_rent():
          "pontos": int(min(20, max(2, round(_num_ou(v[3], 4) or 4)))),   # V390/V392: 2 a 20 pontos de controlo
          "meia": _num_ou(v[4]) if _num_ou(v[4]) and _num_ou(v[4]) > 0 else None,
          "ref": txt(v[5]).strip() or None,
-         "fpts": int(min(CRT_FPTS, max(10, round(_num_ou(v[6] if len(v) > 6 else None, 40) or 40))))}   # V391
+         "fpts": int(min(CRT_FPTS, max(10, round(_num_ou(v[6] if len(v) > 6 else None, 40) or 40)))),   # V391
+         "fim": None}
+    try:                                               # V394: data de fim (vazia = hoje)
+        f_ = _sim_data((rr[4] or [[None]])[0][0]) if len(rr) > 4 else None
+        if f_ is not None and f_.date() < date_.today():
+            p["fim"] = f_.date().isoformat()
+    except Exception:
+        pass
     titulos = [txt(lin[0]).strip() or None for lin in rr[3]]
     esc = []                                           # (posição, nome, d)
     for i, n_ in enumerate(titulos):
@@ -15841,14 +15856,17 @@ def calcular_comp_rent():
                 pass
         hist[t] = th
         moedas.setdefault(t, txt(d.get("moeda")) or "EUR")
-    hoje = date_.today()
+    hoje = date_.fromisoformat(p["fim"]) if p.get("fim") else date_.today()   # V394: a data de fim faz de «hoje»
     ini = hoje - timedelta(days=int(p["anos"] * 365.25) + 5)
+    q_ = f"{hoje:%d/%m/%Y}" if p.get("fim") else "hoje"
     print(f"Comp Rent Títulos: {len(esc)} títulos, {p['anos']:.2f} anos, um ponto a cada {p['passo']} dias de bolsa, "
-          f"até hoje (as contas só até hoje menos {p['tmin']:.0f} meses: a barra vermelha) ...")
+          f"até {q_} (as contas só até {q_} menos {p['tmin']:.0f} meses: a barra vermelha) ...")
     eur, _ = _sim_cotacoes_eur(sorted(set(hist.values()) | set(hist)), moedas, ini, hoje)
     P = {}
     for t, th in hist.items():
         s = eur[th] if th in eur.columns and eur[th].dropna().size > 20 else (eur[t] if t in eur.columns else None)
+        if s is not None and p.get("fim"):
+            s = s[s.index <= pd.Timestamp(hoje)]        # V394: nada depois da data de fim
         if s is not None and s.dropna().size > 20:
             P[t] = s.dropna()
     if not P:
