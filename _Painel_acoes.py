@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V397", "16/12/2026"
+VERSAO, DATA_VERSAO = "V398", "16/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3969,8 +3969,46 @@ def pontuar_etfs(linhas, preco_de=lambda d: d.get("preco")):
         d.pop("_n6", None)
 
 
+def _limites_2a(d, preco):
+    """V398: os limites da verificação de 2.ª ordem, em TODAS as linhas (também as que não foram buscar dados novos
+    nesta atualização): valor justo fora de 1/6 a 6× o preço, preço-alvo fora de 0,4 a 2,5× o preço, P/E futuro > 3×
+    o atual (2,5×) ou dividend yield > 20% saem. A linha fica marcada para ir buscar os dados outra vez no próximo ▶ ATUALIZAR
+    (dt_ext apagada). Devolve a lista do que saiu."""
+    if txt(d.get("tipo")) == "ETF" or not isinstance(preco, (int, float)) or preco <= 0:
+        return []
+    P, av = float(preco), []
+    j = d.get("justo") if isinstance(d.get("justo"), (int, float)) else None
+    if j and not (P / 6 < j < P * 6):
+        av.append(f"valor justo descartado ({j / P:.0%} do preço: dados incoerentes)")
+        for k in ("justo", "justo_pct", "pe_hab"):
+            d[k] = None
+    a = d.get("alvo") if isinstance(d.get("alvo"), (int, float)) else None
+    if a and not (0.4 * P < a < 2.5 * P):
+        av.append(f"preço-alvo descartado ({a / P - 1:+.0%}: dados incoerentes)")
+        for k in ("alvo", "pot", "nanal", "rec", "rec_media"):
+            d[k] = None
+    pe, pf = (d.get(k) if isinstance(d.get(k), (int, float)) else None for k in ("pe", "pe_fwd"))
+    if pe and pf and pf > 2.5 * pe:
+        av.append(f"P/E futuro descartado ({pf:.0f} contra {pe:.0f} atual)")
+        d["pe_fwd"] = None
+    if isinstance(d.get("div_yield"), (int, float)) and d["div_yield"] > 0.2:
+        av.append(f"dividendo descartado (yield {d['div_yield']:.0%})")
+        d["div_yield"] = d["div"] = None
+    if av:
+        ja = txt(d.get("notas"))
+        novo = "; ".join(x for x in av if x not in ja)
+        if novo:
+            d["notas"] = (ja + "; " if ja else "") + "verificação: " + novo
+        d["dt_ext"] = None                              # dados novos no próximo ▶ ATUALIZAR
+    return av
+
+
 def pontuar(d, preco):
     """Pontuação, decisão e comentários de uma linha (com o preço dado: o do ▶ ATUALIZAR ou o do ↻ PREÇOS)."""
+    try:
+        _limites_2a(d, preco)                         # V398: verificação de 2.ª ordem em todas as linhas
+    except Exception:
+        pass
     n = lambda k: d.get(k) if isinstance(d.get(k), (int, float)) else None
     m100, m200 = n("mm100c"), n("mm200c")
     d["pont"] = d["decisao"] = d["coment"] = d["nota"] = None
@@ -4334,33 +4372,21 @@ def _verificar_2a(d, info, preco, etf, ticker):
     pe, eps = _num(info.get("trailingPE")), _num(info.get("trailingEps"))
     u = (px_i / pe / eps) if (px_i and pe and pe > 0 and eps and eps > 0) else None
     errado = u is not None and not (0.77 < u < 1.3)
-    if errado and "Graham" in txt(d.get("notas")) and d.get("justo"):
-        d["justo"] = d["justo"] * u
-        d["justo_pct"] = d["justo"] / P - 1
+    bv = _num(info.get("bookValue"))
+    if errado and "Graham" in txt(d.get("notas")) and d.get("justo") and bv and bv > 0 and px_i:
+        g_ = u * (22.5 * eps * bv) ** 0.5 * (P / px_i)    # V398: Graham com as duas medidas na unidade do preço
+        d["justo"], d["justo_pct"] = g_, g_ / P - 1        # (sem o ×100 de Londres, que já ia no u)
         av.append(f"valor justo corrigido (lucro por ação noutra unidade: × {u:.3g})")
     fe = _num(info.get("forwardEps"))
     if errado and fe and fe > 0 and px_i:
         pf = px_i / (fe * u)
         d["pe_fwd"] = pf if 0 < pf < 500 else None
         av.append("P/E futuro corrigido (mesma unidade)")
-    j = d.get("justo")
-    if j and not (P / 6 < j < P * 6):
-        av.append(f"valor justo descartado ({j / P:.0%} do preço: dados incoerentes)")
-        for k in ("justo", "justo_pct", "pe_hab"):
-            d[k] = None
-    a = d.get("alvo") if isinstance(d.get("alvo"), (int, float)) else None
-    if a and not (0.4 * P < a < 2.5 * P):
-        av.append(f"preço-alvo descartado ({a / P - 1:+.0%}: dados incoerentes)")
-        for k in ("alvo", "pot", "nanal", "rec", "rec_media"):
-            d[k] = None
-    if d.get("pe") and d.get("pe_fwd") and d["pe_fwd"] > 3 * d["pe"]:
-        av.append(f"P/E futuro descartado ({d['pe_fwd']:.0f} contra {d['pe']:.0f} atual)")
-        d["pe_fwd"] = None
-    if isinstance(d.get("div_yield"), (int, float)) and d["div_yield"] > 0.2:
-        av.append(f"dividendo descartado (yield {d['div_yield']:.0%})")
-        d["div_yield"] = d["div"] = None
     if av:
         d["notas"] = (txt(d.get("notas")) + "; " if d.get("notas") else "") + "verificação: " + "; ".join(av)
+    av2 = _limites_2a(d, P)
+    av = av + av2
+    if av:
         VERIF_2A.append(f"{ticker}: " + "; ".join(av))
 
 
