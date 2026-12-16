@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V392", "15/12/2026"
+VERSAO, DATA_VERSAO = "V393", "16/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2057,12 +2057,86 @@ def _cart_valor(v):
     return v
 
 
+def _cart_normalizar(linhas):
+    """V393: (1) linhas sem ID repetidas (a mesma ação, hora, título e valor; ex.: um dividendo colado à mão e outra vez
+    pela importação da API, com o imposto noutra coluna) ficam só uma vez; (2) uma venda / dividendo (ou compra) em
+    dólares: o valor passa a euros pela «Currency conversion» que a Trading 212 faz logo a seguir ("520.43 USD ->
+    484.09 EUR"); o valor original fica nas Notes. Sem isto o dinheiro disponível contava dólares como euros."""
+    if not linhas or "Action" not in [txt(v) for v in linhas[0]]:
+        return linhas
+    cab = [txt(v) for v in linhas[0]]
+    ix = lambda *ns: next((cab.index(n) for n in ns if n in cab), None)
+    iA, iT, iI, iTk, iID = ix("Action"), ix("Time", "Time (UTC)"), ix("ISIN"), ix("Ticker"), ix("ID")
+    iG, iGc = ix("Total", "Gross Total"), ix("Currency (Total)", "Currency (Gross Total)")
+    iR, iRc, iN, iS = ix("Result"), ix("Currency (Result)"), ix("Notes"), ix("No. of shares")
+    iFa, iFc, iTa, iTc = (ix("Currency conversion from amount"), ix("Currency (Currency conversion from amount)"),
+                          ix("Currency conversion to amount"), ix("Currency (Currency conversion to amount)"))
+    g = lambda l, i: (l[i] if i is not None and i < len(l) else None)
+    out, vistos = [linhas[0]], set()
+    for l in linhas[1:]:
+        if not txt(g(l, iID)).strip() and txt(g(l, iA)).strip():
+            ch_ = (txt(g(l, iA)), txt(g(l, iT))[:19], txt(g(l, iI)) or txt(g(l, iTk)), txt(g(l, iG)), txt(g(l, iS)))
+            if ch_ in vistos:
+                continue
+            vistos.add(ch_)
+        out.append(list(l))
+    if iG is None or iGc is None or iFa is None or iTa is None:
+        return out
+    def num_(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+    def data_(v):
+        try:
+            return datetime.fromisoformat(txt(v)[:19])
+        except Exception:
+            return None
+    convs = [l for l in out[1:] if txt(g(l, iA)).lower().startswith("currency conversion")]
+    usados = set()
+    for l in out[1:]:
+        moe = txt(g(l, iGc)).upper()
+        v_ = num_(g(l, iG))
+        a_ = txt(g(l, iA)).lower()
+        if not moe or moe == "EUR" or v_ is None or a_.startswith("currency conversion"):
+            continue
+        entra = "buy" not in a_                               # venda / dividendo: entram dólares que passam a euros
+        d0 = data_(g(l, iT))
+        eur = None
+        for k_, c in enumerate(convs):
+            if k_ in usados:
+                continue
+            dc = data_(g(c, iT))
+            if d0 and dc and abs((dc - d0).total_seconds()) > 3 * 86400:
+                continue
+            if entra and txt(g(c, iFc)).upper() == moe and num_(g(c, iFa)) is not None \
+                    and abs(num_(g(c, iFa)) - abs(v_)) < 0.015 and txt(g(c, iTc)).upper() == "EUR":
+                eur = num_(g(c, iTa))
+            elif not entra and txt(g(c, iTc)).upper() == moe and num_(g(c, iTa)) is not None \
+                    and abs(num_(g(c, iTa)) - abs(v_)) < 0.015 and txt(g(c, iFc)).upper() == "EUR":
+                eur = num_(g(c, iFa))
+            if eur is not None:
+                usados.add(k_)
+                break
+        if eur is None:
+            continue
+        f_ = abs(eur) / abs(v_) if v_ else 1.0
+        l[iG], l[iGc] = round(abs(eur) * (1 if v_ >= 0 else -1), 2), "EUR"
+        if iR is not None and num_(g(l, iR)) is not None and txt(g(l, iRc)).upper() == moe:
+            l[iR] = round(num_(g(l, iR)) * f_, 2)
+            if iRc is not None:
+                l[iRc] = "EUR"
+        if iN is not None:
+            l[iN] = (txt(g(l, iN)) + " " if txt(g(l, iN)) else "") + f"[painel: {v_:.2f} {moe} -> {abs(eur):.2f} EUR]"
+    return out
+
+
 def _cart_aparar(linhas):
     linhas = [[_cart_valor(v) for v in (l or [])] for l in (linhas or [])]
     while linhas and not any(v not in (None, "") for v in linhas[-1]):
         linhas.pop()
     nc = max((max((j + 1 for j, v in enumerate(l) if v not in (None, "")), default=0) for l in linhas), default=0)
-    return [l[:nc] + [None] * (nc - len(l[:nc])) for l in linhas]
+    return _cart_normalizar([l[:nc] + [None] * (nc - len(l[:nc])) for l in linhas])   # V393
 
 
 def ler_cart(ex):
