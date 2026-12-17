@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V398", "16/12/2026"
+VERSAO, DATA_VERSAO = "V401", "17/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1454,6 +1454,37 @@ def pos_serie(movs, moedas):
     return out, tirs
 
 
+def _pos_sufixos(tab, ms, moedas, ini, fim):
+    """V400: um ticker das ordens sem cotações e sem sufixo de bolsa (código da Trading 212 de um título que já saiu do
+    painel, p. ex. ABEA, VUAA): tenta-se com os sufixos europeus mais comuns e fica o que bate com o preço das ordens."""
+    import pandas as pd
+    falta = sorted({m["ticker"] for m in ms if "." not in m["ticker"]
+                    and (tab is None or m["ticker"] not in tab.columns or not tab[m["ticker"]].notna().any())})
+    if not falta:
+        return tab
+    for t in falta:
+        px_o = [(pd.Timestamp(m["data"]), m["valor"] / m["qtd"]) for m in ms
+                if m["ticker"] == t and m.get("qtd") and m.get("valor") and m.get("data")]
+        if not px_o:
+            continue
+        for suf in (".DE", ".AS", ".L", ".MI", ".PA", ".F"):
+            try:
+                t2, _ = _sim_cotacoes_eur([t + suf], {**(moedas or {}), t + suf: moeda_prevista(t + suf)}, ini, fim,
+                                          ajustado=False)
+            except Exception:
+                continue
+            if t2 is None or t + suf not in t2.columns or not t2[t + suf].notna().any():
+                continue
+            s_ = t2[t + suf].ffill()
+            rz = sorted(float(s_.asof(d)) / p for d, p in px_o if p and pd.notna(s_.asof(d)))
+            if rz and 0.9 <= rz[len(rz) // 2] <= 1.11:
+                s_.name = t
+                tab = s_.to_frame() if tab is None else tab.drop(columns=[t], errors="ignore").join(s_, how="outer")
+                registo(f"gráfico da posição: {t} -> {t + suf}")
+                break
+    return tab
+
+
 def _pos_serie_ordens(movs, moedas):
     """V239: Resultado (%) e TIR (%/ano) da carteira em cada dia de bolsa, a partir das compras e vendas com data e das
     cotações diárias em € (sem ajuste de dividendos). -> ([[data, resultado, tir], ...], {"acoes", "etfs", "total": TIR})"""
@@ -1466,6 +1497,10 @@ def _pos_serie_ordens(movs, moedas):
     ini = datetime.fromisoformat(min(m["data"] for m in ms))
     fim = datetime.now()
     tab, _ = _sim_cotacoes_eur(sorted({m["ticker"] for m in ms}), moedas, ini, fim, ajustado=False)
+    try:
+        tab = _pos_sufixos(tab, ms, moedas, ini, fim)     # V400: ABEA -> ABEA.DE, VUAA -> VUAA.DE...
+    except Exception as e_:
+        registo(f"gráfico da posição: sufixos: {e_}")
     if tab is None or not len(tab.columns):
         return [], {}
     tab = tab.ffill()                     # V299: um dia sem cotação (p. ex. hoje, ainda sem fecho) não vale 0 (−100%)
@@ -3483,7 +3518,18 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L21", "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L22", "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+
+
+def _cf_nao_padrao(ws, celulas):
+    """V399: células em que «vazio = valor por omissão»: ficam a vermelho claro (letra vermelha escura) quando têm um
+    valor, para se ver que não se está no valor por omissão."""
+    from openpyxl.formatting.rule import FormulaRule
+    for c_ in celulas:
+        ws.conditional_formatting.add(c_, FormulaRule(formula=[f"NOT(ISBLANK(${c_[0]}${c_[1:]}))"] if c_[1].isdigit()
+                                                      else [f"NOT(ISBLANK({c_}))"],
+                                                      fill=PatternFill("solid", bgColor="FFC7CE"),
+                                                      font=Font(bold=True, color="9C0006")))
 
 
 def marcar_folha_fixa(ws):
@@ -5763,6 +5809,7 @@ def folha_pesos(wb):
     ws["E71"].fill, ws["E71"].border = amarelo, borda
     ws["E71"].font = Font(bold=True, size=12)
     ws["E71"].alignment = Alignment(horizontal="center", vertical="center")
+    _cf_nao_padrao(ws, ("E71",))                         # V399
     ws["C71"] = ("Sem x (por omissão): o sinal das ações usa a tendência, o valor justo E os analistas (as duas condições). "
                  "Com x: ignora o preço-alvo dos analistas (as condições deles contam como cumpridas; a coluna fica a "
                  "cinzento, só indicativa), como nas simulações do passado. ATENÇÃO: sem analistas o sinal fica mais "
@@ -7836,6 +7883,18 @@ def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
                     h1 = {t: yf.Ticker(t).history(start=inicio, auto_adjust=False) for t in pedir}
                 except Exception:
                     h1 = {}
+            for t in pedir:                                    # V400/V401: 2.ª fonte (FMP, Stooq) para o que o Yahoo não deu
+                h_t = h1.get(t) if isinstance(h1, dict) else None
+                if h_t is None or not len(h_t) or "Close" not in getattr(h_t, "columns", []) or not h_t["Close"].notna().any():
+                    s_, nm_ = fonte2_diario(t, 900)
+                    if s_ is not None and len(s_) > 20:
+                        import pandas as _pd
+                        s_ = s_[s_.index >= _pd.Timestamp(inicio)]
+                        h1 = dict(h1) if isinstance(h1, dict) else {}
+                        h1[t] = _pd.DataFrame({"Open": s_, "High": s_, "Low": s_, "Close": s_, "Adj Close": s_,
+                                               "Volume": 0.0})
+                        print(f"   {t}: cotações do {nm_} (o Yahoo não as deu)")
+                        registo(f"atualizar: {t}: cotações do {nm_}")
             novo = dados_titulo(yf, nome, codigo, ticker_orig, bolsa, k >= len(lista_a), {**hist, **_cortar(h1)},
                                 alt_dic(k), tx_orig)
             if (not _incompleto(novo)) or sum(v is not None for v in novo.values()) > sum(v is not None for v in linhas[k].values()):
@@ -9154,6 +9213,87 @@ TESTE_CUSTO = 0.001             # custo por operação (comissão + spread), 0,1
 TESTE_JURO = 0.02               # juro anual do dinheiro parado (fora do mercado)
 
 
+# V400: segunda fonte de cotações (Stooq: grátis, sem conta) quando o Yahoo falha um título
+FICH_STOOQ = os.path.join(PASTA_AUX, BASE + "_stooq.json")   # {"apikey": "..."} (a chave grátis do Stooq)
+STOOQ_SUF = {"": ".us", ".DE": ".de", ".F": ".de", ".L": ".uk", ".T": ".jp", ".HK": ".hk", ".WA": ".pl"}
+
+
+def stooq_diario(ticker, dias=15):
+    """V400: fechos diários do Stooq (série pandas, data -> fecho) ou None. Só bolsas que o Stooq cobre (EUA, Alemanha,
+    Londres, Tóquio, Hong Kong, Varsóvia); qualquer erro -> None (o Yahoo continua a ser a fonte principal)."""
+    import io
+    import urllib.request
+    import pandas as pd
+    t = txt(ticker).strip()
+    suf = t[t.rfind("."):].upper() if "." in t else ""
+    if suf not in STOOQ_SUF:
+        return None
+    base = t[: len(t) - len(suf)] if suf else t
+    sym = (base.replace("-", ".") + STOOQ_SUF[suf]).lower()
+    try:
+        ch_ = (_ler_json(FICH_STOOQ, {}) or {}).get("apikey") or ""   # V400: o Stooq agora pede uma chave (grátis)
+        req = urllib.request.Request(f"https://stooq.com/q/d/l/?s={sym}&i=d" + (f"&apikey={ch_}" if ch_ else ""),
+                                     headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as r_:
+            raw = r_.read().decode("utf-8", "replace")
+        if not raw.startswith("Date"):
+            return None
+        df = pd.read_csv(io.StringIO(raw))
+        s_ = pd.Series(df["Close"].values, index=pd.to_datetime(df["Date"])).dropna()
+        s_ = s_[s_ > 0]
+        return s_.iloc[-dias:] if len(s_) else None
+    except Exception:
+        return None
+
+
+FICH_FMP = os.path.join(PASTA_AUX, BASE + "_fmp.json")   # V401: {"apikey": "..."} (Financial Modeling Prep, grátis)
+
+
+def fmp_diario(ticker, dias=15):
+    """V401: fechos diários do Financial Modeling Prep (série data -> fecho) ou None. Só com a chave em
+    _Painel_acoes_fmp.json. Tenta a API «stable» e, se falhar, a «v3». Qualquer erro -> None."""
+    import json as _j
+    import urllib.request
+    import urllib.parse
+    import pandas as pd
+    ch_ = (_ler_json(FICH_FMP, {}) or {}).get("apikey") or ""
+    t = txt(ticker).strip().upper()
+    if not ch_ or not t:
+        return None
+    ini = (datetime.now() - timedelta(days=int(dias * 1.6) + 10)).strftime("%Y-%m-%d")
+    q = urllib.parse.quote(t)
+    urls = (f"https://financialmodelingprep.com/stable/historical-price-eod/light?symbol={q}&from={ini}&apikey={ch_}",
+            f"https://financialmodelingprep.com/api/v3/historical-price-full/{q}?serietype=line&from={ini}&apikey={ch_}")
+    for u in urls:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=15) as r_:
+                js = _j.loads(r_.read().decode("utf-8", "replace"))
+            lst = js.get("historical") if isinstance(js, dict) else js
+            if not isinstance(lst, list) or not lst:
+                continue
+            pts = {pd.Timestamp(x["date"]): float(x.get("close", x.get("price")))
+                   for x in lst if isinstance(x, dict) and x.get("date") and (x.get("close") or x.get("price"))}
+            if pts:
+                s_ = pd.Series(pts).sort_index()
+                s_ = s_[s_ > 0]
+                return s_.iloc[-dias:] if len(s_) else None
+        except Exception:
+            continue
+    return None
+
+
+def fonte2_diario(ticker, dias=15):
+    """V401: a 2.ª fonte de cotações quando o Yahoo falha: FMP (com chave) e depois Stooq (com chave). -> (série, nome)"""
+    for f_, nm in ((fmp_diario, "FMP"), (stooq_diario, "Stooq")):
+        try:
+            s_ = f_(ticker, dias)
+        except Exception:
+            s_ = None
+        if s_ is not None and len(s_):
+            return s_, nm
+    return None, None
+
+
 # ================================================================================================ ↻ PREÇOS
 def precos_agora(tickers, _repetir=False):
     """Preço mais recente de cada ticker (velas de 1 minuto com pré-abertura e pós-fecho, todos de uma vez) e o fecho do
@@ -9219,6 +9359,19 @@ def precos_agora(tickers, _repetir=False):
                 out.update(precos_agora([t], _repetir=True))
             except Exception:
                 pass
+        ainda = [t for t in faltam if t not in out]       # V400/V401: 2.ª fonte (FMP, Stooq) para o que o Yahoo não deu
+        if ainda:
+            n_s, quais = 0, []
+            for t in ainda:
+                s_, nm_ = fonte2_diario(t)
+                if s_ is not None and len(s_):
+                    ref_ = float(s_.iloc[-2]) if len(s_) > 1 else None
+                    out[t] = (float(s_.iloc[-1]), f"fecho {s_.index[-1]:%d/%m} ({nm_})", ref_)
+                    n_s += 1
+                    quais.append(f"{t} ({nm_})")
+            print(f"   2.ª fonte: {n_s} de {len(ainda)} preço(s) em falta encontrados" + (": " + ", ".join(quais) if quais else
+                  "" if (_ler_json(FICH_FMP, {}) or {}).get("apikey") else " (sem chave do FMP na pasta Auxiliar)"))
+            registo(f"↻ preços: 2.ª fonte {n_s}/{len(ainda)}: " + ", ".join(quais))
     return out
 
 
@@ -10824,6 +10977,7 @@ def folha_procurar(wb, pf):
             ws[f"{col}{linha}"].fill = amarelo
             ws[f"{col}{linha}"].border = borda
     ws[P_TXT] = None
+    _cf_nao_padrao(ws, (P_TXT,))                         # V399
     if True:
         crits, regs = (CRIT_LISTA_ETF, CATEGORIAS_ETF) if etf else (CRIT_LISTA, list(REGIOES))
         ws[P_CRIT], ws[P_REG], ws[P_N] = crits[0], ("Todas" if etf else "EUA + Europa"), (30 if etf else 100)
@@ -12826,6 +12980,7 @@ def folha_compra(wb):
     dv_d.add(f"{CMP_VL}7")
     ws.conditional_formatting.add("D7", FormulaRule(formula=["ISBLANK($D$7)"], fill=PatternFill("solid", bgColor="D9D9D9"),
                                                     font=Font(color="808080")))
+    _cf_nao_padrao(ws, ("D7", f"{CMP_VL}4", f"{CMP_VL}5"))      # V399
     for c_ in ("E6", "E7"):
         ws[c_].font = Font(bold=True, color="7030A0")
     ws["E8"] = "Sem x: entram também os de nota alta com o sinal ainda fraco (a decisão diz porquê)."
@@ -14209,6 +14364,7 @@ def folha_simulador(wb):
     ws["H6"].font, ws["H6"].alignment = Font(bold=True), Alignment(horizontal="right")
     ws.merge_cells("H6:I6")
     entrada("J6", p.get("nota_min_e"), "0.00")
+    _cf_nao_padrao(ws, ("F8", "J6"))                     # V399: vazio = hoje / a mesma nota
     ws["H7"] = "Distribuição proporcional"           # V236
     ws["H7"].font, ws["H7"].alignment = Font(bold=True), Alignment(horizontal="right")
     ws.merge_cells("H7:I7")
@@ -15750,6 +15906,7 @@ def folha_comp_rent(wb):
     c_.value = datetime.fromisoformat(p["fim"]) if p.get("fim") else None
     c_.fill, c_.border, c_.number_format = amarelo, borda, "dd/mm/yyyy"
     c_.font, c_.alignment = Font(bold=True), Alignment(horizontal="center")
+    _cf_nao_padrao(ws, ("G6",))                          # V399
     ws["F7"] = g.get("gerado") or "Ainda não calculado."
     ws["F7"].font = Font(size=9, color="7030A0")
     cab = ["N.º", "Título (escolhe na lista)", "Ticker"] + list(CRT_COLS) + ["Classificação = 2×F×J÷(1+H)"]   # V395
