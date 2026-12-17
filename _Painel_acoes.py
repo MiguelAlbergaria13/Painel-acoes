@@ -339,12 +339,12 @@ COLS = [("sel", "Atualizar (x)", 3, "txt", "sel"),
         ("gap5", "Média 100 / média 200 há 5 dias (%)", 11, "pct", "conselho"),
         ("mm200c", "Média 200 dias", 13, "preco", "conselho"),
         ("justo", "Valor justo (lucros × P/E habitual)", 14, "preco", "justo"),
-        ("justo_pct", "Valor justo / atual (%)", 12, "pct", "justo"),
+        ("justo_pct", "Valor justo / atual (%)", 15, "pct", "justo"),
         ("preco_justo", "Preço / valor justo (%; 100% = ao valor justo; ETFs: média ponderada das suas ações ou, sem "
          "elas, preço / tendência de 5 anos)", 12, "pct", "justo"),     # V300/V301
         ("pj_tend", "ETF: preço / reta dos últimos 5 anos (%; 100% = em cima da tendência)", 10, "pct", "justo"),
         ("alvo", "Preço-alvo médio (analistas)", 15, "preco", "id"),
-        ("pot", "Alvo / atual (%)", 12, "pct", "id"),
+        ("pot", "Alvo / atual (%)", 15, "pct", "id"),
         ("rec", "Recomendação", 13, "txt", "id"),
         ("var1d", "Variação último dia (%)", 11, "pct", "mov"), ("var1m", "Variação último mês (%)", 13, "pct", "mov"),
         ("valor_tx", "Valor transacionado/dia, média 3 meses (M €)", 14, "num1", "vol"),
@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V401", "17/12/2026"
+VERSAO, DATA_VERSAO = "V402", "17/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2774,6 +2774,10 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         folha_comp_rent(wb)
     except Exception as e:
         print("   aviso: folha Comp Rent Títulos não criada:", e)
+    try:
+        folha_sinal(wb)                                   # V402
+    except Exception as e:
+        print("   aviso: folha Sinal compra-venda não criada:", e)
     for etf_, nf_ in ((False, FOLHA_A2), (True, FOLHA_E2)):   # V190: nota pelos ganhos (parâmetros e botão)
         try:
             g_topo(wb, wb[nf_], etf_)
@@ -11963,6 +11967,8 @@ def main():
         etf_c = "etf" in arg.split("://cfalt", 1)[1].lower()
         calcular_alt(etf_c)
         reordenar_folhas((2,) if etf_c else (1,))
+    elif "://sinais" in arg:                 # V402: folha Sinal compra-venda: ▶ CALCULAR SINAIS
+        calcular_sinais()
     elif "://comprent" in arg:               # folha Comp Rent Títulos: ▶ CALCULAR
         calcular_comp_rent()
     elif "://t212imp" in arg:                # V364: Cart-Res: ⬇ IMPORTAR DA TRADING 212 (histórico pela API)
@@ -15753,10 +15759,10 @@ CRT_CN = 39                        # coluna AM: lista de nomes (para as listas d
 CRT_C0 = 40                        # coluna AN: dados dos gráficos (escondidos)
 CRT_D0 = 4                         # 1.ª linha dos dados (a 3 tem os nomes das séries)
 CRT_PADRAO = {"anos": 5.0, "passo": 5, "tmin": 12, "pontos": 4, "meia": 3.0, "fpts": 40}   # V170: meia-vida 3 anos
-CRT_COLS = ("Rent. anual simples (do início)", "Rent. anual ponderada (meia-vida)", "Ponderada − referência",
+CRT_COLS = ("Rent. anual simples (do início) = TWR", "Rent. anual ponderada (meia-vida)", "Ponderada − referência",
             "Volatilidade anual", "Ponderada ÷ volatilidade", "% do tempo acima da referência", "Ordem")
 CRT_LBL = 37                       # 1.ª linha dos gráficos de cada título
-CRT_H = 18                         # linhas por par de gráficos
+CRT_H = 23                         # linhas por par de gráficos (V402: gráficos mais altos)
 
 
 def _crt_suave(xs, ys, n_nos, n_out):
@@ -15909,7 +15915,8 @@ def folha_comp_rent(wb):
     _cf_nao_padrao(ws, ("G6",))                          # V399
     ws["F7"] = g.get("gerado") or "Ainda não calculado."
     ws["F7"].font = Font(size=9, color="7030A0")
-    cab = ["N.º", "Título (escolhe na lista)", "Ticker"] + list(CRT_COLS) + ["Classificação = 2×F×J÷(1+H)"]   # V395
+    cab = ["N.º", "Título (escolhe na lista)", "Ticker"] + list(CRT_COLS) + ["Classificação = 2×F×J÷(1+H)",   # V395
+           "TIR com reforços iguais em cada data (%/ano)", "Classificação final = (L + E÷(1+H)) ÷ 2"]          # V402
     for j, h_ in enumerate(cab, 2):
         c = ws.cell(CRT_L1 - 1, j, h_)
         c.font, c.fill = Font(bold=True, color="FFFFFF", size=9), PatternFill("solid", fgColor="1F4E79")
@@ -15933,15 +15940,20 @@ def folha_comp_rent(wb):
         c = ws.cell(r, 12, f'=IF(OR(F{r}="",H{r}="",J{r}=""),"",2*F{r}*J{r}/(1+H{r}))')   # V395: classificação
         c.number_format, c.border = "+0.0%;-0.0%;0.0%", borda
         c.alignment, c.font = Alignment(horizontal="center"), Font(bold=True)
+        c = ws.cell(r, 13, lin[7] if len(lin) > 7 else None)                                 # V402: TIR
+        c.number_format, c.border, c.alignment = "+0.0%;-0.0%;0.0%", borda, Alignment(horizontal="center")
+        c = ws.cell(r, 14, f'=IF(OR(L{r}="",E{r}="",H{r}=""),"",(L{r}+E{r}/(1+H{r}))/2)')   # V402: final
+        c.number_format, c.border = "+0.0%;-0.0%;0.0%", borda
+        c.alignment, c.font = Alignment(horizontal="center"), Font(bold=True, size=11)
     from openpyxl.formatting.rule import ColorScaleRule
-    for col in ("F", "G", "I", "L"):                                 # V395: + L
+    for col in ("F", "G", "I", "L", "N"):                            # V395: + L; V402: + N (a final)
         ws.conditional_formatting.add(f"{col}{CRT_L1}:{col}{CRT_L1 + CRT_N - 1}", ColorScaleRule(
             start_type="min", start_color="F8696B", mid_type="percentile", mid_value=50, mid_color="FFEB84",
             end_type="max", end_color="63BE7B"))
     ws.conditional_formatting.add(f"K{CRT_L1}:K{CRT_L1 + CRT_N - 1}", ColorScaleRule(   # V396: 1.º = verde
         start_type="min", start_color="63BE7B", mid_type="percentile", mid_value=50, mid_color="FFEB84",
         end_type="max", end_color="F8696B"))
-    for col, w in zip("ABCDEFGHIJKL", (2, 5, 34, 11, 12, 12, 12, 11, 11, 11, 8, 13)):
+    for col, w in zip("ABCDEFGHIJKLMN", (2, 5, 34, 11, 12, 12, 12, 11, 11, 11, 8, 13, 12, 14)):
         ws.column_dimensions[col].width = w
     # dados (escondidos)
     for c_ in range(CRT_C0, _crt_col(CRT_N - 1, "bj") + 1):     # V367: + barra
@@ -16020,7 +16032,7 @@ def folha_comp_rent(wb):
     eixos(ch)
     ch.legend.position = "r"
     ch.width, ch.height = 30, 14
-    ws.add_chart(ch, "M3")
+    ws.add_chart(ch, "P3")                                 # V402: à direita das colunas novas
     bc = BarChart()                                    # resumo: ponderada e simples
     bc.type, bc.style = "bar", 10
     bc.title = "Rentabilidade anual: ponderada (recente pesa mais) e simples"
@@ -16034,7 +16046,7 @@ def folha_comp_rent(wb):
     bc.x_axis.delete = bc.y_axis.delete = False
     bc.y_axis.tickLblPos = bc.x_axis.tickLblPos = "low"
     bc.width, bc.height = 30, 13
-    ws.add_chart(bc, "M33")
+    ws.add_chart(bc, "P33")
     for j in range(CRT_N):                             # um gráfico por título
         r0 = CRT_LBL + (j // 2) * CRT_H
         c0 = "B" if j % 2 == 0 else "G"
@@ -16065,9 +16077,296 @@ def folha_comp_rent(wb):
         linha(sr, "C00000", 19000, "dash")
         ch.series.append(sr)
         eixos(ch)
-        ch.legend.position = "b"
-        ch.width, ch.height = 15.5, 7.8
+        ch.y_axis.scaling.min = ch.y_axis.scaling.max = None      # V402: escala vertical automática
+        ch.legend.position = "b"                                   # V402: legenda em baixo à esquerda, letra pequena
+        try:
+            from openpyxl.chart.layout import Layout, ManualLayout
+            from openpyxl.chart.text import RichText
+            from openpyxl.drawing.text import Paragraph, ParagraphProperties, CharacterProperties
+            ch.legend.layout = Layout(manualLayout=ManualLayout(xMode="edge", yMode="edge", x=0.0, y=0.87, w=0.62, h=0.13))
+            ch.legend.overlay = False
+            ch.legend.txPr = RichText(p=[Paragraph(pPr=ParagraphProperties(defRPr=CharacterProperties(sz=700)),
+                                                   endParaRPr=CharacterProperties(sz=700))])
+            ch.plot_area.layout = Layout(manualLayout=ManualLayout(layoutTarget="inner", xMode="edge", yMode="edge",
+                                                                   x=0.1, y=0.05, w=0.87, h=0.64))
+        except Exception:
+            pass
+        ch.width, ch.height = 15.5, 10.5
         ws.add_chart(ch, f"{c0}{r0 + 1}")
+
+# ================================================================================================ SINAL COMPRA / VENDA
+FOLHA_SIN = "Sinal compra-venda"                       # V402
+FICH_SIN = os.path.join(PASTA_AUX, BASE + "_sinal.json")
+SIN_NA, SIN_NB = 25, 10                                # títulos da folha Compra / escolhidos
+SIN_LA, SIN_LB = 10, 10 + 25 + 3                       # 1.ª linha de cada quadro (cabeçalho na linha anterior)
+SIN_LG = SIN_LB + SIN_NB + 2                           # 1.ª linha dos gráficos
+SIN_H = 17                                             # linhas por par de gráficos
+SIN_C0, SIN_D0, SIN_PTS = 70, 4, 400                   # dados escondidos: coluna, 1.ª linha, pontos no máximo
+SIN_COLS = ("Sinal hoje (0 vender · 50 manter · 100 comprar)", "Leitura", "Valor face à tendência (200 dias)",
+            "Tendência (12 meses, sem o último)", "Curto prazo (RSI 14 dias)", "Preço (€)")
+
+
+def _sinal_serie(s):
+    """V402: sinal diário 0-1 de um título (cotações diárias). Três partes, cada uma em desvios (z, limitados a ±2):
+    valor = abaixo da média de 200 dias é comprar (os estudos: comprar mais barato rendeu mais); tendência = subida
+    dos últimos 12 meses sem o último (os critérios de subida); curto prazo = RSI de 14 dias (vendido em excesso =
+    comprar). Sinal = 0,5 + 0,5 × tanh(0,45 valor + 0,35 tendência + 0,20 curto prazo). -> DataFrame."""
+    import numpy as np
+    import pandas as pd
+    s = s.dropna()
+    s = s[s > 0]
+    ma = s.rolling(200, min_periods=150).mean()
+    r = np.log(s).diff()
+    vol = (r.rolling(252, min_periods=120).std() * np.sqrt(252))
+    z1 = (-(s / ma - 1) / (0.5 * vol).clip(lower=0.05)).clip(-2, 2)
+    z2 = ((s.shift(21) / s.shift(252) - 1) / vol.clip(lower=0.1)).clip(-2, 2)
+    dl = s.diff()
+    up = dl.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+    dn = (-dl.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+    rsi = 100 - 100 / (1 + up / dn.replace(0, np.nan))
+    z3 = ((50 - rsi) / 20).clip(-2, 2)
+    f = lambda z: 0.5 + 0.5 * np.tanh(z)
+    sig = f(0.45 * z1 + 0.35 * z2 + 0.20 * z3)
+    return pd.DataFrame({"sinal": sig, "valor": f(z1), "tend": f(z2), "curto": f(z3), "preco": s}).dropna()
+
+
+def _sin_leitura(v):
+    return None if v is None else ("Comprar" if v >= 0.65 else "Vender" if v <= 0.35 else "Manter")
+
+
+def folha_sinal(wb):
+    """V402: folha Sinal compra-venda: quadro com os títulos da folha Compra e quadro com os escolhidos; para cada
+    um, o sinal de hoje e um gráfico do sinal dia a dia entre as datas de início e de fim."""
+    from openpyxl.chart import ScatterChart, Reference, Series
+    from openpyxl.worksheet.datavalidation import DataValidation as DV_
+    from openpyxl.formatting.rule import ColorScaleRule, FormulaRule
+    g = _ler_json(FICH_SIN, {})
+    ws = wb.create_sheet(FOLHA_SIN)
+    amarelo = PatternFill("solid", fgColor="FFF2CC")
+    fina = Side(style="thin", color="BFBFBF")
+    borda = Border(left=fina, right=fina, top=fina, bottom=fina)
+    ws["A1"] = "Sinal de compra / venda dia a dia (0% vender · 50% manter · 100% comprar)"
+    ws["A1"].font = Font(size=14, bold=True)
+    ws["B2"] = ("Para cada título, um sinal de 0 a 100% calculado só com as cotações diárias (em euros, com dividendos): "
+                "45% «valor» (abaixo da média de 200 dias = mais barato que a tendência: comprar; nos estudos, comprar "
+                "mais barato rendeu mais), 35% «tendência» (subida dos últimos 12 meses sem o último: como os critérios "
+                "de subida) e 20% «curto prazo» (RSI de 14 dias: vendido em excesso = comprar). ≥ 65% comprar, ≤ 35% "
+                "vender, entre os dois manter. O quadro de cima são os títulos da folha Compra (atualiza-se sozinho); o de "
+                "baixo, os que escolheres. Datas: vazias = de há 1 ano até hoje. Ainda NÃO foi testado no simulador: é um "
+                "indicador para ajudar a escolher o momento, não uma garantia nem uma recomendação.")
+    ws["B2"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws["B2"].font = Font(italic=True, size=9, color="595959")
+    ws.merge_cells("B2:K2")
+    ws.row_dimensions[2].height = 92
+    p = g.get("p") or {}
+    for r_, rot_, v_ in ((4, "Data de início (vazia = 1 ano antes do fim)", p.get("ini")),
+                         (5, "Data de fim (vazia = hoje)", p.get("fim"))):
+        ws.cell(r_, 2, rot_).font = Font(bold=True, size=9)
+        c = ws.cell(r_, 4, datetime.fromisoformat(v_) if v_ else None)
+        c.fill, c.border, c.number_format = amarelo, borda, "dd/mm/yyyy"
+        c.font, c.alignment = Font(bold=True), Alignment(horizontal="center")
+    _cf_nao_padrao(ws, ("D4", "D5"))
+    botao(ws, "F4", "▶ CALCULAR SINAIS", "painelacoes://sinais", "1F4E79", "16365C", 12)
+    ws.merge_cells("F4:H5")
+    ws["F6"] = g.get("gerado") or "Ainda não calculado."
+    ws["F6"].font = Font(size=9, color="7030A0")
+    nomes = _nomes_das_folhas(wb)
+    cn_ = SIN_C0 - 2
+    for i, (n_, t_) in enumerate(nomes[:3000], 1):
+        ws.cell(i, cn_, n_)
+    ws.column_dimensions[get_column_letter(cn_)].hidden = True
+    dv = DV_(type="list", formula1=f"=${get_column_letter(cn_)}$1:${get_column_letter(cn_)}${max(1, len(nomes))}",
+             allow_blank=True)
+    ws.add_data_validation(dv)
+    cab = ["N.º", "Título", "Ticker"] + list(SIN_COLS)
+    tabs = g.get("tab") or {}
+    for (l1, n_, tit, chave) in ((SIN_LA, SIN_NA, "Títulos da folha Compra (automático)", "a"),
+                                 (SIN_LB, SIN_NB, "Títulos escolhidos (escolhe na lista)", "b")):
+        ws.cell(l1 - 2, 2, tit).font = Font(bold=True, size=11, color="1F4E79")
+        for j, h in enumerate(cab, 2):
+            c = ws.cell(l1 - 1, j, h)
+            c.font, c.fill = Font(bold=True, color="FFFFFF", size=9), PatternFill("solid", fgColor="1F4E79")
+            c.alignment, c.border = Alignment(wrap_text=True, horizontal="center", vertical="center"), borda
+        ws.row_dimensions[l1 - 1].height = 42
+        lin_ = tabs.get(chave) or []
+        for i in range(n_):
+            r = l1 + i
+            v = lin_[i] if i < len(lin_) else [None] * (2 + len(SIN_COLS))
+            ws.cell(r, 2, i + 1).alignment = Alignment(horizontal="center")
+            c = ws.cell(r, 3, v[0])
+            c.border = borda
+            if chave == "b":
+                c.fill = amarelo
+                dv.add(f"C{r}")
+            ws.cell(r, 4, v[1]).font = Font(size=9, color="1F4E79")
+            for k, fm in enumerate(("0%", "@", "0%", "0%", "0%", '"€" #,##0.00')):
+                c = ws.cell(r, 5 + k, v[2 + k] if 2 + k < len(v) else None)
+                c.number_format, c.border, c.alignment = fm, borda, Alignment(horizontal="center")
+            ws.cell(r, 5).font = Font(bold=True)
+        rng = f"E{l1}:E{l1 + n_ - 1}"
+        ws.conditional_formatting.add(rng, ColorScaleRule(start_type="num", start_value=0, start_color="F8696B",
+                                                          mid_type="num", mid_value=0.5, mid_color="FFEB84",
+                                                          end_type="num", end_value=1, end_color="63BE7B"))
+        for col in "GHI":
+            ws.conditional_formatting.add(f"{col}{l1}:{col}{l1 + n_ - 1}", ColorScaleRule(
+                start_type="num", start_value=0, start_color="F8CBAD", mid_type="num", mid_value=0.5,
+                mid_color="FFFFFF", end_type="num", end_value=1, end_color="C6EFCE"))
+        f_ = f"F{l1}:F{l1 + n_ - 1}"
+        ws.conditional_formatting.add(f_, FormulaRule(formula=[f'F{l1}="Comprar"'], font=Font(bold=True, color="006100"),
+                                                      fill=PatternFill("solid", bgColor="C6EFCE")))
+        ws.conditional_formatting.add(f_, FormulaRule(formula=[f'F{l1}="Vender"'], font=Font(bold=True, color="9C0006"),
+                                                      fill=PatternFill("solid", bgColor="FFC7CE")))
+    for col, w in zip("ABCDEFGHIJ", (2, 5, 34, 11, 14, 10, 13, 13, 13, 11)):
+        ws.column_dimensions[col].width = w
+    # dados dos gráficos (colunas escondidas): data, banda 35%, banda 65% e uma coluna por título
+    dd = g.get("dados") or {}
+    datas = dd.get("datas") or []
+    ws.cell(SIN_D0 - 1, SIN_C0, "Data")
+    ws.cell(SIN_D0 - 1, SIN_C0 + 1, "Vender (≤ 35%)")
+    ws.cell(SIN_D0 - 1, SIN_C0 + 2, "Comprar (≥ 65%)")
+    for i, d_ in enumerate(datas[:SIN_PTS]):
+        ws.cell(SIN_D0 + i, SIN_C0, datetime.fromisoformat(d_))
+        ws.cell(SIN_D0 + i, SIN_C0 + 1, 0.35)
+        ws.cell(SIN_D0 + i, SIN_C0 + 2, 0.65)
+    series = dd.get("series") or []
+    for k in range(SIN_NA + SIN_NB):
+        col = SIN_C0 + 3 + k
+        ws.cell(SIN_D0 - 1, col, "Sinal")
+        vs = series[k] if k < len(series) else []
+        for i, v in enumerate((vs or [])[:SIN_PTS]):
+            ws.cell(SIN_D0 + i, col, v)
+    for c_ in range(SIN_C0, SIN_C0 + 3 + SIN_NA + SIN_NB):
+        ws.column_dimensions[get_column_letter(c_)].hidden = True
+    xs = Reference(ws, min_col=SIN_C0, min_row=SIN_D0, max_row=SIN_D0 + SIN_PTS - 1)
+    rots = g.get("rotulos") or []
+    n_graf = 0
+    for k in range(SIN_NA + SIN_NB):
+        rot_ = rots[k] if k < len(rots) else None
+        if not rot_:
+            continue
+        r0 = SIN_LG + (n_graf // 2) * SIN_H
+        c0 = "B" if n_graf % 2 == 0 else "G"
+        n_graf += 1
+        ws[f"{c0}{r0}"] = rot_
+        ws[f"{c0}{r0}"].font = Font(bold=True, size=10, color="1F4E79")
+        ch = ScatterChart()
+        ch.style = 13
+        for col, cor, larg, tr, tit in ((SIN_C0 + 3 + k, "1F4E79", 19000, None, "Sinal"),
+                                        (SIN_C0 + 1, "C00000", 12000, "dash", None),
+                                        (SIN_C0 + 2, "1E7B34", 12000, "dash", None)):
+            sr = Series(Reference(ws, min_col=col, min_row=SIN_D0 - 1, max_row=SIN_D0 + SIN_PTS - 1), xs,
+                        title_from_data=True)
+            sr.marker.symbol = "none"
+            sr.graphicalProperties.line.solidFill = cor
+            sr.graphicalProperties.line.width = larg
+            if tr:
+                sr.graphicalProperties.line.dashStyle = tr
+            ch.series.append(sr)
+        ch.visible_cells_only = False                  # os dados estão em colunas escondidas
+        ch.x_axis.number_format, ch.y_axis.number_format = "dd/mm/yy", "0%"
+        ch.y_axis.scaling.min, ch.y_axis.scaling.max = 0, 1
+        ch.x_axis.tickLblPos = "low"
+        ch.x_axis.delete = ch.y_axis.delete = False
+        ch.x_axis.majorGridlines = None
+        ch.legend.position = "b"
+        ch.width, ch.height = 15.5, 8
+        ws.add_chart(ch, f"{c0}{r0 + 1}")
+    ws.freeze_panes = "A4"
+
+
+def calcular_sinais():
+    """V402: ▶ CALCULAR SINAIS (folha Sinal compra-venda)."""
+    import pandas as pd
+    from datetime import date as date_, timedelta
+    ex = Excel(FICHEIRO)
+    ultima = get_column_letter(len(COLS))
+    rr = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for idx in (1, 2)]
+                + [{"op": "ler", "folha": FOLHA_SIN, "rng": "D4:D5"},
+                   {"op": "ler", "folha": FOLHA_SIN, "rng": f"C{SIN_LB}:C{SIN_LB + SIN_NB - 1}"}])
+    por_nome, por_t = {}, {}
+    for i, tab in zip((1, 2), rr[:2]):
+        for d in linhas_por_cabecalho(tab, i):
+            t = txt(d.get("ticker")).upper()
+            if t:
+                por_t.setdefault(t, d)
+                por_nome.setdefault(txt(d.get("nome")).strip().lower(), d)
+    d_ini, d_fim = (_sim_data(rr[2][k][0]) if rr[2] and len(rr[2]) > k else None for k in (0, 1))
+    fim = d_fim.date() if d_fim and d_fim.date() < date_.today() else date_.today()
+    ini = d_ini.date() if d_ini and d_ini.date() < fim else fim - timedelta(days=365)
+    p = {"ini": ini.isoformat() if d_ini else None, "fim": fim.isoformat() if d_fim and fim < date_.today() else None}
+    cmp_ = (_ler_json(FICH_COMPRA, {}) or {}).get("linhas2") or []
+    lista_a = []
+    for l_ in cmp_:
+        t = txt(l_[3] if len(l_) > 3 else "").upper()
+        if t and t in por_t and t not in [x[1] for x in lista_a]:
+            lista_a.append((txt(l_[2]) or txt(por_t[t].get("nome")), t))
+    lista_a = lista_a[:SIN_NA]
+    escolhidos = [txt(l_[0]).strip() for l_ in (rr[3] or [])][:SIN_NB]
+    lista_b = []
+    for n_ in escolhidos:
+        d = por_nome.get(n_.lower()) if n_ else None
+        lista_b.append((n_, txt(d.get("ticker")).upper()) if d else ((n_, None) if n_ else (None, None)))
+    lista_b += [(None, None)] * (SIN_NB - len(lista_b))
+    todos = [x for x in lista_a + lista_b if x[1]]
+    print(f"Sinal compra-venda: {len(lista_a)} títulos da folha Compra + {sum(1 for x in lista_b if x[1])} escolhidos, "
+          f"de {ini:%d/%m/%Y} a {fim:%d/%m/%Y} ...")
+    if not todos:
+        print("   sem títulos (calcula primeiro a folha Compra, ou escolhe títulos no 2.º quadro).")
+        sys.exit(1)
+    moedas = {t: txt(por_t[t].get("moeda")) or "EUR" for _, t in todos}
+    pre = datetime.combine(ini, datetime.min.time()) - timedelta(days=420)
+    eur, _ = _sim_cotacoes_eur(sorted({t for _, t in todos}), moedas, pre, datetime.combine(fim, datetime.min.time()))
+    dias = pd.bdate_range(ini, fim)
+    passo = max(1, -(-len(dias) // SIN_PTS))
+    dias = dias[::-1][::passo][::-1]
+    sinais = {}
+    for _, t in todos:
+        if eur is not None and t in eur.columns:
+            s_ = eur[t].dropna()
+            s_ = s_[s_.index <= pd.Timestamp(fim)]
+            if len(s_) > 260:
+                sinais[t] = _sinal_serie(s_)
+    def linha_tab(n_, t):
+        if not t:
+            return [n_, "não está nas tabelas" if n_ else None] + [None] * len(SIN_COLS)
+        df = sinais.get(t)
+        if df is None or not len(df):
+            return [n_, t, None, "sem cotações suficientes", None, None, None, None]
+        u = df.iloc[-1]
+        return [n_, t, round(float(u["sinal"]), 4), _sin_leitura(float(u["sinal"])), round(float(u["valor"]), 4),
+                round(float(u["tend"]), 4), round(float(u["curto"]), 4), round(float(u["preco"]), 2)]
+    tab_a = [linha_tab(n_, t) for n_, t in lista_a] + [[None] * (2 + len(SIN_COLS))] * (SIN_NA - len(lista_a))
+    tab_b = [linha_tab(n_, t) for n_, t in lista_b]
+    series, rotulos = [], []
+    for n_, t in list(lista_a) + [(None, None)] * (SIN_NA - len(lista_a)) + lista_b:
+        df = sinais.get(t) if t else None
+        if df is None:
+            series.append([])
+            rotulos.append(None)
+            continue
+        v = df["sinal"].reindex(dias, method="ffill")
+        series.append([None if pd.isna(x) else round(float(x), 4) for x in v])
+        u = float(df["sinal"].iloc[-1])
+        rotulos.append(f"{n_} ({t}): hoje {u:.0%} · {_sin_leitura(u)}")
+    gerado = f"Calculado em {datetime.now():%d/%m/%Y %H:%M} · {dias[0]:%d/%m/%Y} a {dias[-1]:%d/%m/%Y} ({len(dias)} pontos)"
+    _gravar_json(FICH_SIN, {"p": p, "tab": {"a": tab_a, "b": tab_b}, "rotulos": rotulos, "gerado": gerado,
+                            "dados": {"datas": [d.date().isoformat() for d in dias], "series": series}})
+    ops = [{"op": "escrever", "folha": FOLHA_SIN, "rng": "F6", "valores": [[gerado]]},
+           {"op": "escrever", "folha": FOLHA_SIN, "rng": f"C{SIN_LA}:J{SIN_LA + SIN_NA - 1}", "valores": tab_a},
+           {"op": "escrever", "folha": FOLHA_SIN, "rng": f"D{SIN_LB}:J{SIN_LB + SIN_NB - 1}",
+            "valores": [l_[1:] for l_ in tab_b]}]
+    C = lambda c: get_column_letter(c)
+    grade = [[d.to_pydatetime(), 0.35, 0.65] + [(series[k][i] if i < len(series[k]) else None)
+                                                for k in range(SIN_NA + SIN_NB)] for i, d in enumerate(dias)]
+    grade += [[None] * (3 + SIN_NA + SIN_NB)] * (SIN_PTS - len(grade))
+    ops.append({"op": "escrever", "folha": FOLHA_SIN,
+                "rng": f"{C(SIN_C0)}{SIN_D0}:{C(SIN_C0 + 2 + SIN_NA + SIN_NB)}{SIN_D0 + SIN_PTS - 1}", "valores": grade})
+    ex.ops(ops, guardar=True)
+    n_ok = len(sinais)
+    print(f"Sinais calculados: {n_ok} títulos. Gráficos novos (títulos que não tinham) aparecem no próximo ▶ ATUALIZAR TUDO.")
+    for (n_, t), l_ in zip(lista_a + [x for x in lista_b if x[1]], tab_a[:len(lista_a)] + [l for l in tab_b if l[1]]):
+        if l_[2] is not None:
+            print(f"   {l_[2]:4.0%}  {l_[3]:8}  {n_}")
 
 
 def calcular_comp_rent():
@@ -16229,13 +16528,26 @@ def calcular_comp_rent():
         dif = pond - m_ref[1] if pond is not None and m_ref[1] is not None else None
         ambos = [(a, b) for a, b, k_ in zip(c, c_ref, conta) if a is not None and b is not None and k_]
         acima = sum(a > b for a, b in ambos) / len(ambos) if ambos else None
-        res[j] = [simples, pond, dif, vol, (pond / vol) if pond is not None and vol else None, acima, None]
+        s_t = P[t][P[t].index >= inicio]               # V402: TIR com o mesmo valor investido em cada data da grelha
+        fl_ = []
+        for g_ in grelha:
+            s0_ = s_t[s_t.index <= g_]
+            if len(s0_) and s0_.index[-1] >= g_ - pd.Timedelta(days=7):
+                fl_.append((g_.to_pydatetime(), -1.0, float(s0_.iloc[-1])))
+        tir_ = None
+        if len(fl_) >= 3:
+            un_ = sum(1 / px_ for _, _, px_ in fl_)
+            tir_ = _xirr([(d_, v_) for d_, v_, _ in fl_] + [(pd.Timestamp(s_t.index[-1]).to_pydatetime(),
+                                                             un_ * float(s_t.iloc[-1]))])
+        res[j] = [simples, pond, dif, vol, (pond / vol) if pond is not None and vol else None, acima, None, tir_]
         desde = f" (só desde {val[0][0]:%m/%Y})" if val and val[0][0] > grelha[0] + pd.Timedelta(days=40) else ""
         rot[j] = (f"{j + 1}. {n_}{desde}: simples {simples:+.1%} · ponderada {pond:+.1%}"
                   if simples is not None and pond is not None else f"{j + 1}. {n_}{desde}").replace("+-", "−")
-    def clas_(j):                                      # V396: a ordem pela classificação 2×F×J÷(1+H) (coluna L)
-        pd_, vo_, ac_ = res[j][1], res[j][3], res[j][5]
-        return 2 * pd_ * ac_ / (1 + vo_) if None not in (pd_, vo_, ac_) else None
+    def clas_(j):                                      # V402: a ordem pela classificação final (coluna N):
+        si_, pd_, vo_, ac_ = res[j][0], res[j][1], res[j][3], res[j][5]   # (L + TWR ÷ (1 + volatilidade)) ÷ 2
+        if None in (si_, pd_, vo_, ac_):
+            return None
+        return (2 * pd_ * ac_ / (1 + vo_) + si_ / (1 + vo_)) / 2
     ordem = sorted([j for j in range(CRT_N) if clas_(j) is not None], key=lambda j: -clas_(j))
     for k, j in enumerate(ordem, 1):
         res[j][6] = k
@@ -16259,7 +16571,9 @@ def calcular_comp_rent():
     from datetime import datetime as dt_
     C = lambda c: get_column_letter(c)
     ops = [{"op": "escrever", "folha": FOLHA_CRT, "rng": "F7", "valores": [[gerado]]},
-           {"op": "escrever", "folha": FOLHA_CRT, "rng": f"E{CRT_L1}:K{CRT_L1 + CRT_N - 1}", "valores": res}]
+           {"op": "escrever", "folha": FOLHA_CRT, "rng": f"E{CRT_L1}:K{CRT_L1 + CRT_N - 1}", "valores": [r_[:7] for r_ in res]},
+           {"op": "escrever", "folha": FOLHA_CRT, "rng": f"M{CRT_L1}:M{CRT_L1 + CRT_N - 1}",          # V402: TIR
+            "valores": [[r_[7] if len(r_) > 7 else None] for r_ in res]}]
     grade = [["Data"] + [nomes_s[j] or " " for j in range(CRT_N)]]
     grade += [[dt_.strptime(l_[0], "%Y-%m-%d")] + l_[1:] for l_ in linhas]
     grade += [[None] * (CRT_N + 1)] * (CRT_PTS + 1 - len(grade))
