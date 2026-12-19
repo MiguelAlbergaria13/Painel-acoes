@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V405", "19/12/2026"
+VERSAO, DATA_VERSAO = "V406", "19/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1467,21 +1467,27 @@ def _pos_sufixos(tab, ms, moedas, ini, fim):
                 if m["ticker"] == t and m.get("qtd") and m.get("valor") and m.get("data")]
         if not px_o:
             continue
+        diag_ = []                                     # V406: porque é que nenhum sufixo serviu (no registo)
         for suf in (".DE", ".AS", ".L", ".MI", ".PA", ".F"):
             try:
                 t2, _ = _sim_cotacoes_eur([t + suf], {**(moedas or {}), t + suf: moeda_prevista(t + suf)}, ini, fim,
                                           ajustado=False)
-            except Exception:
+            except Exception as e_s:
+                diag_.append(f"{suf} erro {str(e_s)[:40]}")
                 continue
             if t2 is None or t + suf not in t2.columns or not t2[t + suf].notna().any():
+                diag_.append(f"{suf} sem dados")
                 continue
             s_ = t2[t + suf].ffill()
             rz = sorted(float(s_.asof(d)) / p for d, p in px_o if p and pd.notna(s_.asof(d)))
+            diag_.append(f"{suf} razão {rz[len(rz) // 2]:.2f}" if rz else f"{suf} sem datas comuns")
             if rz and 0.9 <= rz[len(rz) // 2] <= 1.11:
                 s_.name = t
                 tab = s_.to_frame() if tab is None else tab.drop(columns=[t], errors="ignore").join(s_, how="outer")
                 registo(f"gráfico da posição: {t} -> {t + suf}")
                 break
+        else:
+            registo(f"gráfico da posição: {t} sem cotação alternativa ({'; '.join(diag_)})")
     return tab
 
 
@@ -3798,6 +3804,14 @@ def registar_botao():
                       f"{os.path.dirname(os.path.dirname(outro))} — por isso às vezes abria o Excel dessa pasta. Passam "
                       "a usar esta. Para não voltar a acontecer, apaga ou muda o nome dessa pasta antiga.")
                 registo(f"protocolo: estava em {outro} (V{v_outro}); passa para {eu}")
+                if v_outro < v_eu:                     # V406: a cópia antiga deixa de poder correr (e de voltar a
+                    try:                               # registar os botões ou publicar no GitHub uma versão antiga)
+                        novo_ = outro + f".antigo_V{v_outro}"
+                        os.replace(outro, novo_)
+                        print(f"   a cópia antiga do script passou a {novo_} (já não corre).")
+                        registo(f"protocolo: cópia antiga desativada -> {novo_}")
+                    except Exception as e_r:
+                        registo(f"protocolo: não consegui desativar {outro}: {e_r}")
         except FileNotFoundError:
             pass
         except Exception as e_:
@@ -10635,6 +10649,20 @@ def enviar_compra_github():
         print("   aviso: escolhas da compra não enviadas para a app:", e)
 
 
+def _gh_versao_repo(cfg):
+    """V406: n.º da versão do _Painel_acoes.py que está no repositório (0 se não se conseguir saber)."""
+    try:
+        import urllib.request
+        u_ = f"https://raw.githubusercontent.com/{cfg.get('user', GH_USER)}/{cfg.get('repo', GH_REPO)}/main/_Painel_acoes.py"
+        req = urllib.request.Request(u_, headers={"Range": "bytes=0-120000", "User-Agent": "painel-acoes",
+                                                  "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            m_ = re.search(r'VERSAO, DATA_VERSAO = "V(\d+)"', r.read().decode("utf-8", errors="ignore"))
+        return int(m_.group(1)) if m_ else 0
+    except Exception:
+        return 0
+
+
 def publicar_github(html, versao="", dados=None):
     """Envia a página (cifrada) para o repositório; o GitHub Pages mostra-a em GH_URL ao fim de ~1 minuto. Depois de
     um ▶ ATUALIZAR envia também as definições (cifradas) e o script, para as atualizações automáticas no GitHub."""
@@ -10642,6 +10670,13 @@ def publicar_github(html, versao="", dados=None):
     if not cfg:
         return
     import urllib.error
+    v_rep = _gh_versao_repo(cfg)                     # V406: uma cópia antiga (p. ex. noutro PC) não publica por cima
+    v_eu = int(re.sub(r"\D", "", VERSAO) or 0)
+    if v_rep and v_rep > v_eu:
+        print(f"ATENÇÃO: este script é a {VERSAO}, mas no GitHub está a V{v_rep}: NÃO publiquei (a app e o servidor "
+              f"ficam com a versão mais recente). Esta cópia está em {os.path.abspath(__file__)} — usa a do Google Drive.")
+        registo(f"GitHub: não publicado ({VERSAO} < V{v_rep} no repositório)")
+        return
     try:
         pag = pagina_cifrada(html, cfg["senha"])
         _enviar_github(cfg, "index.html", pag, GH_RAMO_PAGINA)       # gh-pages (o das atualizações automáticas)
