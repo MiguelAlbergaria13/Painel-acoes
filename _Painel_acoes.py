@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V404", "18/12/2026"
+VERSAO, DATA_VERSAO = "V405", "19/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -12885,7 +12885,7 @@ CMP_ESP_TXT = "Contar com os «esperar» (x)"     # V226: D10
 CMP_ESP_FORA = 'AND(UPPER(TRIM($D$10))<>"X",ISNUMBER(SEARCH(": esperar",${c}{r})))'   # V226: «esperar» fora da conta
 CMP_L0 = 21                     # primeira linha da tabela de resultados da folha Compra (V163: 13 -> 19; V166: 21)
 CMP_NFIX = 5                    # V163: títulos fixos por grupo (ticker + % do grupo); V166: 3 -> 5
-CMP_FIX_L = 13                  # 1.ª linha dos fixos (ações: C nome, D ticker, E %; ETFs: G nome, H ticker, I %)
+CMP_FIX_L = 13                  # 1.ª linha dos fixos (ações: C nome, D ticker, E rentab., F %; ETFs (V405): G:H nome, I ticker, J rentab., K %)
 CMP_FIX_TK = "Ticker (automático)"   # V164: o nome escolhe-se numa lista; o ticker vem sozinho
 CMP_MAX = 600                   # V258: eram 150
 CMP_T212_CAB = "Plataforma"    # V310: coluna F (V358: «Plataforma»: Trading212 ou IBKR, era «Trading212»)
@@ -13059,16 +13059,17 @@ def folha_compra(wb):
     lng, lnt, lnv = (get_column_letter(COL[k_]) for k_ in ("nota_glob", "nota_glob", "nivel_preco"))   # V221: Nota Global
     from openpyxl.formatting.rule import FormulaRule as FRn_
     for (cn, ct, cnt_, cp_, rot, k, fl_) in (("C", "D", "E", "F", "Ações fixas", "fixos_a", FOLHA_A2),
-                                             ("G", "H", "I", "J", "ETFs fixos", "fixos_e", FOLHA_E2)):
-        dv = DV_(type="list", formula1=f"='{fl_}'!${la}${L0 + 1}:${la}${L0 + MAX_LINHAS}", allow_blank=True)
-        dv.error, dv.errorTitle = f"Escolhe um nome da lista (folha {fl_}).", "Fixos"
-        ws.add_data_validation(dv)
-        dv.add(f"{cn}{CMP_FIX_L}:{cn}{CMP_FIX_L + CMP_NFIX - 1}")
-        for c_, h_ in ((cn, rot + " (escolhe na lista)"), (ct, CMP_FIX_TK), (cnt_, "Rentabilidade (%/ano)"), (cp_, "% do grupo")):
+                                             ("G", "I", "J", "K", "ETFs fixos", "fixos_e", FOLHA_E2)):   # V405: G:H nome
+        juntar = cn == "G"                        # V405: o nome dos ETFs em G:H (mais largo); sem listas (escreve-se)
+        for c_, h_ in ((cn, rot + " (escreve o nome ou o ticker)"), (ct, CMP_FIX_TK), (cnt_, "Rentabilidade (%/ano)"),
+                       (cp_, "% do grupo")):
             c = ws[f"{c_}{CMP_FIX_L - 1}"]
             c.value = h_
             c.font, c.fill = Font(bold=True, color="FFFFFF", size=9), PatternFill("solid", fgColor="1F4E79")
             c.alignment = Alignment(horizontal="center", wrap_text=True)
+        if juntar:
+            ws[f"H{CMP_FIX_L - 1}"].fill = PatternFill("solid", fgColor="1F4E79")
+            ws.merge_cells(f"G{CMP_FIX_L - 1}:H{CMP_FIX_L - 1}")
         fx_ = p.get(k) or []
         for i in range(CMP_NFIX):
             r = CMP_FIX_L + i
@@ -13078,12 +13079,16 @@ def folha_compra(wb):
                 c = ws[f"{c_}{r}"]
                 c.value, c.fill, c.border, c.number_format = v_, amarelo, borda, fm
                 c.font, c.alignment = Font(bold=True), Alignment(horizontal=al)
-            ws[f"{ct}{r}"] = (f'=IF(TRIM({cn}{r})="","",IFERROR(INDEX(\'{fl_}\'!${lt}:${lt},MATCH({cn}{r},\'{fl_}\'!${la}:${la},0)),'
+            if juntar:
+                ws[f"H{r}"].fill, ws[f"H{r}"].border = amarelo, borda
+                ws.merge_cells(f"G{r}:H{r}")
+            mt = (f"IFERROR(MATCH({cn}{r},'{fl_}'!${la}:${la},0),IFERROR(MATCH(UPPER(TRIM({cn}{r})),'{fl_}'!${lt}:${lt},0),"
+                  f"MATCH(\"*\"&TRIM({cn}{r})&\"*\",'{fl_}'!${la}:${la},0)))")   # V405: nome, ticker ou parte do nome
+            ws[f"{ct}{r}"] = (f'=IF(TRIM({cn}{r})="","",IFERROR(INDEX(\'{fl_}\'!${lt}:${lt},{mt}),'
                               f'"não está na folha {fl_}"))')
             ws[f"{ct}{r}"].font = Font(color="1F4E79", size=9)
             ws[f"{ct}{r}"].alignment = Alignment(horizontal="center")
-            mt = f"MATCH({cn}{r},'{fl_}'!${la}:${la},0)"        # V292: a Rentabilidade da folha
-            lrt = get_column_letter(COL["rentab"])
+            lrt = get_column_letter(COL["rentab"])               # V292: a Rentabilidade da folha
             ws[f"{cnt_}{r}"] = f'=IF(TRIM({cn}{r})="","",IFERROR(INDEX(\'{fl_}\'!${lrt}:${lrt},{mt}),""))'
             ws[f"{cnt_}{r}"].number_format, ws[f"{cnt_}{r}"].font = "0.0%", Font(bold=True)
             ws[f"{cnt_}{r}"].alignment = Alignment(horizontal="center")
@@ -13100,6 +13105,8 @@ def folha_compra(wb):
                            f'"Soma dos fixos (o resto, "&TEXT(1-({sm}),"0.0%")&", vai pela Rentabilidade)"))')
         ws[f"{cn}{rs}"].font = Font(italic=True, size=9, color="7030A0")
         ws[f"{cn}{rs}"].alignment = Alignment(horizontal="right")
+        if juntar:
+            ws.merge_cells(f"G{rs}:J{rs}")
         ws[f"{cp_}{rs}"] = f"={sm}"
         ws[f"{cp_}{rs}"].number_format, ws[f"{cp_}{rs}"].font = "0.0%", Font(bold=True, color="7030A0")
         ws[f"{cp_}{rs}"].alignment = Alignment(horizontal="center")
@@ -13313,15 +13320,21 @@ def _compra_ler_opcoes(ex):
         cab_pg = ""
     versao_ok = not (cab_t != CMP_CAB[0] or cab_p != "% do grupo" or cab_t2 != CMP_T212_CAB
                      or cab_pg != CMP_CAB[ord(CPS) - 65])   # V166/V167/V310; V360: coluna L = peso geral
+    try:                                          # V405: ETFs fixos em G:H (nome), I (ticker), J, K (%)?
+        e405 = txt(ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"I{CMP_FIX_L - 1}"}])[0][0][0]) == CMP_FIX_TK
+    except Exception:
+        e405 = False
+    p["e405"] = e405
     if cab_fx in ("Ticker", CMP_FIX_TK):          # V163: ticker escrito; V164: nome escolhido na lista (C/G)
         nv = cab_fx == CMP_FIX_TK
         rf = ex.ops([{"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{'C' if nv else 'D'}{CMP_FIX_L}:F{fl}"},
-                     {"op": "ler", "folha": FOLHA_COMPRA, "rng": f"{'G' if nv else 'H'}{CMP_FIX_L}:J{fl}"}])
+                     {"op": "ler", "folha": FOLHA_COMPRA, "rng": f"G{CMP_FIX_L}:K{fl}" if e405 else
+                      f"{'G' if nv else 'H'}{CMP_FIX_L}:J{fl}"}])
         for k, tab_ in zip(("fixos_a", "fixos_e"), rf):
             lst = []
             for lin in tab_:
                 nm_ = txt(lin[0]).strip() if nv else ""
-                tk_ = txt(lin[1] if nv else lin[0]).strip().upper()
+                tk_ = txt((lin[2] if (e405 and k == "fixos_e") else lin[1]) if nv else lin[0]).strip().upper()
                 if tk_.startswith("NÃO ESTÁ") or tk_.startswith("="):   # sem valor (fórmula por calcular): vai pelo nome
                     tk_ = ""
                 pc_ = _num_ou(lin[-1])
@@ -13485,7 +13498,7 @@ def calcular_compra():
     for nome_g, grupo, mn, valor, k_fx, c_fx in (("Ações", acoes, p["min_a"], p["total"] * pa_ if pa_ is not None else p["total"],
                                                   "fixos_a", "F"),
                                                  ("ETFs", etfs, p["min_e"], p["total"] * (1 - pa_) if pa_ is not None else p["total"],
-                                                  "fixos_e", "J")):
+                                                  "fixos_e", "K" if p.get("e405") else "J")):   # V405
         fixos, forc = [], []                      # V163: (d, linha da % na folha); V294: forçados sem %
         for i_, (tk_, pc_, *_) in enumerate(p.get(k_fx) or []):
             d_ = por_tk.get(tk_)
@@ -13674,7 +13687,7 @@ def calcular_compra():
             ops_.append({"op": "fonte", "folha": FOLHA_COMPRA, "rng": f"A{CMP_L0 + i_}:{CPJ}{CMP_L0 + i_}", "tam": 9,
                          "negrito": True, "cor": "000000"})
     if cab_fx in ("Ticker", CMP_FIX_TK):          # fixos arrumados (sem buracos, % como fração)
-        for k, cn_, cp2_, ct_ in (("fixos_a", "C", "F", "D"), ("fixos_e", "G", "J", "H")):
+        for k, cn_, cp2_, ct_ in (("fixos_a", "C", "F", "D"), ("fixos_e", "G", "K", "I") if p.get("e405") else ("fixos_e", "G", "J", "H")):
             lst = [list(x) + [None] * 3 for x in (p.get(k) or [])] + [[None, None, None]] * CMP_NFIX
             rng_ = lambda c: f"{c}{CMP_FIX_L}:{c}{CMP_FIX_L + CMP_NFIX - 1}"
             if cab_fx == CMP_FIX_TK:
