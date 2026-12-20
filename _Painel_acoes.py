@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V413", "20/12/2026"
+VERSAO, DATA_VERSAO = "V414", "20/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -12953,6 +12953,158 @@ def _nota_txt_formula(cel, lims=None):
             f'"= Compra","= abaixo de Compra (Manter): entram títulos que o painel não aconselha comprar"))),"")')
 
 
+# ---------------------------------------------------------------- V414: sinal de mercado (folha Compra, L12:N18)
+FICH_SINAL_M = os.path.join(PASTA_AUX, BASE + "_sinal_mercado.json")
+SM_IND = {"^GSPC": "S&P 500", "^STOXX": "STOXX 600"}
+SM_NIVEIS = [(-3.5, "Venda forte", "C00000"), (-1.5, "Venda moderada", "ED7D31"), (1.5, "Indiferente", "A6A6A6"),
+             (3.5, "Compra moderada", "70AD47"), (99, "Compra forte", "00B050")]
+SM_EXPLICA = ("Sinal de mercado (só informação; não muda nada na compra). Contrário ao mercado: quedas anormais "
+              "dão pontos de compra, subidas anormais dão pontos de venda. Para o S&P 500 e o STOXX 600 (média dos dois): "
+              "variação de 5 e 10 dias em desvios-padrão dos últimos 3 anos (≤ −2: +2; ≤ −1: +1; ≥ 1: −1; ≥ 2: −2); "
+              "distância à média de 200 dias, também em desvios-padrão (igual); RSI de 14 dias (< 25: +2; < 30: +1; "
+              "> 70: −1; > 75: −2). VIX: > 30: +2; > 25: +1; < 13 com o mercado esticado: −1. Soma de −8 a +8: "
+              "≤ −3,5 venda forte; ≤ −1,5 venda moderada; até +1,5 indiferente; até +3,5 compra moderada; acima compra "
+              "forte. Histórico: em cada sexta-feira desde 2003, quanto subiu o S&P 500 nos 3 meses seguintes, por nível.")
+
+
+def _sm_nivel(s):
+    for lim, nome, cor in SM_NIVEIS:
+        if s <= lim if lim < 0 else s < lim:
+            return nome, cor
+    return SM_NIVEIS[-1][1:]
+
+
+def _sm_pontos(z, lim1=1.0, lim2=2.0):
+    import numpy as np
+    return np.select([z <= -lim2, z <= -lim1, z >= lim2, z >= lim1], [2.0, 1.0, -2.0, -1.0], 0.0)
+
+
+def _sm_calcular(cl):
+    """cl: DataFrame de fechos (^GSPC, ^STOXX, ^VIX). -> (Series de pontos, dict de componentes do último dia)."""
+    import numpy as np
+    import pandas as pd
+    W = 756
+    zs = lambda x: (x - x.rolling(W, min_periods=250).mean()) / x.rolling(W, min_periods=250).std()
+    tot_i, comp = [], {}
+    for tk in SM_IND:
+        if tk not in cl.columns:
+            continue
+        p_ = cl[tk].dropna()
+        z_v = (zs(p_ / p_.shift(5) - 1) + zs(p_ / p_.shift(10) - 1)) / 2
+        z_d = zs(p_ / p_.rolling(200).mean() - 1)
+        dlt = p_.diff()
+        up = dlt.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+        dn = (-dlt.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+        rsi = 100 - 100 / (1 + up / dn.replace(0, np.nan))
+        p_rsi = pd.Series(np.select([rsi < 25, rsi < 30, rsi > 75, rsi > 70], [2.0, 1.0, -2.0, -1.0], 0.0), index=p_.index)
+        pts = (pd.Series(_sm_pontos(z_v), index=p_.index) + pd.Series(_sm_pontos(z_d), index=p_.index) + p_rsi)
+        pts[z_v.isna() | z_d.isna()] = np.nan
+        tot_i.append(pts.rename(tk))
+        comp[tk] = {"r10": float(p_.iloc[-1] / p_.iloc[-11] - 1), "z": float(z_v.iloc[-1]), "zd": float(z_d.iloc[-1]),
+                    "d200": float(p_.iloc[-1] / p_.rolling(200).mean().iloc[-1] - 1), "rsi": float(rsi.iloc[-1])}
+    if not tot_i:
+        return None, {}
+    pi = pd.concat(tot_i, axis=1).ffill(limit=3).mean(axis=1)
+    est = pd.concat([pd.Series(_sm_pontos(zs(cl[tk].dropna() / cl[tk].dropna().rolling(200).mean() - 1)),
+                               index=cl[tk].dropna().index) for tk in SM_IND if tk in cl.columns], axis=1).mean(axis=1)
+    if "^VIX" in cl.columns:
+        vx = cl["^VIX"].reindex(pi.index).ffill(limit=3)
+        pv = pd.Series(np.select([vx > 30, vx > 25, (vx < 13) & (est.reindex(pi.index) < 0)], [2.0, 1.0, -1.0], 0.0),
+                       index=pi.index)
+        comp["vix"] = float(vx.iloc[-1])
+    else:
+        pv = 0.0
+    return (pi + pv).dropna(), comp
+
+
+def sinal_mercado(forcar=False):
+    """V414: sinal de mercado do dia (guardado em _sinal_mercado.json; recalculado 1 vez por dia ou com forcar)."""
+    import pandas as pd
+    hoje = datetime.now().strftime("%Y-%m-%d")
+    c_ = _ler_json(FICH_SINAL_M, {})
+    if c_.get("dia") == hoje and not forcar and c_.get("nivel"):
+        return c_
+    try:
+        yf = _yf()
+        tks = list(SM_IND) + ["^VIX"]
+        d_ = yf.download(tks, start="1999-01-01", progress=False, auto_adjust=False, threads=True)
+        cl = d_["Close"] if isinstance(d_.columns, pd.MultiIndex) else d_[["Close"]].rename(columns={"Close": tks[0]})
+        cl = cl.dropna(how="all")
+        s_, comp = _sm_calcular(cl)
+        if s_ is None or not len(s_):
+            raise ValueError("sem cotações")
+        sp = cl["^GSPC"].dropna()
+        fwd = (sp.shift(-63) / sp - 1).reindex(s_.index)
+        sem = s_[s_.index.dayofweek == 4]
+        sem = sem[sem.index >= "2003-01-01"]
+        hist = {}
+        for lim, nome, cor in SM_NIVEIS:
+            ks = [d for d in sem.index if _sm_nivel(sem[d])[0] == nome and pd.notna(fwd.get(d))]
+            if ks:
+                r_ = fwd.reindex(ks)
+                hist[nome] = [len(ks), float(r_.mean()), float((r_ > 0).mean())]
+        r_all = fwd.reindex(sem.index).dropna()
+        hist["Todas"] = [len(r_all), float(r_all.mean()), float((r_all > 0).mean())]
+        sc = float(s_.iloc[-1])
+        nome, cor = _sm_nivel(sc)
+        porq = []
+        for tk, nm in SM_IND.items():
+            if tk in comp:
+                k = comp[tk]
+                porq.append(f"{nm} {k['r10']:+.1%} em 10 dias, {k['d200']:+.0%} da média de 200 d, RSI {k['rsi']:.0f}")
+        if "vix" in comp:
+            porq.append(f"VIX {comp['vix']:.0f}")
+        c_ = {"dia": hoje, "data": s_.index[-1].strftime("%d/%m/%Y"), "pontos": sc, "nivel": nome, "cor": cor,
+              "porque": " · ".join(porq), "hist": hist}
+        _gravar_json(FICH_SINAL_M, c_)
+        registo(f"sinal de mercado: {nome} ({sc:+.1f})")
+    except Exception as e:
+        registo(f"sinal de mercado: {e}")
+        if not c_.get("nivel"):
+            return None
+    return c_
+
+
+def _sm_celulas(sm):
+    """V414: [(célula, valor, tam, negrito, cor)] para L12:N18 da Compra."""
+    if not sm:
+        return [("L12", "Sinal de mercado", 10, True, "1F4E79"), ("L13", "●", 26, False, "D9D9D9"),
+                ("M13", "sem dados", 12, True, "808080"), ("M14", "", 9, False, "808080"), ("L16", "", 9, False, "808080"),
+                ("L17", "", 9, False, "808080"), ("L18", "", 9, False, "808080")]
+    h = sm.get("hist") or {}
+    ab = {"Compra forte": "CF", "Compra moderada": "CM", "Indiferente": "Ind", "Venda moderada": "VM", "Venda forte": "VF"}
+    lin = lambda ks: " · ".join(f"{ab[k]} {h[k][1]:+.1%} (subiu {h[k][2]:.0%}, {h[k][0]} sem.)" for k in ks if k in h)
+    return [("L12", "Sinal de mercado (S&P 500 + STOXX 600 + VIX)", 10, True, "1F4E79"),
+            ("L13", "●", 26, False, sm["cor"]),
+            ("M13", sm["nivel"], 13, True, sm["cor"]),
+            ("M14", f"{sm['pontos']:+.1f} pontos (−8 a +8) · fecho de {sm['data']}", 9, False, "595959"),
+            ("L16", sm.get("porque", ""), 9, False, "595959"),
+            ("L17", "S&P 500 3 meses depois (sextas desde 2003): " + lin(["Compra forte", "Compra moderada"]), 9, False, "595959"),
+            ("L18", lin(["Indiferente", "Venda moderada", "Venda forte"])
+             + (f" · todas {h['Todas'][1]:+.1%} (subiu {h['Todas'][2]:.0%})" if "Todas" in h else ""), 9, False, "595959")]
+
+
+def _sm_ops(sm):
+    ops_ = []
+    for cel, v, tam, neg, cor in _sm_celulas(sm):
+        ops_.append({"op": "escrever", "folha": FOLHA_COMPRA, "rng": cel, "valores": [[v]]})
+        ops_.append({"op": "fonte", "folha": FOLHA_COMPRA, "rng": cel, "tam": tam, "negrito": neg, "cor": cor})
+    return ops_
+
+
+def _sm_folha(ws, sm):
+    from openpyxl.comments import Comment
+    for cel, v, tam, neg, cor in _sm_celulas(sm):
+        ws[cel] = v
+        ws[cel].font = Font(size=tam, bold=neg, color=cor)
+    ws.merge_cells("L13:L14")
+    ws["L13"].alignment = Alignment(horizontal="center", vertical="center")
+    ws["M13"].alignment = Alignment(vertical="bottom")
+    ws["M14"].alignment = Alignment(vertical="top")
+    ws["L12"].comment = Comment(SM_EXPLICA, "Painel")
+    ws["L12"].comment.width, ws["L12"].comment.height = 420, 260
+
+
 def folha_compra(wb):
     """Folha Compra (entre ETFs e Procurar): quanto comprar de cada título, a partir de um valor total, da divisão
     ações/ETFs e da nota pelo negócio/preço mínima de cada grupo. Valor de cada título proporcional à nota pelo negócio/preço."""
@@ -13261,6 +13413,10 @@ def folha_compra(wb):
         elif list(lin[:6]) == list(CMP_CAB[:6]):
             for j_ in range(1, len(CMP_CAB) + 1):
                 ws.cell(CMP_L0 + i, j_).font = Font(bold=True, size=9)
+    try:                                           # V414: sinal de mercado
+        _sm_folha(ws, sinal_mercado())
+    except Exception as e_:
+        registo(f"sinal de mercado (folha): {e_}")
     ws.freeze_panes = None                         # sem painéis fixos
 
 
@@ -13723,6 +13879,10 @@ def calcular_compra():
     ops_ = [{"op": "escrever", "folha": FOLHA_COMPRA, "rng": f"A{CMP_L0}:{get_column_letter(len(CMP_CAB))}{CMP_L0 + CMP_MAX - 1}",
              "valores": vazio}]
     ops_ += _cmp_ops_fontes(linhas)                # V235
+    try:                                           # V414: sinal de mercado
+        ops_ += _sm_ops(sinal_mercado())
+    except Exception as e_:
+        registo(f"sinal de mercado: {e_}")
     for i_, lin in enumerate(linhas[:CMP_MAX]):    # V358: título e cabeçalho da tabela IBKR em negrito
         if txt(lin[2]).startswith("IBKR - Resultado"):
             ops_.append({"op": "fonte", "folha": FOLHA_COMPRA, "rng": f"C{CMP_L0 + i_}", "tam": 12, "negrito": True,
