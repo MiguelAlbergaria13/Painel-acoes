@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V406", "19/12/2026"
+VERSAO, DATA_VERSAO = "V407", "19/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1396,6 +1396,10 @@ def pos_serie(movs, moedas):
     tab = None
     if ms:
         tab, _ = _sim_cotacoes_eur(sorted({m["ticker"] for m in ms}), moedas, ini, fim, ajustado=False)
+        try:                                          # V407: também aqui (exportação da Trading 212): ABEA -> ABEA.DE...
+            tab = _pos_sufixos(tab, [m for m in ms if m.get("valor") and m.get("data")], moedas, ini, fim)
+        except Exception as e_:
+            registo(f"gráfico da posição: sufixos: {e_}")
         if tab is not None and len(tab.columns):
             tab = tab.ffill()
             tab = tab.loc[tab.notna().any(axis=1)]
