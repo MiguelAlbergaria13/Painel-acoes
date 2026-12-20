@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V411", "20/12/2026"
+VERSAO, DATA_VERSAO = "V413", "20/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3529,7 +3529,9 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L26",   # V411: F13 também perda mín.
+MARCAS_FIXAS = {"Simulador": "sim-L28",   # V413: F13 ativa nas opções de perdas
+                  # V412: + «Vender perdas dia a dia»
+                  # V411: F13 também perda mín.
                   # V410: + «Vender só as perdas»
                   # V408/V409: refeito 1 vez (opções «Rodar perdas»)
                 "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
@@ -14191,7 +14193,7 @@ def _sim_cod(t):
 SIM_RODAR = ["Só compras", "Rodar a carteira (vende e roda tudo)", "Rodar os juros dos títulos com lucro acima de F13",
              "Rodar capital+juros dos títulos com lucro acima de F13",
              "Rodar perdas · conjunto", "Rodar perdas · por grupo",
-             "Vender só as perdas"]                              # V410   # V408/V409: vende as em perda + ganhos até 99,9%
+             "Vender só as perdas", "Vender perdas dia a dia"]   # V410; V412   # V408/V409: vende as em perda + ganhos até 99,9%
 
 
 def _sim_rodar_cod(v):
@@ -14199,6 +14201,8 @@ def _sim_rodar_cod(v):
     t_ = txt(v).strip().lower()
     if t_.startswith("vender só as perdas"):          # V410: 6 = vende só as em perda (no conjunto)
         return 6
+    if t_.startswith("vender perdas dia a dia"):      # V412: 7 = em cada dia vende as com perda ≥ F13 (fica em conta)
+        return 7
     if t_.startswith("rodar as perdas") or t_.startswith("rodar perdas"):   # V408: vende as em perda e ganhos até
         return 5 if "grupo" in t_ else 4              # 99,9% das perdas; V409: 4 = no conjunto, 5 = em cada grupo
     return 2 if t_.startswith("rodar os juros") else 3 if t_.startswith("rodar capital") else \
@@ -14484,11 +14488,13 @@ def folha_simulador(wb):
         if rng_ == "F7":                                  # V236: vazia = sem divisão -> cinzento
             f_ = f"OR({f_},ISBLANK($F$7))"
         if rng_ == "F13":                                 # V234: só com «Rodar os juros» / «Rodar capital+juros»
-            f_ = f'OR({f_},NOT(ISNUMBER(SEARCH("lucro acima",$C$10))))'
+            f_ = (f'OR({f_},NOT(OR(ISNUMBER(SEARCH("lucro acima",$C$10)),'
+                  f'ISNUMBER(SEARCH("perdas",$C$10)))))')   # V413: também nas opções de perdas
         ws.conditional_formatting.add(rng_, FormulaRule(formula=[f_], fill=cinza, font=Font(color="BFBFBF")))
     ws["G13"] = ("(C13: a nota escolhida em F10, 0-5. Opções 5, 8, 10, 12: não se compra nenhum título com nota abaixo "
                  "disto na data da compra; opções 9 e 11: só entram os de nota de hoje ≥ isto; vazio = sem mínimo. Na 3 e "
-                 "na 6 a nota mínima é a F6 · F13: lucro do título (valor / o que custou − 1) a partir do qual se roda)")
+                 "na 6 a nota mínima é a F6 · F13: lucro do título (valor / o que custou − 1) a partir do qual se roda; nas opções "
+                 "de perdas, a perda mínima para vender, com ou sem sinal)")
     ws["G13"].font = Font(italic=True, size=9, color="808080")
     ws["G11"] = ("(opção 0: o N de ações/ETFs, a % em ações e a distribuição vêm da folha Compra (M4:M5, D7, M7); "
                  "o investimento inicial (F4) e cada reforço (F5) dividem-se por essa % · opções 7, 8: cada reforço põe estes valores em cada parte, na "
@@ -19349,8 +19355,26 @@ def _sim_din_gen(tab, notas, compras, modo, limite, rodar, minimo=None, ordem=No
     caixa, fluxos, investido, val, inv = 0.0, [], 0.0, [], []
     verificar = set(verificar or [])
     sem_escolha = 0
+    caixa_sl = 0.0                                     # V412: dinheiro das vendas diárias à espera da compra seguinte
     for dia in idx:
         px = tab.loc[dia]
+        if rodar == 7 and unid:                        # V412: perdas dia a dia — só o que está comprado
+            for t in list(unid):
+                u_, c_ = unid[t], custo.get(t, 0.0)
+                if not u_ or c_ <= 0 or pd.isna(px.get(t)) or not px[t] > 0:
+                    continue
+                v_ = u_ * px[t]
+                if v_ < c_ * (1.0 - abs(lucro)) and v_ < c_:
+                    r4_ = _SIM_LOCAL.setdefault("rot4", {})
+                    cx_ = v_ * (_SIM_LOCAL.get("fx_rot") or {}).get(t, 0.0)
+                    r4_["perdas"] = r4_.get("perdas", 0.0) + (c_ - v_)
+                    r4_["vezes"] = r4_.get("vezes", 0) + 1
+                    r4_["vendido"] = r4_.get("vendido", 0.0) + v_
+                    r4_["cambio"] = r4_.get("cambio", 0.0) + cx_
+                    vendido[t] = vendido.get(t, 0.0) + v_
+                    caixa += v_ - cx_
+                    caixa_sl += v_ - cx_
+                    unid[t], custo[t] = 0.0, 0.0
         # dia de compra; ou, com dinheiro à espera, um dia de verificação (1.º dia de bolsa de cada mês)
         if dia in planos or (caixa > 0.01 and dia in verificar):
             entra = planos.get(dia, 0.0)
@@ -19424,6 +19448,8 @@ def _sim_din_gen(tab, notas, compras, modo, limite, rodar, minimo=None, ordem=No
                         unid[t] *= (1.0 - f_)
                         custo[t] = custo.get(t, 0.0) * (1.0 - f_)
                 caixa += rot_caixa
+            if rodar == 7:                             # V412: câmbio na recompra do dinheiro das vendas diárias
+                rot_caixa = min(caixa_sl, caixa)
             dinheiro = entra + caixa
             frac_rot = (rot_caixa / dinheiro) if rot_caixa and dinheiro > 0 else 0.0   # V408: parte vinda das vendas
             if fx_p:                                    # V294: a % do grupo das forçadas (em proporção se passar de 100%)
@@ -19460,6 +19486,7 @@ def _sim_din_gen(tab, notas, compras, modo, limite, rodar, minimo=None, ordem=No
                     inv_t[t] = inv_t.get(t, 0.0) + parte
                     custo[t] = custo.get(t, 0.0) + parte
                 caixa = 0.0
+                caixa_sl = 0.0
             else:
                 caixa = dinheiro
         tot = caixa + sum(u * px[t] for t, u in unid.items() if u and pd.notna(px.get(t)))
@@ -20684,7 +20711,14 @@ def simular():
                         "a parte desse título fica guardada e é comprada no 1.º dia em que deixa de esperar"))
     rod_txt = txt(p.get("rodar")).replace("F13", f"{(p.get('lucro_rodar') or 0):.0%}")   # V234
     r4_ = _SIM_LOCAL.get("rot4") or {}
-    if _sim_rodar_cod(p.get("rodar")) == 6:                 # V410
+    if _sim_rodar_cod(p.get("rodar")) == 7:                 # V412
+        rod_txt = (f"vender perdas dia a dia: em cada dia de bolsa vende-se o título comprado que perde ≥ "
+                   f"{abs(p.get('lucro_rodar') or 0):.0%} (F13); o dinheiro fica na conta e junta-se à compra seguinte; "
+                   f"câmbio {SIM_FX_T212:.2%} nas vendas e recompras fora do euro"
+                   + (f" — {r4_.get('vezes', 0)} vendas, vendidos {r4_.get('vendido', 0):,.0f} €, perdas realizadas "
+                      f"{r4_.get('perdas', 0):,.0f} €, câmbio {r4_.get('cambio', 0):,.0f} €" if r4_.get("vezes")
+                      else " — nenhuma venda"))
+    elif _sim_rodar_cod(p.get("rodar")) == 6:               # V410
         rod_txt = ("vender só as perdas: em cada compra vendem-se todos os títulos com perda "
                    f"≥ {abs(p.get('lucro_rodar') or 0):.0%} (F13; ações e ETFs) e o dinheiro "
                    "entra na compra normal dessa data, que pode voltar a comprar os mesmos; câmbio "
