@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V407", "19/12/2026"
+VERSAO, DATA_VERSAO = "V409", "20/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3529,7 +3529,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L22", "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
+MARCAS_FIXAS = {"Simulador": "sim-L24",   # V408/V409: refeito 1 vez (opções «Rodar perdas»)
+                "Critérios": "crit-L1"}   # V349: Simulador refeito 1 vez (botão ▶ ESTUDAR «ESPERAR»)   # V332: Critérios mantém as tuas cores   # V332: botão por cima dos resultados   # V321: 20000 linhas no detalhe   # V302: o Histórico saiu   # V221: os dois refeitos 1 vez   # V217: Simulador refeito 1 vez; V218: Histórico refeito (2 gráficos por título)
 
 
 def _cf_nao_padrao(ws, celulas):
@@ -14186,14 +14187,18 @@ def _sim_cod(t):
             return k
     return 2
 SIM_RODAR = ["Só compras", "Rodar a carteira (vende e roda tudo)", "Rodar os juros dos títulos com lucro acima de F13",
-             "Rodar capital+juros dos títulos com lucro acima de F13"]   # V234: + rodar ganhos / posições com lucro
+             "Rodar capital+juros dos títulos com lucro acima de F13",
+             "Rodar perdas · conjunto", "Rodar perdas · por grupo"]   # V408/V409: vende as em perda + ganhos até 99,9%
 
 
 def _sim_rodar_cod(v):
     """0 só compras, 1 rodar tudo, 2 rodar os juros (o lucro), 3 rodar capital+juros (com lucro acima de F13)."""
     t_ = txt(v).strip().lower()
+    if t_.startswith("rodar as perdas") or t_.startswith("rodar perdas"):   # V408: vende as em perda e ganhos até
+        return 5 if "grupo" in t_ else 4              # 99,9% das perdas; V409: 4 = no conjunto, 5 = em cada grupo
     return 2 if t_.startswith("rodar os juros") else 3 if t_.startswith("rodar capital") else \
         1 if t_.startswith("rodar a carteira") else 0
+SIM_FX_T212 = 0.0015                                   # V408: câmbio da Trading 212 (títulos fora do euro)
 SIM_ENTRE = ["Ações e ETFs", "Só ações", "Só ETFs"]
 SIM_ESPERA = ["Comprar todas", "Só as que não dizem «esperar»"]   # V209
 SIM_PADRAO = {"ini_sim": "Sim", "ini_val": 10000, "per": "Mensal", "per_val": 200, "comprar": SIM_COMPRAR[0],
@@ -19257,8 +19262,73 @@ def _beta_em(serie, dia, t=""):
     return None if v is None or pd.isna(v) else round(float(v), 2)
 
 
-def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, ordem=None, verificar=None, lucro=None,
-                         as_notas=False, rodar_n=None, forcados=None):
+def _rot4_plano(pos_):
+    """V409: rodar as perdas. pos_ = {chave: (valor, custo)} -> ([(chave, fração vendida, valor vendido)], dinheiro
+    recebido já sem o câmbio). Vende tudo o que está em perda e, dos que ganham (primeiro os de maior ganho), o
+    necessário para realizar ganhos até 99,9% dessas perdas."""
+    fxr_, r4_ = _SIM_LOCAL.get("fx_rot") or {}, _SIM_LOCAL.setdefault("rot4", {})
+    perd_ = [k for k, (v_, c_) in pos_.items() if v_ < c_]
+    L_ = sum(pos_[k][1] - pos_[k][0] for k in perd_)
+    if L_ <= 0:
+        return [], 0.0
+    vendas_ = [(k, 1.0) for k in perd_]
+    orc_ = 0.999 * L_
+    for k, g_ in sorted(((k, v_ - c_) for k, (v_, c_) in pos_.items() if v_ > c_), key=lambda x: -x[1]):
+        if orc_ <= 1e-9:
+            break
+        f_ = min(1.0, orc_ / g_)
+        vendas_.append((k, f_))
+        orc_ -= f_ * g_
+        r4_["ganhos"] = r4_.get("ganhos", 0.0) + f_ * g_
+    r4_["perdas"] = r4_.get("perdas", 0.0) + L_
+    r4_["vezes"] = r4_.get("vezes", 0) + 1
+    out, rec = [], 0.0
+    for k, f_ in vendas_:
+        v_ = pos_[k][0] * f_
+        cx_ = v_ * fxr_.get(k[-1] if isinstance(k, tuple) else k, 0.0)
+        r4_["cambio"] = r4_.get("cambio", 0.0) + cx_
+        r4_["vendido"] = r4_.get("vendido", 0.0) + v_
+        rec += v_ - cx_
+        out.append((k, f_, v_))
+    return out, rec
+
+
+def _sim_correr_dinamico(*a, **k):
+    """V409: corre _sim_din_gen (sem rotação global das perdas)."""
+    gen = _sim_din_gen(*a, **k)
+    try:
+        while True:
+            next(gen)
+    except StopIteration as e:
+        return e.value
+
+
+def _sim_rot_conjunto(gens):
+    """V409: rodar as perdas no conjunto (ações + ETFs em simultâneo): os geradores de cada grupo param em cada dia de
+    compra com as suas posições; vende-se no conjunto e o dinheiro reparte-se pelos grupos como o valor desse dia."""
+    res, pend = [None] * len(gens), {}
+    def avanca(i, envio=None):
+        try:
+            pend[i] = gens[i].send(envio) if envio is not None else next(gens[i])
+        except StopIteration as e:
+            res[i] = e.value
+            pend.pop(i, None)
+    for i in range(len(gens)):
+        avanca(i)
+    while pend:
+        d0 = min(v[0] for v in pend.values())
+        juntos = [i for i, v in pend.items() if v[0] == d0]
+        pos_ = {(i, t): vc for i in juntos for t, vc in pend[i][1].items()}
+        vendas_, rec = _rot4_plano(pos_)
+        ent = {i: pend[i][2] for i in juntos}
+        s_e = sum(ent.values()) or 1.0
+        for i in juntos:
+            avanca(i, ([(t, f_, v_) for (j, t), f_, v_ in vendas_ if j == i], rec * ent[i] / s_e))
+    return res
+
+
+def _sim_din_gen(tab, notas, compras, modo, limite, rodar, minimo=None, ordem=None, verificar=None, lucro=None,
+                 as_notas=False, rodar_n=None, forcados=None, conjunto=False):
     """Em cada compra escolhe pela nota de preços desse dia (N primeiros ou nota ≥); só compras ou rodar a carteira
     (vende o que saiu e reparte tudo em partes iguais pelos escolhidos)."""
     import pandas as pd
@@ -19333,11 +19403,32 @@ def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, 
                     vendido[t] = vendido.get(t, 0.0) + sai
                     if rodar == 3:
                         unid[t], custo[t] = 0.0, 0.0
+            rot_caixa = 0.0
+            if rodar in (4, 5) and entra and (conjunto or esc or fx_p):   # V408/V409: rodar as perdas
+                pos_ = {t: (unid[t] * px[t], custo.get(t, 0.0)) for t in list(unid)
+                        if unid[t] and pd.notna(px.get(t)) and px[t] > 0 and custo.get(t, 0.0) > 0}
+                if conjunto:                            # no conjunto: decide quem coordena os grupos
+                    vendas_, rot_caixa = yield (dia, pos_, entra)
+                else:
+                    vendas_, rot_caixa = _rot4_plano(pos_)
+                for t, f_, v_ in vendas_:
+                    vendido[t] = vendido.get(t, 0.0) + v_
+                    if f_ >= 1.0:
+                        unid[t], custo[t] = 0.0, 0.0
+                    else:
+                        unid[t] *= (1.0 - f_)
+                        custo[t] = custo.get(t, 0.0) * (1.0 - f_)
+                caixa += rot_caixa
             dinheiro = entra + caixa
+            frac_rot = (rot_caixa / dinheiro) if rot_caixa and dinheiro > 0 else 0.0   # V408: parte vinda das vendas
             if fx_p:                                    # V294: a % do grupo das forçadas (em proporção se passar de 100%)
                 s_fx = sum(fx_p.values())
                 for t, v_ in fx_p.items():
                     parte = dinheiro * v_ / max(1.0, s_fx)
+                    if frac_rot:                        # V408: câmbio na recompra do dinheiro das vendas
+                        cx_ = parte * frac_rot * (_SIM_LOCAL.get("fx_rot") or {}).get(t, 0.0)
+                        _SIM_LOCAL["rot4"]["cambio"] = _SIM_LOCAL["rot4"].get("cambio", 0.0) + cx_
+                        parte -= cx_
                     _SIM_LOCAL.setdefault("det", []).append((dia, t, parte, float(px[t])))   # V296
                     unid[t] = unid.get(t, 0.0) + parte / px[t]
                     inv_t[t] = inv_t.get(t, 0.0) + parte
@@ -19354,6 +19445,10 @@ def _sim_correr_dinamico(tab, notas, compras, modo, limite, rodar, minimo=None, 
                 sw_ = sum(w_.values())
                 for t in esc:
                     parte = dinheiro * w_[t] / sw_
+                    if frac_rot and parte > 0:          # V408: câmbio na recompra do dinheiro das vendas
+                        cx_ = parte * frac_rot * (_SIM_LOCAL.get("fx_rot") or {}).get(t, 0.0)
+                        _SIM_LOCAL["rot4"]["cambio"] = _SIM_LOCAL["rot4"].get("cambio", 0.0) + cx_
+                        parte -= cx_
                     if parte > 0:
                         _SIM_LOCAL.setdefault("det", []).append((dia, t, parte, float(px[t])))   # V296
                     unid[t] = unid.get(t, 0.0) + parte / px[t]
@@ -20488,23 +20583,31 @@ def simular():
             grupos = [(tk_, int(limite) if modo == "n" else None, f_) for tk_, f_ in partes]
             compras_g = [[(d_, v_ * f_) for d_, v_ in compras] for _, f_ in partes]
             compras = sorted(c for cg in compras_g for c in cg)
+    _SIM_LOCAL["fx_rot"] = {t: (0.0 if (txt(moedas.get(t)) or moeda_prevista(t) or "EUR").upper() == "EUR" else SIM_FX_T212)
+                            for t in tab.columns}         # V408: custo de câmbio da Trading 212 (rodar as perdas)
+    _SIM_LOCAL["rot4"] = {"perdas": 0.0, "ganhos": 0.0, "cambio": 0.0, "vezes": 0, "vendido": 0.0}
     if duplo:                                             # corre cada parte e soma
         unid, inv_t, fluxos = {}, {}, []
         sv = si = None
+        conj_ = dinamico and _sim_rodar_cod(p.get("rodar")) == 4       # V409: rodar as perdas no conjunto
+        gens_, tks_ = [], []
         for (tk, n, v), cg in zip(grupos, compras_g):
             tk = [t for t in tk if t in tab.columns]
             if not tk or not cg:
                 continue
             if dinamico:
                 md_, lm_ = ("n", n) if cod in (0, 7, 8) else (modo, limite)
-                u_, i_, sv_, si_, f_, vz, vd_ = _sim_correr_dinamico(tab[tk], notas_p.reindex(columns=tk), cg, md_, lm_,
-                                                                     _sim_rodar_cod(p.get("rodar")), nmin,
-                                                                     niveis_p.reindex(columns=tk) if cod in (10, 12)
-                                                                     else None, verificar=dias_v,
-                                                                     lucro=p.get("lucro_rodar"),
-                                                                     as_notas=p.get("dist") == DIST_OPC[1],
-                                                                     rodar_n=rodar_n_,
-                                                                     forcados={t: forc_sim[t] for t in tk if t in forc_sim})
+                gens_.append(_sim_din_gen(tab[tk], notas_p.reindex(columns=tk), cg, md_, lm_,
+                                          _sim_rodar_cod(p.get("rodar")), nmin,
+                                          niveis_p.reindex(columns=tk) if cod in (10, 12) else None, verificar=dias_v,
+                                          lucro=p.get("lucro_rodar"), as_notas=p.get("dist") == DIST_OPC[1],
+                                          rodar_n=rodar_n_, forcados={t: forc_sim[t] for t in tk if t in forc_sim},
+                                          conjunto=conj_))
+            tks_.append((tk, cg))
+        res_g = _sim_rot_conjunto(gens_) if dinamico else [None] * len(tks_)
+        for (tk, cg), r_g in zip(tks_, res_g):
+            if dinamico:
+                u_, i_, sv_, si_, f_, vz, vd_ = r_g
                 vezes.update(vz)
                 vendido.update(vd_)
             else:
@@ -20574,6 +20677,17 @@ def simular():
                      + ("nessa data o título não é escolhido" if dinamico else
                         "a parte desse título fica guardada e é comprada no 1.º dia em que deixa de esperar"))
     rod_txt = txt(p.get("rodar")).replace("F13", f"{(p.get('lucro_rodar') or 0):.0%}")   # V234
+    r4_ = _SIM_LOCAL.get("rot4") or {}
+    if _sim_rodar_cod(p.get("rodar")) in (4, 5):           # V408/V409
+        rod_txt = ("rodar as perdas " + ("em cada grupo (ações e ETFs à parte)" if _sim_rodar_cod(p.get("rodar")) == 5
+                                         else "no conjunto (ações + ETFs)") + ": em cada compra vendem-se os títulos em perda e, dos que ganham (primeiro os de maior "
+                   "ganho), o necessário para realizar ganhos até 99,9% dessas perdas; o dinheiro entra na compra normal "
+                   f"dessa data; câmbio {SIM_FX_T212:.2%} nas vendas e recompras fora do euro; sem imposto"
+                   + (f" — {r4_.get('vezes', 0)} rotações, vendidos {r4_.get('vendido', 0):,.0f} €, perdas realizadas "
+                      f"{r4_.get('perdas', 0):,.0f} €, ganhos realizados {r4_.get('ganhos', 0):,.0f} €, câmbio "
+                      f"{r4_.get('cambio', 0):,.0f} €" if r4_.get("vezes") else " — nenhuma rotação (nunca houve perdas)"))
+        if not dinamico:
+            rod_txt += " (só funciona nas escolhas reclassificadas em cada data)"
     if dinamico:
         notas.append(f"reclassificado em cada data pela {nota_u} (ganhos: parâmetros das folhas Ações / ETFs) só com "
                      f"as cotações até cada data (o preço pela distância à tendência; sem qualidade e saúde)"
