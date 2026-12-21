@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V416", "21/12/2026"
+VERSAO, DATA_VERSAO = "V417", "21/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3530,7 +3530,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L29",   # V416: botão do estudo da perda mínima
+MARCAS_FIXAS = {"Simulador": "sim-L30",   # V417: sem o botão do estudo; F13 com 2 casas
+                  # V416: botão do estudo da perda mínima
                   # V413: F13 ativa nas opções de perdas
                   # V412: + «Vender perdas dia a dia»
                   # V411: F13 também perda mín.
@@ -12970,14 +12971,14 @@ def _nota_txt_formula(cel, lims=None):
 # ---------------------------------------------------------------- V414: sinal de mercado (folha Compra, L12:N18)
 FICH_SINAL_M = os.path.join(PASTA_AUX, BASE + "_sinal_mercado.json")
 SM_IND = {"^GSPC": "S&P 500", "^STOXX": "STOXX 600"}
-SM_NIVEIS = [(-3.5, "Venda forte", "C00000"), (-1.5, "Venda moderada", "ED7D31"), (1.5, "Indiferente", "A6A6A6"),
+SM_NIVEIS = [(-3.5, "Vender", "C00000"), (1.5, "Indiferente", "A6A6A6"),   # V417: sem «venda moderada» (= manter)
              (3.5, "Compra moderada", "70AD47"), (99, "Compra forte", "00B050")]
 SM_EXPLICA = ("Sinal de mercado (só informação; não muda nada na compra). Contrário ao mercado: quedas anormais "
               "dão pontos de compra, subidas anormais dão pontos de venda. Para o S&P 500 e o STOXX 600 (média dos dois): "
               "variação de 5 e 10 dias em desvios-padrão dos últimos 3 anos (≤ −2: +2; ≤ −1: +1; ≥ 1: −1; ≥ 2: −2); "
               "distância à média de 200 dias, também em desvios-padrão (igual); RSI de 14 dias (< 25: +2; < 30: +1; "
               "> 70: −1; > 75: −2). VIX: > 30: +2; > 25: +1; < 13 com o mercado esticado: −1. Soma de −8 a +8: "
-              "≤ −3,5 venda forte; ≤ −1,5 venda moderada; até +1,5 indiferente; até +3,5 compra moderada; acima compra "
+              "≤ −3,5 vender; até +1,5 indiferente (manter); até +3,5 compra moderada; acima compra "
               "forte. Histórico: em cada sexta-feira desde 2003, quanto subiu o S&P 500 nos 3 meses seguintes, por nível.")
 
 
@@ -13036,7 +13037,7 @@ def sinal_mercado(forcar=False):
     import pandas as pd
     hoje = datetime.now().strftime("%Y-%m-%d")
     c_ = _ler_json(FICH_SINAL_M, {})
-    if c_.get("dia") == hoje and not forcar and c_.get("nivel"):
+    if c_.get("dia") == hoje and not forcar and c_.get("nivel") and c_.get("v") == 417:   # V417: níveis novos
         return c_
     try:
         cl = _sm_baixar()
@@ -13064,7 +13065,7 @@ def sinal_mercado(forcar=False):
                 porq.append(f"{nm} {k['r10']:+.1%} em 10 dias, {k['d200']:+.0%} da média de 200 d, RSI {k['rsi']:.0f}")
         if "vix" in comp:
             porq.append(f"VIX {comp['vix']:.0f}")
-        c_ = {"dia": hoje, "data": s_.index[-1].strftime("%d/%m/%Y"), "pontos": sc, "nivel": nome, "cor": cor,
+        c_ = {"v": 417, "dia": hoje, "data": s_.index[-1].strftime("%d/%m/%Y"), "pontos": sc, "nivel": nome, "cor": cor,
               "porque": " · ".join(porq), "hist": hist}
         _gravar_json(FICH_SINAL_M, c_)
         registo(f"sinal de mercado: {nome} ({sc:+.1f})")
@@ -13135,7 +13136,7 @@ def grafico_sinal():
     datas = Reference(wd, min_col=1, min_row=2, max_row=N + 1)
     ws["A1"] = "Sinal de mercado ao longo do tempo (sextas-feiras desde 2003; cor = nível nessa semana)"
     ws["A1"].font = Font(size=14, bold=True)
-    ws["A2"] = ("Verde = compra (forte mais escuro), cinzento = indiferente, laranja/vermelho = venda. Para verificar: "
+    ws["A2"] = ("Verde = compra (forte mais escuro), cinzento = indiferente, vermelho = vender. Para verificar: "
                 "o sinal de compra devia aparecer perto dos mínimos e o de venda perto dos máximos. Regras: comentário "
                 "da célula L12 da folha Compra. Só informação.")
     ws["A2"].font = Font(size=9, italic=True, color="595959")
@@ -13183,7 +13184,7 @@ def _sm_celulas(sm):
                 ("M13", "sem dados", 12, True, "808080"), ("M14", "", 9, False, "808080"), ("L16", "", 9, False, "808080"),
                 ("L17", "", 9, False, "808080"), ("L18", "", 9, False, "808080")]
     h = sm.get("hist") or {}
-    ab = {"Compra forte": "CF", "Compra moderada": "CM", "Indiferente": "Ind", "Venda moderada": "VM", "Venda forte": "VF"}
+    ab = {"Compra forte": "CF", "Compra moderada": "CM", "Indiferente": "Ind", "Vender": "Vend."}
     lin = lambda ks: " · ".join(f"{ab[k]} {h[k][1]:+.1%} (subiu {h[k][2]:.0%}, {h[k][0]} sem.)" for k in ks if k in h)
     return [("L12", "Sinal de mercado (S&P 500 + STOXX 600 + VIX)", 10, True, "1F4E79"),
             ("L13", "●", 26, False, sm["cor"]),
@@ -13191,7 +13192,7 @@ def _sm_celulas(sm):
             ("M14", f"{sm['pontos']:+.1f} pontos (−8 a +8) · fecho de {sm['data']}", 9, False, "595959"),
             ("L16", sm.get("porque", ""), 9, False, "595959"),
             ("L17", "S&P 500 3 meses depois (sextas desde 2003): " + lin(["Compra forte", "Compra moderada"]), 9, False, "595959"),
-            ("L18", lin(["Indiferente", "Venda moderada", "Venda forte"])
+            ("L18", lin(["Indiferente", "Vender"])
              + (f" · todas {h['Todas'][1]:+.1%} (subiu {h['Todas'][2]:.0%})" if "Todas" in h else ""), 9, False, "595959")]
 
 
@@ -14709,7 +14710,7 @@ def folha_simulador(wb):
             ws[f"E{r}"] = rot2
             ws[f"E{r}"].alignment = Alignment(horizontal="right")
             entrada(cel2, v2, "dd/mm/yyyy" if r == 8 else ('"€" #,##0' if r in (4, 5, 11, 12) else
-                                                            "0%" if r in (7, 13) else "General"))
+                                                            "0%" if r == 7 else "0.00%" if r == 13 else "General"))   # V417
             if r == 9:
                 lista(cel2, SIM_ESPERA)
             if r == 10:
@@ -14776,11 +14777,6 @@ def folha_simulador(wb):
     ws["G9"].font = Font(italic=True, size=9, color="808080")
     botao(ws, "H4", "▶ SIMULAR", "painelacoes://simular", "7030A0", "4B0082", 14)
     ws.merge_cells("H4:J5")
-    if os.path.exists(FICH_EST_PERDAS):              # V416: temporário
-        botao(ws, "N4", "▶ ESTUDAR PERDA MÍNIMA 0→10% («Vender só as perdas»)", f"{PROTOCOLO}://estperdas",
-              "C55A11", "843C0C", 11)
-        ws.merge_cells("N4:R6")
-        ws["N4"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     # V327/V332: ▶ OTIMIZAR CRITÉRIOS por cima dos resultados (AW14 …)
     L_ = get_column_letter
     ca, cb = L_(OTIM_COL), L_(OTIM_COL + 3)
