@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V417", "21/12/2026"
+VERSAO, DATA_VERSAO = "V418", "21/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -13180,14 +13180,14 @@ def grafico_sinal():
 def _sm_celulas(sm):
     """V414: [(célula, valor, tam, negrito, cor)] para L12:N18 da Compra."""
     if not sm:
-        return [("L12", "Sinal de mercado", 10, True, "1F4E79"), ("L13", "●", 26, False, "D9D9D9"),
+        return [("L12", "Sinal de mercado", 10, True, "1F4E79"), ("L13", "●", 44, False, "D9D9D9"),
                 ("M13", "sem dados", 12, True, "808080"), ("M14", "", 9, False, "808080"), ("L16", "", 9, False, "808080"),
                 ("L17", "", 9, False, "808080"), ("L18", "", 9, False, "808080")]
     h = sm.get("hist") or {}
     ab = {"Compra forte": "CF", "Compra moderada": "CM", "Indiferente": "Ind", "Vender": "Vend."}
     lin = lambda ks: " · ".join(f"{ab[k]} {h[k][1]:+.1%} (subiu {h[k][2]:.0%}, {h[k][0]} sem.)" for k in ks if k in h)
     return [("L12", "Sinal de mercado (S&P 500 + STOXX 600 + VIX)", 10, True, "1F4E79"),
-            ("L13", "●", 26, False, sm["cor"]),
+            ("L13", "●", 44, False, sm["cor"]),
             ("M13", sm["nivel"], 13, True, sm["cor"]),
             ("M14", f"{sm['pontos']:+.1f} pontos (−8 a +8) · fecho de {sm['data']}", 9, False, "595959"),
             ("L16", sm.get("porque", ""), 9, False, "595959"),
@@ -13209,7 +13209,9 @@ def _sm_folha(ws, sm):
     for cel, v, tam, neg, cor in _sm_celulas(sm):
         ws[cel] = v
         ws[cel].font = Font(size=tam, bold=neg, color=cor)
-    ws.merge_cells("L13:L14")
+    ws.merge_cells("L13:L15")                     # V418: círculo maior (3 linhas)
+    for r_ in (13, 14, 15):
+        ws.row_dimensions[r_].height = max(ws.row_dimensions[r_].height or 0, 20)
     ws["L13"].alignment = Alignment(horizontal="center", vertical="center")
     ws["M13"].alignment = Alignment(vertical="bottom")
     ws["M14"].alignment = Alignment(vertical="top")
