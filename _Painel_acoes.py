@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V418", "21/12/2026"
+VERSAO, DATA_VERSAO = "V419", "21/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -9958,7 +9958,7 @@ function corDecF(d){const dc=d.dc||'';return /saúde frágil/i.test(dc)?'#F8CBAD
   dc.startsWith('Compra forte')?'#63BE7B':dc.startsWith('Compra média')?'#A9D18E':dc.startsWith('Compra')?'#E2EFDA':'#FFEB9C';}
 function compra(){                                // V302: como a folha Compra (critérios, Rentabilidade, N, fixos)
   const c=cmpCfg(),ck=v=>v?' checked':'',pc_=v=>v==null||v===''?'':num(v*100,1)+'%';
-  return `<div style="text-align:right;margin:-2px 0 6px"><button id="cxl" style="font-size:11.5px;background:none;border:1px solid var(--mu);border-radius:8px;padding:3px 8px;color:var(--mu)">↺ Usar as escolhas do Excel</button></div><div style="display:flex;gap:6px;margin:0 0 8px"><button class="tab cpieb" data-m="u" style="flex:1;background:#7030A0;color:#fff;font-weight:700;padding:10px 4px">📤 Enviar PIE única (Trading212)</button><button class="tab cpieb" data-m="s" style="flex:1;background:#8E5BB5;color:#fff;font-weight:700;padding:10px 4px">📤 Enviar PIES ações e ETFs (Trading212)</button></div><div class="card" id="cf" style="font-size:13px"><div class="cfg">
+  return `${smBola()}<div style="text-align:right;margin:-2px 0 6px"><button id="cxl" style="font-size:11.5px;background:none;border:1px solid var(--mu);border-radius:8px;padding:3px 8px;color:var(--mu)">↺ Usar as escolhas do Excel</button></div><div style="display:flex;gap:6px;margin:0 0 8px"><button class="tab cpieb" data-m="u" style="flex:1;background:#7030A0;color:#fff;font-weight:700;padding:10px 4px">📤 Enviar PIE única (Trading212)</button><button class="tab cpieb" data-m="s" style="flex:1;background:#8E5BB5;color:#fff;font-weight:700;padding:10px 4px">📤 Enviar PIES ações e ETFs (Trading212)</button></div><div class="card" id="cf" style="font-size:13px"><div class="cfg">
   <label>Ações: Rentabilidade mínima (%)<input id="ca" inputmode="decimal" value="${pc_(c.ra)}" placeholder="sem mínimo"></label>
   <label>ETFs: Rentabilidade mínima (%)<input id="ce" inputmode="decimal" value="${pc_(c.re)}" placeholder="sem mínimo"></label>
   <label>Ações: só as N melhores<input id="cna" inputmode="numeric" value="${c.na??''}" placeholder="todas"></label>
@@ -9982,6 +9982,10 @@ function compra(){                                // V302: como a folha Compra (
     return `<div style="display:flex;gap:6px;margin:3px 0;align-items:center"><span id="fn${k}${i}" class="nota" style="min-width:46px;font-size:12px;padding:5px 2px"></span><select id="fs${k}${i}" style="flex:1;min-width:0;font-size:13px"><option value="">${nm}: forçada ${i+1} —</option>${L.map(d=>`<option value="${esc(String(d.t||'').toUpperCase())}"${String(d.t||'').toUpperCase()===t?' selected':''}>${esc(d.n)}</option>`).join('')}</select><input id="fp${k}${i}" inputmode="decimal" placeholder="%" style="width:62px;background:#FFF2CC;border:0;border-radius:8px;text-align:center;font-weight:700;color:#1c1e21" value="${f[1]!=null&&f[1]>0?num(f[1]*100,1)+'%':''}"></div>`;}).join('')).join('')}
   <div id="cx" style="color:var(--mu);font-size:11px;margin-top:4px"></div>
   <div style="display:flex;gap:6px;margin-top:8px"><button class="tab cpieb" data-m="u" style="flex:1;background:#7030A0;color:#fff;font-weight:700">📤 Enviar PIE única (Trading212)</button><button class="tab cpieb" data-m="s" style="flex:1;background:#8E5BB5;color:#fff;font-weight:700">📤 Enviar PIES ações e ETFs (Trading212)</button></div></div><div id="cr"></div>`;
+}
+function smBola(){                                 // V419: sinal de mercado (como na folha Compra do Excel)
+  const S=D.sm;if(!S)return '';
+  return `<div style="display:flex;align-items:center;gap:12px;margin:0 0 10px;padding:8px 12px;border-radius:12px;background:#f4f6f9"><span style="font-size:54px;line-height:1;color:#${S.c}">●</span><div style="min-width:0"><div style="font-size:11.5px;color:var(--mu)">Sinal de mercado (S&amp;P 500 + STOXX 600 + VIX) · só informação</div><div style="font-size:19px;font-weight:800;color:#${S.c}">${esc(S.n)}</div><div style="font-size:11.5px;color:var(--mu)">${S.p>0?'+':''}${num(S.p,1)} pontos (−8 a +8) · fecho de ${esc(S.d)}</div><div style="font-size:11px;color:var(--mu);margin-top:2px">${esc(S.q||'')}</div></div></div>`;
 }
 let PIE={a:[],e:[]};                                // V308: o resultado da compra, para a pie
 function enviarPie(modo){                          // V320: 'u' = pie única; 's' = ações e ETFs
@@ -10843,6 +10847,13 @@ def pagina_html(linhas, etfs, texto):
                             "fa": cp_.get("fixos_a") or [], "fe": cp_.get("fixos_e") or [],   # V302: também sem % (entram sempre)
                             "ts": cp_.get("ts") or int(os.path.getmtime(FICH_COMPRA) * 1000)}
             dados["cmp"] = {k: v for k, v in dados["cmp"].items() if v is not None}
+    except Exception:
+        pass
+    try:                                       # V419: sinal de mercado (bola na página Comprar da app)
+        sm_ = sinal_mercado()
+        if sm_ and sm_.get("nivel"):
+            dados["sm"] = {"n": sm_["nivel"], "c": sm_.get("cor", "A6A6A6"), "p": round(float(sm_.get("pontos", 0)), 1),
+                           "d": sm_.get("data", ""), "q": sm_.get("porque", "")}
     except Exception:
         pass
     try:                                       # V243: Resultado e TIR ao longo do tempo (folha Ordens)
