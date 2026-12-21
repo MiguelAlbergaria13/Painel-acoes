@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V414", "20/12/2026"
+VERSAO, DATA_VERSAO = "V416", "21/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2045,6 +2045,7 @@ FICH_NIVEL_P = os.path.join(PASTA_AUX, BASE + "_nivel_preco.py")   # V382: estud
 FICH_DIAG = os.path.join(PASTA_AUX, BASE + "_diag_sim.py")   # V383: estudo temporário (V378/V380 ligados ou não)
 _SIM_TESTE = {}   # V383: só para o estudo: {"sem_s1": 1} desliga a regra V380; {"sem_princ": 1} volta ao antes da V378
 FICH_SETOR = os.path.join(PASTA_AUX, BASE + "_setores.json")     # V372: setor e indústria de cada ação (Yahoo)
+FICH_EST_PERDAS = os.path.join(PASTA_AUX, BASE + "_estudo_perdas.py")   # V416: estudo temporário (apaga-se no fim)
 FICH_EST_CRIT = os.path.join(PASTA_AUX, BASE + "_estudo_criterios.py")   # V375: estudo temporário (apaga-se no fim)
 
 
@@ -3529,7 +3530,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
 # V211: as folhas Simulador e Histórico ficam como estão nas atualizações (copiadas do livro antigo, com gráficos e
 # tudo), enquanto a sua disposição não mudar de versão (marca escondida na célula MARCA_FOLHA)
 MARCA_FOLHA = "KN1"
-MARCAS_FIXAS = {"Simulador": "sim-L28",   # V413: F13 ativa nas opções de perdas
+MARCAS_FIXAS = {"Simulador": "sim-L29",   # V416: botão do estudo da perda mínima
+                  # V413: F13 ativa nas opções de perdas
                   # V412: + «Vender perdas dia a dia»
                   # V411: F13 também perda mín.
                   # V410: + «Vender só as perdas»
@@ -11974,6 +11976,8 @@ def main():
             estudar_esperar()
         finally:
             _sim_cache_fim()
+    elif "://sinalgraf" in arg:              # V415: folha Compra: o sinal de mercado ao longo do tempo
+        grafico_sinal()
     elif "://estcrit" in arg:                # V375: folha Compra: que critérios excluem cada título (temporário)
         try:
             if os.path.exists(FICH_EST_CRIT):
@@ -11994,6 +11998,16 @@ def main():
                 print("Este estudo já foi feito (o ficheiro do estudo já foi apagado).")
         finally:
             _SIM_TESTE.clear()
+            _sim_cache_fim()
+    elif "://estperdas" in arg:              # V416: folha Simulador: perda mínima 0→10% (temporário)
+        try:
+            if os.path.exists(FICH_EST_PERDAS):
+                with open(FICH_EST_PERDAS, encoding="utf-8") as f_:
+                    exec(compile(f_.read(), FICH_EST_PERDAS, "exec"), globals())
+                correr_estudo_perdas()
+            else:
+                print("Este estudo já foi feito (o ficheiro do estudo já foi apagado).")
+        finally:
             _sim_cache_fim()
     elif "://nivelp" in arg:                 # V382: folha Compra: simulações com vários mínimos do Nível de preço
         try:
@@ -13025,11 +13039,7 @@ def sinal_mercado(forcar=False):
     if c_.get("dia") == hoje and not forcar and c_.get("nivel"):
         return c_
     try:
-        yf = _yf()
-        tks = list(SM_IND) + ["^VIX"]
-        d_ = yf.download(tks, start="1999-01-01", progress=False, auto_adjust=False, threads=True)
-        cl = d_["Close"] if isinstance(d_.columns, pd.MultiIndex) else d_[["Close"]].rename(columns={"Close": tks[0]})
-        cl = cl.dropna(how="all")
+        cl = _sm_baixar()
         s_, comp = _sm_calcular(cl)
         if s_ is None or not len(s_):
             raise ValueError("sem cotações")
@@ -13063,6 +13073,107 @@ def sinal_mercado(forcar=False):
         if not c_.get("nivel"):
             return None
     return c_
+
+
+def _sm_baixar():
+    """V415: fechos diários de ^GSPC, ^STOXX e ^VIX desde 1999."""
+    import pandas as pd
+    yf = _yf()
+    tks = list(SM_IND) + ["^VIX"]
+    d_ = yf.download(tks, start="1999-01-01", progress=False, auto_adjust=False, threads=True)
+    cl = d_["Close"] if isinstance(d_.columns, pd.MultiIndex) else d_[["Close"]].rename(columns={"Close": tks[0]})
+    return cl.dropna(how="all")
+
+
+FICH_SINAL_GRAF = os.path.join(PASTA, BASE + "_sinal_mercado.xlsx")
+
+
+def grafico_sinal():
+    """V415: 📈 GRÁFICO (folha Compra): o sinal de mercado ao longo do tempo (sextas-feiras desde 2003), em
+    _Painel_acoes_sinal_mercado.xlsx: S&P 500, STOXX 600 e pontos, coloridos pelo nível de cada semana."""
+    import pandas as pd
+    from openpyxl import Workbook
+    from openpyxl.chart import LineChart, BarChart, Reference
+    from openpyxl.chart.shapes import GraphicalProperties
+    from openpyxl.drawing.line import LineProperties
+    print("Sinal de mercado ao longo do tempo: a descarregar S&P 500, STOXX 600 e VIX...")
+    cl = _sm_baixar()
+    s_, _ = _sm_calcular(cl)
+    if s_ is None or not len(s_):
+        raise SystemExit("Sem cotações para o gráfico do sinal de mercado.")
+    sem = s_[(s_.index.dayofweek == 4) & (s_.index >= "2003-01-01")]
+    if s_.index[-1] not in sem.index:
+        sem = pd.concat([sem, s_.iloc[-1:]])
+    px_ = cl.reindex(sem.index).ffill()
+    niv = [_sm_nivel(v)[0] for v in sem.values]
+    nomes = [n for _, n, _ in SM_NIVEIS]
+    cores = {n: c for _, n, c in SM_NIVEIS}
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Gráfico"
+    wd = wb.create_sheet("Dados")
+    cab = ["Data", "S&P 500", "STOXX 600", "VIX", "Pontos", "Nível"]
+    cols = [("S&P 500", "^GSPC"), ("STOXX 600", "^STOXX"), ("Pontos", None)]
+    for nm_, _ in cols:
+        cab += [f"{nm_} · {n}" for n in nomes]
+    wd.append(cab)
+    N = len(sem)
+    for i, d in enumerate(sem.index):
+        lin = [d.to_pydatetime().date(), *(None if pd.isna(px_.at[d, t]) else float(px_.at[d, t])
+                                           for t in ("^GSPC", "^STOXX", "^VIX")), round(float(sem.iloc[i]), 2), niv[i]]
+        for nm_, tk in cols:
+            v_ = float(sem.iloc[i]) if tk is None else (None if pd.isna(px_.at[d, tk]) else float(px_.at[d, tk]))
+            for n in nomes:              # cada troço (semana anterior -> esta) fica com a cor do nível desta semana
+                if tk is None:
+                    lin.append(v_ if niv[i] == n else None)
+                else:
+                    lin.append(v_ if (niv[i] == n or (i + 1 < N and niv[i + 1] == n)) else None)
+        wd.append(lin)
+    for r in range(2, N + 2):
+        wd.cell(r, 1).number_format = "dd/mm/yyyy"
+    wd.column_dimensions["A"].width = 12
+    datas = Reference(wd, min_col=1, min_row=2, max_row=N + 1)
+    ws["A1"] = "Sinal de mercado ao longo do tempo (sextas-feiras desde 2003; cor = nível nessa semana)"
+    ws["A1"].font = Font(size=14, bold=True)
+    ws["A2"] = ("Verde = compra (forte mais escuro), cinzento = indiferente, laranja/vermelho = venda. Para verificar: "
+                "o sinal de compra devia aparecer perto dos mínimos e o de venda perto dos máximos. Regras: comentário "
+                "da célula L12 da folha Compra. Só informação.")
+    ws["A2"].font = Font(size=9, italic=True, color="595959")
+    lin0 = 4
+    for k, (nm_, tk) in enumerate(cols):
+        c0 = 7 + k * len(nomes)
+        if tk is None:
+            ch = BarChart()
+            ch.type, ch.grouping, ch.overlap, ch.gapWidth = "col", "clustered", 100, 0
+        else:
+            ch = LineChart()
+            ch.y_axis.scaling.logBase = 10
+        ch.title = nm_ + (" (escala logarítmica)" if tk else " (−8 a +8)")
+        ch.height, ch.width = 11, 34
+        for j, n in enumerate(nomes):
+            ch.add_data(Reference(wd, min_col=c0 + j, min_row=1, max_row=N + 1), titles_from_data=True)
+            se = ch.series[-1]
+            se.graphicalProperties = GraphicalProperties(solidFill=cores[n])
+            se.graphicalProperties.line = LineProperties(solidFill=cores[n], w=19050)
+            if tk:
+                se.smooth = False
+                se.marker.symbol = "none"
+        ch.set_categories(datas)
+        ch.x_axis.number_format = "yyyy"
+        ch.x_axis.majorTimeUnit = "years"
+        ch.legend.position = "b"
+        ch.display_blanks = "gap"
+        ch.x_axis.delete = False
+        ch.y_axis.delete = False
+        ws.add_chart(ch, f"A{lin0}")
+        lin0 += 23
+    wb.save(FICH_SINAL_GRAF)
+    registo(f"gráfico do sinal de mercado: {N} semanas")
+    print(f"   {N} semanas -> {FICH_SINAL_GRAF}")
+    try:
+        os.startfile(FICH_SINAL_GRAF)
+    except Exception:
+        pass
 
 
 def _sm_celulas(sm):
@@ -13103,6 +13214,8 @@ def _sm_folha(ws, sm):
     ws["M14"].alignment = Alignment(vertical="top")
     ws["L12"].comment = Comment(SM_EXPLICA, "Painel")
     ws["L12"].comment.width, ws["L12"].comment.height = 420, 260
+    botao(ws, "O13", "📈 GRÁFICO", f"{PROTOCOLO}://sinalgraf/", "1F4E79", "0F2A44", 10)   # V415
+    ws.merge_cells("O13:O14")
 
 
 def folha_compra(wb):
@@ -14663,6 +14776,11 @@ def folha_simulador(wb):
     ws["G9"].font = Font(italic=True, size=9, color="808080")
     botao(ws, "H4", "▶ SIMULAR", "painelacoes://simular", "7030A0", "4B0082", 14)
     ws.merge_cells("H4:J5")
+    if os.path.exists(FICH_EST_PERDAS):              # V416: temporário
+        botao(ws, "N4", "▶ ESTUDAR PERDA MÍNIMA 0→10% («Vender só as perdas»)", f"{PROTOCOLO}://estperdas",
+              "C55A11", "843C0C", 11)
+        ws.merge_cells("N4:R6")
+        ws["N4"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     # V327/V332: ▶ OTIMIZAR CRITÉRIOS por cima dos resultados (AW14 …)
     L_ = get_column_letter
     ca, cb = L_(OTIM_COL), L_(OTIM_COL + 3)
