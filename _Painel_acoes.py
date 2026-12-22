@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V419", "21/12/2026"
+VERSAO, DATA_VERSAO = "V420", "22/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2347,7 +2347,7 @@ def folha_cart(wb):
                  f"escreve o Ticker Yahoo ou o preço nos ajustes manuais (colunas {G(CART_MAN_COL)} a "
                  f"{G(CART_MAN_COL + 2)}, pelo ISIN).")
     wsP["A3"] = ("Custo médio sem as taxas de câmbio (como a Trading 212); L/P realizado = coluna «Result» da "
-                 "exportação; taxas à parte.")
+                 "exportação; taxas à parte. Posições fechadas (a cinzento): preço médio de todas as compras.")
     for a in ("A2", "A3"):
         wsP[a].font = fn(italic=True, size=9, color="595959")
     cab = ["ISIN", "Ticker T212", "Nome", "Nº ações", "Custo total (€)", "Preço médio (€)", "Ticker Yahoo (painel)",
@@ -2396,7 +2396,8 @@ def folha_cart(wb):
             "D": (f'=IF(A{r}="","",IF(ABS(SUMIFS({K}!$K$2:$K${LAST},{KC},A{r}))<0.000001,0,'
                   f'SUMIFS({K}!$K$2:$K${LAST},{KC},A{r})))'),
             "E": f'=IF(A{r}="","",IF(D{r}=0,0,SUMIFS({K}!$L$2:$L${LAST},{KC},A{r})))',
-            "F": f'=IF(A{r}="","",IF(D{r}=0,"",E{r}/D{r}))',
+            "F": (f'=IF(A{r}="","",IF(D{r}=0,IFERROR(SUMIFS({K}!$L$2:$L${LAST},{KC},A{r},{K}!$F$2:$F${LAST},"Compra")'
+                  f'/SUMIFS({K}!$G$2:$G${LAST},{KC},A{r},{K}!$F$2:$F${LAST},"Compra"),""),E{r}/D{r}))'),   # V420
             "G": f'=IF({hx}{r}<>"",INDEX({rA(cM)},{hx}{r}),IF({hy}{r}<>"",INDEX({rE(cM)},{hy}{r}),""))',
             "H": f'=IF(A{r}="","",IF({pman}<>"",{pman},IF(OR({hz}{r}="",{hz}{r}=0),"",{hz}{r})))',
             "I": f'=IF(OR(A{r}="",H{r}=""),"",IF(D{r}=0,0,D{r}*H{r}))',
