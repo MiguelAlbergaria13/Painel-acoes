@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V431", "22/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V432", "22/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -10175,8 +10175,12 @@ function graficos(){
   if(!t.length)return ev_+'<p class="vazio">Cola a exportação da Trading 212 na folha Cart-Dados do Excel para ver os gráficos.</p>';
   const ca=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.c,0), ce=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.c,0);
   const va=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.a,0), ve=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.a,0);
-  return ev_+tarte(t.map(x=>({n:x.n,v:x.c})),'Carteira por valor de compra (€ e %)')
-    +tarte([{n:'Ações',v:ca,cor:'#4e79a7'},{n:'ETFs',v:ce,cor:'#f28e2b'}].filter(x=>x.v),'Ações vs ETFs (valor de compra)')
+  const K_=(D.ps&&D.ps.k)||null,sx_=K_&&K_.saldo>0.5?K_.saldo:0,  // V432: até ao capital posto (7 802 €…)
+    pd_=K_&&K_.cap?K_.cap-ca-ce-(K_.saldo||0):0,
+    ext_=[].concat(pd_>0.5?[{n:'Perdido em vendas',v:pd_,cor:'#bdbdbd'}]:[]).concat(sx_?[{n:'Dinheiro na conta',v:sx_,cor:'#9ccc65'}]:[]),
+    tc_=ext_.length?' · total = capital posto '+eur(K_.cap):'';
+  return ev_+tarte(t.map(x=>({n:x.n,v:x.c})).concat(ext_),'Carteira por valor de compra (€ e %)'+tc_)
+    +tarte([{n:'Ações',v:ca,cor:'#4e79a7'},{n:'ETFs',v:ce,cor:'#f28e2b'}].concat(ext_).filter(x=>x.v),'Ações vs ETFs (valor de compra)'+tc_)
     +tarte([{n:'Ações',v:va,cor:'#4e79a7'},{n:'ETFs',v:ve,cor:'#f28e2b'}].filter(x=>x.v),'Ações vs ETFs (valor atual)')
     +tarte(lucros(t),'Lucros (verde) e prejuízos (vermelho) por título',true)
     +barras(t);
