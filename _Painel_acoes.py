@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V421", "22/12/2026"
+VERSAO, DATA_VERSAO = "V424", "22/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1384,7 +1384,7 @@ def _pos_precos_validar(tab, ms, ini, fim):
     return pd.DataFrame(out, index=idx) if out else tab
 
 
-def pos_serie(movs, moedas):
+def pos_serie(movs, moedas, base_custo=False):
     """V347: com a exportação da Trading 212 (há depósitos): Resultado = (títulos + dinheiro − capital líquido
     investido) ÷ capital líquido investido, dia a dia (o capital é o depositado − levantado até esse dia); TIR da conta
     pelos depósitos e levantamentos. As TIR das ações e dos ETFs vêm das compras e vendas de cada grupo."""
@@ -1392,7 +1392,7 @@ def pos_serie(movs, moedas):
     cxs = [m for m in movs if "caixa" in m and m.get("data")]
     dl_ = [m for m in cxs if m.get("op") in ("Depósito", "Levantamento")]
     if not dl_:
-        return _pos_serie_ordens(movs, moedas)
+        return _pos_serie_ordens(movs, moedas, base_custo)
     ms = [m for m in cxs if m.get("ticker") and m.get("qtd") and m.get("op") in ("Compra", "Venda")]
     ini = datetime.fromisoformat(min(m["data"] for m in cxs))
     fim = datetime.now()
@@ -1499,7 +1499,7 @@ def _pos_sufixos(tab, ms, moedas, ini, fim):
     return tab
 
 
-def _pos_serie_ordens(movs, moedas):
+def _pos_serie_ordens(movs, moedas, base_custo=False):
     """V239: Resultado (%) e TIR (%/ano) da carteira em cada dia de bolsa, a partir das compras e vendas com data e das
     cotações diárias em € (sem ajuste de dividendos). -> ([[data, resultado, tir], ...], {"acoes", "etfs", "total": TIR})"""
     import pandas as pd
@@ -1526,13 +1526,20 @@ def _pos_serie_ordens(movs, moedas):
         dias.append(hoje)
 
     def calc(sub, dia):
-        q, pago, rec, fl = {}, 0.0, 0.0, []
+        q, pago, rec, fl, cst = {}, 0.0, 0.0, [], {}
         for m in sub:
             d_ = pd.Timestamp(m["data"])
             if d_ > dia:
                 continue
             s_ = -1 if m["op"] == "Venda" else 1
-            q[m["ticker"]] = q.get(m["ticker"], 0.0) + s_ * m["qtd"]
+            t_ = m["ticker"]                       # V422: custo médio das ações que ficam (como a Trading 212)
+            if s_ > 0:
+                cst[t_] = cst.get(t_, 0.0) + m["valor"]
+            elif q.get(t_, 0.0) > 1e-12:
+                cst[t_] = cst.get(t_, 0.0) * max(0.0, 1 - m["qtd"] / q[t_])
+            q[t_] = q.get(t_, 0.0) + s_ * m["qtd"]
+            if abs(q[t_]) < 1e-6:
+                q[t_], cst[t_] = 0.0, 0.0
             if s_ > 0:                             # V342: o valor já inclui as despesas (pago / recebido)
                 pago += m["valor"]
             else:
@@ -1546,6 +1553,9 @@ def _pos_serie_ordens(movs, moedas):
         px = lin.iloc[-1]
         val = sum(qq * float(px[t]) for t, qq in q.items() if t in px.index and pd.notna(px[t]))
         tir = _xirr(fl + [(dia.to_pydatetime(), val)]) if (dia - pd.Timestamp(ini.date())).days >= 60 else None
+        if base_custo:                             # V422: como na tabela: valor ÷ base de custo das posições − 1
+            bc = sum(cst.values())
+            return ((val - bc) / bc if bc > 0 else None), tir
         base = pago - rec if pago - rec > 0 else pago   # V244: o dinheiro posto (os lucros das vendas são reinvestidos)
         return (val + rec - pago) / base, tir
     out = []
@@ -1702,7 +1712,7 @@ def dados_posicao(linhas, etfs):
             movs = [m for m in movs if m.get("op") != "Dividendo"]
         if movs:
             moedas = {txt(d.get("ticker")).upper(): txt(d.get("moeda")) for d in list(linhas) + list(etfs)}
-            serie, tirs = pos_serie(movs, moedas)
+            serie, tirs = pos_serie(movs, moedas, base_custo=bool(excl_))   # V422
             # V244: o resumo com a mesma base do gráfico: investido = pago nas compras − recebido nas vendas;
             # lucro = valor atual + recebido − pago (o que se ganhou nas vendas também conta)
             for k_, tp_ in (("acoes", "Ação"), ("etfs", "ETF")):
@@ -1728,7 +1738,7 @@ def dados_posicao(linhas, etfs):
                 for k_ in ("acoes", "etfs"):                  # na Trading 212); total = capital líquido investido e o
                     tot[k_] = totais_carteira(linhas, etfs)[k_]   # valor atual = títulos + dinheiro na conta
                 tot["total"] = (conta_["cap"], tot["acoes"][1] + tot["etfs"][1] + conta_["saldo"])
-            if serie and tot["total"][0] and tot["total"][1] > 0 and not falta_ and not excl_:
+            if serie and tot["total"][0] and tot["total"][1] > 0 and not falta_:
                 serie[-1][1] = round((tot["total"][1] - tot["total"][0]) / tot["total"][0], 4)
             elif falta_:
                 registo(f"gráfico da posição: sem o valor atual de {', '.join(falta_[:5])}: o último ponto fica o das cotações")
@@ -2308,6 +2318,8 @@ def folha_cart(wb):
         wsD.column_dimensions[G(c)].width = min(max(ns_) + 2, 60) if ns_ else 3
     wsD.freeze_panes = "B2"
     rng = f"A1:AZ{LAST}"
+    wsD.conditional_formatting.add(f"A2:AZ{LAST}", FormulaRule(   # V423: linhas dos títulos já vendidos (fora das contas)
+        formula=[f'INDIRECT("\'{FOLHA_CC}\'!Q"&ROW())=1'], fill=fl("FDE2E2"), stopIfTrue=True))
     for nome, cor in {"Ticker": "FFF2CC", "Time (UTC)": "DDEBF7", "No. of shares": "E2EFDA", "Price / share": "E2EFDA",
                       "Result": "FCE4D6", "Total": "FFE699", "Gross Total": "FFE699",
                       "Currency conversion fee": "EDEDED"}.items():
@@ -2372,8 +2384,8 @@ def folha_cart(wb):
             "L": f'=IF(F{n}="Compra",H{n}-J{n},IF(F{n}="Venda",-(H{n}+J{n}-I{n}),0))',
             "M": (f'=IF(F{n}="Compra",-H{n},IF(F{n}="Venda",H{n},IF(OR(F{n}="Depósito",F{n}="Levantamento",'
                   f'F{n}="Juros",F{n}="Dividendo",F{n}="Outro"),H{n},0)))'),
-            "N": (f'=IF(OR(C{n}="",F{n}="Depósito",F{n}="Levantamento"),"",'
-                  f'IF(COUNTIF(C$2:C{n},C{n})=1,MAX(N$1:N{n - 1})+1,""))'),
+            "N": (f'=IF(OR(C{n}="",F{n}="Depósito",F{n}="Levantamento",Q{n}=1),"",'
+                  f'IF(COUNTIFS(C$2:C{n},C{n},Q$2:Q{n},"<>1")=1,MAX(N$1:N{n - 1})+1,""))'),   # V424: sem os já vendidos
             "O": f'=IFERROR({g("ID")}&"","")',
             "P": f'=IF(O{n}="","",COUNTIF(O$2:O${LAST},O{n}))',
             "Q": (f'=IF(C{n}="","",IF(OR(AND(O{n}<>"",COUNTIF($AB$2:$AB${LAST},O{n})>0),'
@@ -2453,9 +2465,9 @@ def folha_cart(wb):
             "I": f'=IF(OR(A{r}="",H{r}=""),"",IF(D{r}=0,0,D{r}*H{r}))',
             "J": f'=IF(I{r}="","",I{r}-E{r})',
             "K": f'=IF(OR(I{r}="",E{r}=0),"",J{r}/E{r})',
-            "L": f'=IF(A{r}="","",SUMIFS({K}!$I$2:$I${LAST},{KC},A{r}))',
-            "M": f'=IF(A{r}="","",SUMIFS({K}!$H$2:$H${LAST},{KC},A{r},{K}!$F$2:$F${LAST},"Dividendo"))',
-            "N": f'=IF(A{r}="","",SUMIFS({K}!$J$2:$J${LAST},{KC},A{r}))',
+            "L": f'=IF(A{r}="","",SUMIFS({K}!$I$2:$I${LAST},{KC},A{r},{K}!$Q$2:$Q${LAST},"<>1"))',   # V424
+            "M": f'=IF(A{r}="","",SUMIFS({K}!$H$2:$H${LAST},{KC},A{r},{K}!$F$2:$F${LAST},"Dividendo",{K}!$Q$2:$Q${LAST},"<>1"))',
+            "N": f'=IF(A{r}="","",SUMIFS({K}!$J$2:$J${LAST},{KC},A{r},{K}!$Q$2:$Q${LAST},"<>1"))',
             "O": f'=IF(A{r}="","",L{r}+M{r}-N{r}+IF(J{r}="",0,J{r}))',
             "P": f'=IF(OR(I{r}="",SUM($I${P0}:$I${PL})=0),"",I{r}/SUM($I${P0}:$I${PL}))',
             "Q": f'=IF(A{r}="","",IF(D{r}=0,"Fechada","Aberta"))',
@@ -2478,11 +2490,6 @@ def folha_cart(wb):
     for col in "JKO":
         wsP.conditional_formatting.add(f"{col}{P0}:{col}{PL}", FormulaRule(
             formula=[f"AND(ISNUMBER({col}{P0}),{col}{P0}>0)"], font=Font(color="00703C", bold=True)))
-    wsP.conditional_formatting.add(f"A{P0}:Q{PL}", FormulaRule(                       # V421: vendidos até à data
-        formula=[f'AND($Q{P0}="Fechada",COUNTIF({K}!$X$2:$X${CART_NEXCL + 1},$A{P0})>0)'], fill=fl("FDE2E2")))   # da lista: fora das contas
-    wsP["A4"] = ("A vermelho claro: títulos já vendidos até " + (_cart_excluidos().get("data") or "-")
-                 + " — ficam de fora das contas da Cart-Res (parte de baixo), do ▣ VER POSIÇÃO e da app.")
-    wsP["A4"].font = fn(italic=True, size=9, color="C00000")
     wsP.conditional_formatting.add(f"A{P0}:Q{PL}", FormulaRule(formula=[f'$Q{P0}="Fechada"'],
                                                                font=Font(color="A6A6A6")))
     wsP.conditional_formatting.add(f"H{P0}:H{PL}", FormulaRule(formula=[f'AND($Q{P0}="Aberta",$H{P0}="")'],
@@ -2523,8 +2530,7 @@ def folha_cart(wb):
     exd_ = _cart_excluidos().get("data") or "-"     # V421: as contas só com os títulos que tens
     QX = f'{K}!$Q$2:$Q${LAST},"<>1"'                 # linhas que contam (não são de títulos já vendidos)
     itens = [
-        (f"Títulos que tens (sem os já vendidos até {exd_})", None, None, None),
-        ("Títulos já vendidos, fora destas contas (nº)", f'=COUNTA({K}!$X$2:$X${CART_NEXCL + 1})', "0", "nx"),
+        ("Carteira: os títulos que tens", None, None, None),
         ("Posições abertas (nº)", f'=COUNTIF({PR("Q")},"Aberta")', "0", None),
         ("Total comprado (destes títulos)", f'=SUMIFS({KH},{KF},"Compra",{QX})', EUR, None),
         ("Total vendido (destes títulos)", f'=SUMIFS({KH},{KF},"Venda",{QX})', EUR, None),
@@ -2543,12 +2549,6 @@ def folha_cart(wb):
         ("Linhas de outro tipo", f'=COUNTIF({KF},"Outro")', "0", None),
         ("Linhas repetidas (mesmo ID)", f'=COUNTIF({K}!$P$2:$P${LAST},">1")', "0", "rep"),
         ("Colunas essenciais não encontradas", f'=COUNTIF({K}!$U$2:$U$9,"")', "0", "col"),
-        ("Conta Trading 212 (só informação: inclui os títulos já vendidos)", None, None, None),
-        ("Depósitos", f'=SUMIFS({KH},{KF},"Depósito")', EUR, "dep"),
-        ("Levantamentos", f'=SUMIFS({KH},{KF},"Levantamento")', EUR, "lev"),
-        ("Capital líquido investido", "={dep}+{lev}", EUR, None),
-        ("Juros sobre o dinheiro", f'=SUMIFS({KH},{KF},"Juros")', EUR, None),
-        ("Dinheiro disponível (estimado)", f"=SUM({K}!$M$2:$M${LAST})", EUR, None),
     ]
     r, ref = 10, {}
     for lab, fo, nf, key in itens:                   # V421: as fórmulas referem-se às outras pela chave
@@ -2574,9 +2574,8 @@ def folha_cart(wb):
         c_ = ref[k_]
         wsR.conditional_formatting.add(c_, FormulaRule(formula=[f"{c_}>0"], fill=fl("F8CBAD"),
                                                        font=Font(color="9C0006", bold=True)))
-    wsR[f"A{r + 1}"] = ("* Posições sem preço atual entram pelo custo. O dinheiro disponível é estimado pelos movimentos "
-                        "colados: compara com a app; se não bater, falta histórico anterior ou há linhas de tipo "
-                        "desconhecido.")
+    wsR[f"A{r + 1}"] = ("Valores como na Trading 212 (custo das compras sem as taxas de câmbio). Os títulos que já não "
+                        f"tinhas em {exd_} só ficam na folha {FOLHA_CD} (a vermelho claro).")
     wsR[f"A{r + 1}"].font = fn(italic=True, size=9, color="595959")
     wsR.column_dimensions["A"].width = 52
     wsR.column_dimensions["B"].width = 16
