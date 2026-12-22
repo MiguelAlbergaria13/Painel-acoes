@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V427", "22/12/2026"
+VERSAO, DATA_VERSAO = "V430", "22/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1501,6 +1501,9 @@ def _pos_sufixos(tab, ms, moedas, ini, fim):
     return tab
 
 
+VAL_DIA = {}                                         # V428: valor dos títulos em cada dia (último gráfico)
+
+
 def _pos_serie_ordens(movs, moedas, base_custo=False):
     """V239: Resultado (%) e TIR (%/ano) da carteira em cada dia de bolsa, a partir das compras e vendas com data e das
     cotações diárias em € (sem ajuste de dividendos). -> ([[data, resultado, tir], ...], {"acoes", "etfs", "total": TIR})"""
@@ -1557,6 +1560,7 @@ def _pos_serie_ordens(movs, moedas, base_custo=False):
         tir = _xirr(fl + [(dia.to_pydatetime(), val)]) if (dia - pd.Timestamp(ini.date())).days >= 60 else None
         if base_custo:                             # V422: como na tabela: valor ÷ base de custo das posições − 1
             bc = sum(cst.values())
+            VAL_DIA[dia.date().isoformat()] = val    # V428: para o gráfico desde o valor de partida
             return ((val - bc) / bc if bc > 0 else None), tir
         base = pago - rec if pago - rec > 0 else pago   # V244: o dinheiro posto (os lucros das vendas são reinvestidos)
         return (val + rec - pago) / base, tir
@@ -1706,6 +1710,7 @@ def dados_posicao(linhas, etfs):
         conta_ = None
     try:                                               # V237: Resultado e TIR ao longo do tempo (folha Ordens)
         movs = mov_guardados() or []
+        movs_all = list(movs)                          # V428
         if excl_:                                      # V421: só compras, vendas e dividendos dos títulos que tens
             movs = [m for m in movs if not _mov_excluido(m, g_ex) and m.get("op") in ("Compra", "Venda", "Dividendo")]
             exc_inf = {"n": len(g_ex.get("isins") or []), "data": g_ex.get("data", ""),
@@ -1736,6 +1741,24 @@ def dados_posicao(linhas, etfs):
                 for k_ in ("acoes", "etfs"):
                     tot[k_] = totais_carteira(linhas, etfs)[k_]
                 tot["total"] = (tot["acoes"][0] + tot["etfs"][0], tot["acoes"][1] + tot["etfs"][1])
+                part_ = _partida(movs_all, moedas)        # V428: total = valor de partida (conta na última venda dos
+                if part_ and exc_inf is not None:         # títulos antigos) + depósitos − levantamentos depois
+                    dep_ = sum(m.get("caixa") or 0.0 for m in movs_all if m.get("op") in ("Depósito", "Levantamento")
+                               and txt(m.get("data"))[:10] > part_["data"])
+                    cash_ = sum(m.get("caixa") or 0.0 for m in movs_all)
+                    tot["total"] = (part_["valor"] + dep_, tot["total"][1] + cash_)
+                    exc_inf.update(partida=part_, cash=round(cash_, 2), dep=round(dep_, 2))
+                    s2 = []                                  # V428: o gráfico desde o valor de partida (a conta toda)
+                    for d_, *_r in serie:
+                        if d_ < part_["data"] or d_ not in VAL_DIA:
+                            continue
+                        cx_d = sum(m.get("caixa") or 0.0 for m in movs_all if txt(m.get("data"))[:10] <= d_)
+                        b_d = part_["valor"] + sum(m.get("caixa") or 0.0 for m in movs_all if m.get("op") in
+                                                   ("Depósito", "Levantamento") and part_["data"] < txt(m.get("data"))[:10] <= d_)
+                        if b_d > 0:
+                            s2.append([d_, round((VAL_DIA[d_] + cx_d - b_d) / b_d, 4), _r[1] if len(_r) > 1 else None])
+                    if s2:
+                        serie = s2
             if conta_ and "rend" in conta_:              # V347: Trading 212: investido = custo das posições (como
                 for k_ in ("acoes", "etfs"):                  # na Trading 212); total = capital líquido investido e o
                     tot[k_] = totais_carteira(linhas, etfs)[k_]   # valor atual = títulos + dinheiro na conta
@@ -1748,7 +1771,9 @@ def dados_posicao(linhas, etfs):
         registo(f"aviso: gráfico da posição: {e}")
     return {"quando": f"{datetime.now():%d/%m/%Y %H:%M}", "acoes": tot["acoes"], "etfs": tot["etfs"],
             "total": tot["total"], "beta": tot.get("beta") or {}, "titulos": tit, "serie": serie, "tir": tirs,
-            "desp": desp, "inv": ({"a": round(tot["acoes"][0], 2), "e": round(tot["etfs"][0], 2)}
+            "desp": desp, "inv": ({"a": round(tot["acoes"][0], 2), "e": round(tot["etfs"][0], 2),
+                                   **({"t": round(tot["total"][0], 2), "s": (exc_inf or {}).get("cash", 0.0)}
+                                      if (exc_inf or {}).get("partida") else {})}
                                   if serie or (conta_ or {}).get("rend") is not None else None),
             "conta": conta_, "excl": exc_inf}
 
@@ -1757,6 +1782,14 @@ def _conta_txt(dp):
     """V345: linhas do dinheiro da conta (depósitos, levantamentos) para o ▣ VER POSIÇÃO."""
     k = (dp or {}).get("conta")
     x_ = (dp or {}).get("excl")
+    if not k and x_ and x_.get("partida"):             # V428
+        p_ = x_["partida"]
+        dp_ = datetime.fromisoformat(p_["data"]).strftime("%d/%m/%Y")
+        return (f"Total: valor de partida {fmt_eur(p_['valor'])} = a conta logo a seguir à última venda dos títulos antigos "
+                f"({dp_}: {fmt_eur(p_['cap'])} postos {fmt_eur(p_['valor'] - p_['cap'], True)})"
+                + (f" + depósitos − levantamentos depois {fmt_eur(x_.get('dep', 0), True)}" if abs(x_.get('dep', 0)) > 0.005 else "")
+                + f".\nValor atual = títulos + dinheiro na conta ({fmt_eur(x_.get('cash', 0))}). Ações e ETFs: investido = "
+                  "base de custo das posições (como a Trading 212).\n")
     if not k and x_:                                    # V421
         return (f"Só os títulos que tens: {x_['n']} títulos já vendidos (até {x_['data']}) ficam de fora. Investido = "
                 f"base de custo das posições ({fmt_eur(dp['total'][0])}, como a Trading 212).\n"
@@ -1839,6 +1872,7 @@ def janela_posicao():
         ct = dp["total"][0]
         k212_ = (dp.get("conta") or {}).get("rend") is not None    # V347: Trading 212 (com o dinheiro da conta)
         cols = ("", "Investido (custo; total = capital líquido)" if k212_ else
+                "Investido (custo; total = valor de partida)" if (dp.get("excl") or {}).get("partida") else
                 "Investido (base de custo)" if dp.get("excl") else "Investido (compras + despesas − vendas)",
                 "% da carteira", "Valor atual", "Lucro / prejuízo", "%", "TIR (por ano)", "Beta médio")
         at_ = dp["total"][1] or 1
@@ -1847,11 +1881,13 @@ def janela_posicao():
         for j, h in enumerate(cols):
             ttk.Label(res, text=h, font=("Segoe UI", 9, "bold"), anchor="e" if j else "w").grid(row=0, column=j, sticky="ew", padx=6)
             res.columnconfigure(j, weight=1)
-        linhas_r = (("Ações", "acoes"), ("ETFs", "etfs")) + ((("Dinheiro na conta", "caixa"),) if k212_ else ()) + \
+        cx_p = (dp.get("excl") or {}).get("cash") if (dp.get("excl") or {}).get("partida") else None   # V428
+        linhas_r = (("Ações", "acoes"), ("ETFs", "etfs")) + ((("Dinheiro na conta", "caixa"),) if k212_ or
+                                                             (cx_p and abs(cx_p) > 0.005) else ()) + \
             (("Total", "total"),)
         for i, (nome, k) in enumerate(linhas_r, 1):
             if k == "caixa":                             # V347: só o valor (o dinheiro não tem lucro)
-                sx_ = dp["conta"]["saldo"]
+                sx_ = dp["conta"]["saldo"] if dp.get("conta") else cx_p
                 for j, v in enumerate((nome, "", f"{sx_ / at_:.1%}".replace(".", ","), fmt_eur(sx_), "", "", "", "")):
                     ttk.Label(res, text=v, font=("Segoe UI", 10), anchor="e" if j else "w").grid(
                         row=i, column=j, sticky="ew", padx=6, pady=1)
@@ -2021,24 +2057,17 @@ def janela_posicao():
     raiz.mainloop()
 
 
-def conta_ultima_venda():
-    """V427: ▶ CONTA NA ÚLTIMA VENDA (folha Cart-Res): o valor da conta toda (dinheiro + títulos ao fecho desse dia)
-    logo a seguir à última venda de um título que já não tens, comparado com o capital posto até aí."""
+def _conta_no_corte(mv, moedas):
+    """V427/V428: a conta toda logo a seguir à última venda de um título que já não tens (dinheiro + títulos ao fecho
+    desse dia). -> dict(nome, data, cap, cash, tit, valor, lin, falta) ou None."""
     import pandas as pd
-    ex = Excel(FICHEIRO)
-    ultima = get_column_letter(len(COLS))
-    r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for idx in (1, 2)])
-    ls = [linhas_por_cabecalho(t_, i_) for i_, t_ in zip((1, 2), r)]
-    mv = movs_t212([{**d, "tipo": "Ação"} for d in ls[0]] + [{**d, "tipo": "ETF"} for d in ls[1]], ex, gravar=False)
-    if not mv:
-        raise SystemExit("Sem a exportação da Trading 212 (folha Cart-Dados).")
     g_ = _cart_excluidos()
     fech = set(g_.get("isins") or [])
-    iv = [i for i, m in enumerate(mv) if m.get("op") == "Venda" and txt(m.get("isin")).upper() in fech]
+    iv = [i for i, m in enumerate(mv or []) if m.get("op") == "Venda" and txt(m.get("isin")).upper() in fech]
     if not iv:
-        raise SystemExit("Não encontrei vendas de títulos que já não tens.")
+        return None
     k = iv[-1]
-    dia = mv[k]["data"]
+    d0 = datetime.fromisoformat(mv[k]["data"])
     ate = mv[:k + 1]
     cap = sum(m.get("caixa") or 0.0 for m in ate if m.get("op") in ("Depósito", "Levantamento"))
     cash = sum(m.get("caixa") or 0.0 for m in ate)
@@ -2047,31 +2076,101 @@ def conta_ultima_venda():
         if m.get("op") in ("Compra", "Venda") and m.get("ticker"):
             q[m["ticker"]] = q.get(m["ticker"], 0.0) + (m["qtd"] if m["op"] == "Compra" else -m["qtd"])
     q = {t: v for t, v in q.items() if v > 1e-6}
-    moedas = {txt(d.get("ticker")).upper(): txt(d.get("moeda")) for d in ls[0] + ls[1]}
-    d0 = datetime.fromisoformat(dia)
-    print(f"Última venda de um título que já não tens: {mv[k].get('nome')} em {d0:%d/%m/%Y}. A ler os fechos...")
     tab, _ = _sim_cotacoes_eur(sorted(q), moedas, d0 - timedelta(days=10), d0 + timedelta(days=1), ajustado=False)
     tab = tab.ffill() if tab is not None else None
-    lin = []
+    ab_ = {}                                       # V430: à hora da venda (de manhã): abertura desse dia nas bolsas
+    try:                                           # europeias; nas outras (ainda fechadas) o fecho anterior
+        yf = _yf()
+        eur_ = [t for t in q if (moedas.get(t) or moeda_prevista(t) or "EUR").upper() == "EUR"]
+        if eur_:
+            d_ = yf.download(eur_, start=(d0 - timedelta(days=6)).date().isoformat(),
+                             end=(d0 + timedelta(days=1)).date().isoformat(), progress=False, auto_adjust=False)
+            op_ = d_["Open"] if isinstance(d_.columns, pd.MultiIndex) else d_[["Open"]].rename(columns={"Open": eur_[0]})
+            for t in eur_:
+                if t in op_.columns:
+                    s_ = op_[t].dropna()
+                    s_ = s_.loc[s_.index.normalize() == pd.Timestamp(d0.date())]
+                    if len(s_):
+                        ab_[t] = float(s_.iloc[0])
+    except Exception as e:
+        registo(f"conta na última venda: aberturas: {e}")
+    lin, lin_f = [], []
     for t, v in sorted(q.items()):
-        p_ = None
+        p_ = pf_ = pa_ = None
         if tab is not None and t in tab.columns:
-            s_ = tab[t].loc[tab.index <= pd.Timestamp(d0.date())].dropna()
-            p_ = float(s_.iloc[-1]) if len(s_) else None
+            s_ = tab[t].dropna()
+            sf_ = s_.loc[s_.index <= pd.Timestamp(d0.date())]
+            pf_ = float(sf_.iloc[-1]) if len(sf_) else None
+            sa_ = s_.loc[s_.index < pd.Timestamp(d0.date())]
+            pa_ = float(sa_.iloc[-1]) if len(sa_) else None
+        p_ = ab_.get(t) or pa_ or pf_
         lin.append((t, v, p_, v * p_ if p_ else None))
-    falta = [t for t, _, p_, _ in lin if p_ is None]
+        lin_f.append((t, v, pf_, v * pf_ if pf_ else None))
     tit = sum(x[3] for x in lin if x[3])
-    conta = cash + tit
-    res = conta - cap
-    txt_ = (f"Conta logo a seguir à última venda ({mv[k].get('nome')}, {d0:%d/%m/%Y}), com os títulos ao fecho desse dia:\n"
-            f"   capital posto (depositado − levantado) ..... {fmt_eur(cap)}\n"
-            f"   dinheiro na conta ........................... {fmt_eur(cash)}\n"
-            f"   títulos que tinhas ({len(lin)}) ..................... {fmt_eur(tit)}\n"
-            f"   valor da conta .............................. {fmt_eur(conta)}\n"
-            f"   ganho / perda da conta toda ................. {fmt_eur(res, True)} ({f'{res / cap:+.2%}'.replace('.', ',')})"
-            + (f"\n   (sem cotação: {', '.join(falta)} — contam 0)" if falta else ""))
-    print("\n" + txt_ + "\n\n   por título (nº · fecho · valor):")
-    for t, v, p_, vv in lin:
+    tit_f = sum(x[3] for x in lin_f if x[3])
+    return {"nome": mv[k].get("nome"), "data": d0.date().isoformat(), "cap": round(cap, 2), "cash": round(cash, 2),
+            "tit": round(tit, 2), "valor": round(cash + tit, 2), "valor_fecho": round(cash + tit_f, 2), "lin": lin,
+            "falta": [t for t, _, p_, _ in lin if p_ is None], "ab": sorted(ab_)}
+
+
+def _partida(mv=None, moedas=None):
+    """V428: o valor de partida das contas da carteira = a conta toda logo a seguir à última venda dos títulos que já
+    não tens (o capital posto menos o que se perdeu com eles, descontado do que os outros ganhavam nessa altura).
+    Calculado uma vez e guardado com a lista das transações que não contam (fica de versão para versão)."""
+    g_ = _cart_excluidos()
+    p_ = g_.get("partida")
+    if isinstance(p_, dict) and isinstance(p_.get("valor"), (int, float)):
+        return p_
+    if not mv:
+        return None
+    try:
+        c_ = _conta_no_corte(mv, moedas or {})
+    except Exception as e:
+        registo(f"valor de partida: {e}")
+        return None
+    if not c_ or c_["falta"]:
+        return None
+    g_["partida"] = {k: c_[k] for k in ("nome", "data", "cap", "cash", "tit", "valor")}
+    _gravar_json(FICH_CART_EXCL, g_)
+    registo(f"valor de partida da carteira: {c_['valor']:.2f} € ({c_['data']})")
+    return g_["partida"]
+
+
+def conta_ultima_venda():
+    """V427: ▶ CONTA NA ÚLTIMA VENDA (folha Cart-Res): a conta toda logo a seguir à última venda de um título que já
+    não tens, comparada com o capital posto até aí."""
+    ex = Excel(FICHEIRO)
+    ultima = get_column_letter(len(COLS))
+    r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for idx in (1, 2)])
+    ls = [linhas_por_cabecalho(t_, i_) for i_, t_ in zip((1, 2), r)]
+    mv = movs_t212([{**d, "tipo": "Ação"} for d in ls[0]] + [{**d, "tipo": "ETF"} for d in ls[1]], ex, gravar=False)
+    moedas = {txt(d.get("ticker")).upper(): txt(d.get("moeda")) for d in ls[0] + ls[1]}
+    c_ = _conta_no_corte(mv, moedas)
+    if not c_:
+        raise SystemExit("Não encontrei vendas de títulos que já não tens.")
+    res = c_["valor"] - c_["cap"]
+    pct_ = f"{res / c_['cap']:+.2%}".replace(".", ",")
+    d0 = datetime.fromisoformat(c_["data"])
+    txt_ = (f"Conta logo a seguir à última venda ({c_['nome']}, {d0:%d/%m/%Y}), com os títulos ao fecho desse dia:\n"
+            f"   capital posto (depositado − levantado) ..... {fmt_eur(c_['cap'])}\n"
+            f"   dinheiro na conta ........................... {fmt_eur(c_['cash'])}\n"
+            f"   títulos que tinhas ({len(c_['lin'])}) ..................... {fmt_eur(c_['tit'])}\n"
+            f"   valor da conta .............................. {fmt_eur(c_['valor'])}\n"
+            f"   ganho / perda da conta toda ................. {fmt_eur(res, True)} ({pct_})"
+            + (f"\n   (sem cotação: {', '.join(c_['falta'])} — contam 0)" if c_["falta"] else ""))
+    txt_ = txt_.replace("com os títulos ao fecho desse dia", "com os títulos à hora da venda (abertura desse dia; "
+                        "nas bolsas ainda fechadas, o fecho anterior)") + (
+        f"\n   (com os fechos desse dia seria {fmt_eur(c_['valor_fecho'])})\n"
+        f"Este valor fica como valor de partida (Cart-Res).")
+    try:
+        g_ = _cart_excluidos()
+        g_["partida"] = {**{k_: c_[k_] for k_ in ("nome", "data", "cap", "cash", "tit", "valor")},
+                         "folha": (g_.get("partida") or {}).get("folha")}
+        _gravar_json(FICH_CART_EXCL, g_)
+    except Exception as e:
+        registo(f"valor de partida: {e}")
+    print("\n" + txt_ + "\n\n   por título (nº · preço · valor):")
+    for t, v, p_, vv in c_["lin"]:
         print(f"   {t:12s} {v:10.4f} · {p_ if p_ else 0:10.2f} € · {fmt_eur(vv or 0)}")
     registo("conta na última venda: " + txt_.replace("\n", " | "))
     try:
@@ -2303,6 +2402,23 @@ def ler_cart(ex):
     if mudou:
         st["quando"] = datetime.now().isoformat(timespec="seconds")
         _gravar_json(FICH_CART, st)
+    r = _ler_opcional(ex, [{"op": "ler", "folha": FOLHA_CR, "rng": "A10:B45"}])   # V429: valor de partida escrito
+    try:
+        for l in (r[0] if r and r[0] else []):
+            if l and txt(l[0]).startswith("Valor de partida") and isinstance(l[1], (int, float)) and l[1] > 0:
+                g_ = _cart_excluidos()
+                p_ = g_.get("partida") or {}
+                if isinstance(p_.get("folha"), (int, float)) and abs(p_["folha"] - float(l[1])) > 0.004 \
+                        and abs((p_.get("valor") or 0) - float(l[1])) > 0.004:
+                    # V430: só se o escreveste tu (não o valor que a folha já tinha antes de um novo cálculo)
+                    p_["valor"] = round(float(l[1]), 2)
+                    p_["manual"] = True
+                    g_["partida"] = p_
+                    _gravar_json(FICH_CART_EXCL, g_)
+                    registo(f"valor de partida escrito na Cart-Res: {p_['valor']:.2f} €")
+                break
+    except Exception as e:
+        registo(f"valor de partida (Cart-Res): {e}")
 
 
 def _cart_importar_ultima():
@@ -2590,6 +2706,20 @@ def folha_cart(wb):
     KF, KH = f"{K}!$F$2:$F${LAST}", f"{K}!$H$2:$H${LAST}"
     PR = lambda c_: f"'{FOLHA_CP}'!${c_}${P0}:${c_}${PL}"
     exd_ = _cart_excluidos().get("data") or "-"     # V421: as contas só com os títulos que tens
+    pp_ = _cart_excluidos().get("partida") or {}     # V428: valor de partida
+    pv_ = pp_.get("valor") if isinstance(pp_.get("valor"), (int, float)) else None
+    if pv_ is not None and pp_.get("folha") != pv_:   # V430: o valor posto na folha (para saber se o mudaste)
+        try:
+            g_x = _cart_excluidos()
+            g_x["partida"]["folha"] = pv_
+            _gravar_json(FICH_CART_EXCL, g_x)
+        except Exception:
+            pass
+    try:
+        pd0_ = datetime.fromisoformat(pp_.get("data", ""))
+        pdt_, pdd_ = f"{pd0_:%d/%m/%Y}", f"{pd0_.year},{pd0_.month},{pd0_.day}"
+    except Exception:
+        pdt_, pdd_ = "-", "2000,1,1"
     QX = f'{K}!$Q$2:$Q${LAST},"<>1"'                 # linhas que contam (não são de títulos já vendidos)
     itens = [
         ("Carteira: os títulos que tens", None, None, None),
@@ -2604,8 +2734,19 @@ def folha_cart(wb):
         ("Dividendos destes títulos", f'=SUMIFS({KH},{KF},"Dividendo",{QX})', EUR, "div"),
         ("Taxas destes títulos (câmbio e impostos de transação)",
          f'=SUMIFS({K}!$J$2:$J${LAST},{KF},"Compra",{QX})+SUMIFS({K}!$J$2:$J${LAST},{KF},"Venda",{QX})', EUR, "tx"),
+    ] + ([
+        (f"Valor de partida (a conta na última venda dos títulos antigos, {pdt_}; podes corrigir)", pv_, EUR, "part"),
+        ("Depósitos − levantamentos desde então",
+         f'=SUMIFS({KH},{KF},"Depósito",{K}!$B$2:$B${LAST},">"&DATE({pdd_}))'
+         f'+SUMIFS({KH},{KF},"Levantamento",{K}!$B$2:$B${LAST},">"&DATE({pdd_}))', EUR, "depd"),
+        ("Dinheiro na conta (estimado)", f"=SUM({K}!$M$2:$M${LAST})", EUR, "cx"),
+        ("Valor da conta (posições + dinheiro)", "={val}+{cx}", EUR, "vc"),
+        ("Resultado desde a partida", "={vc}-{part}-{depd}", EUR, "res"),
+        ("Rentabilidade desde a partida", '=IF(({part}+{depd})=0,"",{res}/({part}+{depd}))', PCT, "rent"),
+    ] if pv_ is not None else [
         ("Resultado (latente + realizado + dividendos − taxas)", "={lat}+{real}+{div}-{tx}", EUR, "res"),
         ("Rentabilidade sobre a base de custo", '=IF({base}=0,"",{res}/{base})', PCT, "rent"),
+    ]) + [
         ("Verificações", None, None, None),
         ("Linhas importadas", f'=COUNTIF({K}!$A$2:$A${LAST},"?*")', "0", None),
         ("Linhas de outro tipo", f'=COUNTIF({KF},"Outro")', "0", None),
@@ -2625,13 +2766,20 @@ def folha_cart(wb):
             wsR[f"A{r}"].fill = wsR[f"B{r}"].fill = HDR
         else:
             wsR[f"A{r}"].font = fn(size=10)
-            wsR[f"B{r}"] = fo.format(**ref) if "{" in fo else fo
+            wsR[f"B{r}"] = fo.format(**ref) if isinstance(fo, str) and "{" in fo else fo
             wsR[f"B{r}"].number_format = nf
             wsR[f"B{r}"].font = fn(size=10, bold=True)
             wsR[f"A{r}"].border = wsR[f"B{r}"].border = caixa
         r += 1
     for k_ in ("base", "val", "res", "rent"):
         wsR[ref[k_]].fill = fl("FFF2CC")
+    if "part" in ref:                                # V429: célula para escrever (amarelo forte, letra azul)
+        wsR[ref["part"]].fill = fl("FFFF00")
+        wsR[ref["part"]].font = fn(size=10, bold=True, color="0000FF")
+        wsR[ref["part"]].comment = Comment("O valor total da conta (títulos + dinheiro) logo a seguir à última venda "
+                                           "dos títulos antigos. Podes escrever o valor que a Trading 212 mostrava: "
+                                           "fica guardado no próximo ▶ ATUALIZAR e as contas, o ▣ VER POSIÇÃO e a app "
+                                           "passam a usá-lo.", "Painel")
     for k_ in ("sp", "rep", "col"):
         c_ = ref[k_]
         wsR.conditional_formatting.add(c_, FormulaRule(formula=[f"{c_}>0"], fill=fl("F8CBAD"),
@@ -10009,12 +10157,12 @@ async function verNovos(){
 verNovos();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')verNovos();});
 setTimeout(()=>{const t=D.a.concat(D.e).filter(d=>d.ce!=null&&d.vd!=null);if(!t.length)return;
-  const I=(D.ps&&D.ps.i)||null,K=(D.ps&&D.ps.k)||null,T2=!!(K&&K.rend!=null),c=T2?K.cap:(I?(I.a||0)+(I.e||0):t.reduce((s,d)=>s+d.ce,0)),v=t.reduce((s,d)=>s+d.vd,0)+(T2?K.saldo:0),l=v-c,cor=l>=0?'#1e8e3e':'#d93025';
+  const I=(D.ps&&D.ps.i)||null,K=(D.ps&&D.ps.k)||null,T2=!!(K&&K.rend!=null),c=T2?K.cap:(I?(I.t!=null?I.t:(I.a||0)+(I.e||0)):t.reduce((s,d)=>s+d.ce,0)),v=t.reduce((s,d)=>s+d.vd,0)+(T2?K.saldo:(I&&I.s?I.s:0)),l=v-c,cor=l>=0?'#1e8e3e':'#d93025';
   const g=document.getElementById('glob');g.style.display='block';
   const sub=(l,k)=>{const t=l.filter(d=>d.ce!=null&&d.vd!=null);return [I?(I[k]||0):t.reduce((s,d)=>s+d.ce,0),t.reduce((s,d)=>s+d.vd,0)];};
   const bm=l=>{const t=l.filter(d=>d.vd>0&&d.be!=null),w=t.reduce((s,d)=>s+d.vd,0);return w?t.reduce((s,d)=>s+d.vd*d.be,0)/w:null;};
   const [ca,va]=sub(D.a,'a'),[ce,ve]=sub(D.e,'e'),lin=(n,cc,vv,q,b)=>`<b>${n}:</b> investido ${eur(cc)}${q?` (${num(cc/c*100,0)}%/carteira)`:''} / atual ${eur(vv)} <b style="color:${vv>=cc?'#1e8e3e':'#d93025'}">(${pct2(cc?vv/cc-1:0)})</b>${b!=null?` · beta <b>${num(b,2)}</b>`:''}`;
-  document.getElementById('qdt').innerHTML=[lin('Ações',ca,va,1,bm(D.a)),lin('ETFs',ce,ve,1,bm(D.e))].concat(T2?[`<b>Dinheiro na conta:</b> ${eur(K.saldo)}`]:[]).concat([lin(T2?'Total (capital líquido investido / títulos + dinheiro)':'Total',c,v,0,bm(D.a.concat(D.e)))]).join('<br>')
+  document.getElementById('qdt').innerHTML=[lin('Ações',ca,va,1,bm(D.a)),lin('ETFs',ce,ve,1,bm(D.e))].concat(T2?[`<b>Dinheiro na conta:</b> ${eur(K.saldo)}`]:[]).concat(I&&I.t!=null&&Math.abs(I.s||0)>0.005?[`<b>Dinheiro na conta:</b> ${eur(I.s)}`]:[]).concat([lin(T2?'Total (capital líquido investido / títulos + dinheiro)':(I&&I.t!=null?'Total (valor de partida / títulos + dinheiro)':'Total'),c,v,0,bm(D.a.concat(D.e)))]).join('<br>')
     +'<div style="font-size:11px;color:#666;margin-top:4px">Beta = volatilidade comparada com o mercado (S&amp;P 500): 1 = oscila como o mercado; 1,3 = oscila 30% mais; 0,7 = 30% menos. Médias ponderadas pelo valor atual.</div>';
   document.getElementById('qdx').onclick=e=>{e.stopPropagation();document.getElementById('qd').style.display='none';};
   g.style.cursor='pointer';
