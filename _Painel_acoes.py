@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V425", "22/12/2026"
+VERSAO, DATA_VERSAO = "V426", "22/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -847,7 +847,9 @@ def carteira(d):
     d["pe_v"] = d.get("pe")
     fx = 1.0 if txt(d.get("moeda")) == "EUR" else (d.get("fx_alt") if txt(d.get("moeda_alt")) == "EUR" else None)
     pc = num(d.get("pcompra"))                     # V368: o preço médio vem da Trading 212 em €; nas linhas noutra
-    if pc is not None and (d.get("pcompra_eur") is None or d.get("_pc_src") != d.get("pcompra")):   # moeda passa
+    src_ = d.get("_pc_src")                        # V426: o preço lido do Excel vem arredondado: a mesma conversão
+    igual_ = isinstance(src_, (int, float)) and isinstance(pc, (int, float)) and abs(src_ - pc) <= 1e-3 * max(1.0, abs(pc))
+    if pc is not None and (d.get("pcompra_eur") is None or not igual_):   # moeda passa
         d["pcompra_eur"] = pc                      # para a moeda da cotação (ao câmbio de hoje): o lucro em € fica
     pe_ = d.get("pcompra_eur") if pc is not None else None                                     # o da Trading 212
     if pe_ is not None and isinstance(fx, (int, float)) and fx > 0:
