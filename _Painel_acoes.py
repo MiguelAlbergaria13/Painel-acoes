@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V424", "22/12/2026"
+VERSAO, DATA_VERSAO = "V425", "22/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2612,12 +2612,13 @@ FICH_CART_EXCL = os.path.join(PASTA_AUX, BASE + "_cart_excluidos.json")   # V421
 
 
 def _cart_excluidos():
-    """V421: o que fica de fora das contas da carteira (Cart-Res, ▣ VER POSIÇÃO e app): os títulos que já não tinhas
-    em 22/12/2026 (compras, vendas e dividendos até essa data). Nos que tens entra tudo. Feito uma só vez e guardado
-    (fica de versão para versão); o que se passar depois conta sempre (também se voltares a comprar um deles).
+    """V421/V425: transações da Trading 212 que nunca contam nas contas da carteira (Cart-Res, ▣ VER POSIÇÃO e
+    app): tudo até 22/12/2026, menos as compras das ações que tens nessa data (a base de custo). Ficam de fora os
+    títulos já vendidos e, nos que tens, as vendas, os dividendos e as compras anteriores à última vez que a posição
+    ficou a zero. Feito uma só vez e guardado (fica de versão para versão); o que se fizer depois conta sempre.
     -> {"data", "isins", "nomes", "ids" (ordens de fora), "corte" {isin: data até à qual os dividendos ficam de fora}}"""
     g_ = _ler_json(FICH_CART_EXCL, None)
-    if isinstance(g_, dict) and isinstance(g_.get("isins"), list) and g_.get("v") == 2:
+    if isinstance(g_, dict) and isinstance(g_.get("isins"), list) and g_.get("v") == 3:
         return g_
     vazio = {"data": "", "isins": [], "nomes": {}, "ids": [], "corte": {}}
     st = _ler_json(FICH_CART, None) or {}
@@ -2629,7 +2630,7 @@ def _cart_excluidos():
     if I["action"] is None or I["isin"] is None or I["shares"] is None:
         return vazio
     cel = lambda l, k: l[I[k]] if I[k] is not None and I[k] < len(l) else None
-    q, nomes, vistos, hist = {}, {}, set(), {}
+    q, nomes, vistos, hist, lote = {}, {}, set(), {}, {}
     for l in dados[1:]:
         a = txt(cel(l, "action")).lower()
         isin = txt(cel(l, "isin")).upper()
@@ -2641,11 +2642,16 @@ def _cart_excluidos():
         q[isin] = q.get(isin, 0.0) + (-n_ if "sell" in a else n_)
         nomes[isin] = txt(cel(l, "name")) or nomes.get(isin, "")
         hist.setdefault(isin, []).append(id_)
+        if abs(q[isin]) < 1e-6:                      # V425: a posição ficou a zero: o lote atual recomeça
+            lote[isin] = []
+        elif "sell" not in a:
+            lote.setdefault(isin, []).append(id_)
     fech = sorted(i for i, v in q.items() if abs(v) < 1e-6)
     agora = datetime.now()
-    g_ = {"v": 2, "data": agora.strftime("%d/%m/%Y"), "isins": fech, "nomes": {i: nomes.get(i, "") for i in fech},
-          "ids": sorted({x for i in fech for x in hist.get(i, []) if x}),
-          "corte": {i: agora.strftime("%Y-%m-%d %H:%M:%S") for i in fech}}
+    ficam = {x for i, v in q.items() if abs(v) >= 1e-6 for x in lote.get(i, []) if x}   # compras das ações que tens
+    g_ = {"v": 3, "data": agora.strftime("%d/%m/%Y"), "isins": fech, "nomes": {i: nomes.get(i, "") for i in fech},
+          "ids": sorted({x for ids in hist.values() for x in ids if x and x not in ficam}),
+          "corte": {i: agora.strftime("%Y-%m-%d %H:%M:%S") for i in q}}
     _gravar_json(FICH_CART_EXCL, g_)
     registo(f"carteira: {len(fech)} títulos já vendidos e {len(g_['ids'])} ordens antigas ficam de fora das contas")
     return g_
