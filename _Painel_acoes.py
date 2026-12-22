@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V426", "22/12/2026"
+VERSAO, DATA_VERSAO = "V427", "22/12/2026"
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2021,6 +2021,66 @@ def janela_posicao():
     raiz.mainloop()
 
 
+def conta_ultima_venda():
+    """V427: ▶ CONTA NA ÚLTIMA VENDA (folha Cart-Res): o valor da conta toda (dinheiro + títulos ao fecho desse dia)
+    logo a seguir à última venda de um título que já não tens, comparado com o capital posto até aí."""
+    import pandas as pd
+    ex = Excel(FICHEIRO)
+    ultima = get_column_letter(len(COLS))
+    r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"} for idx in (1, 2)])
+    ls = [linhas_por_cabecalho(t_, i_) for i_, t_ in zip((1, 2), r)]
+    mv = movs_t212([{**d, "tipo": "Ação"} for d in ls[0]] + [{**d, "tipo": "ETF"} for d in ls[1]], ex, gravar=False)
+    if not mv:
+        raise SystemExit("Sem a exportação da Trading 212 (folha Cart-Dados).")
+    g_ = _cart_excluidos()
+    fech = set(g_.get("isins") or [])
+    iv = [i for i, m in enumerate(mv) if m.get("op") == "Venda" and txt(m.get("isin")).upper() in fech]
+    if not iv:
+        raise SystemExit("Não encontrei vendas de títulos que já não tens.")
+    k = iv[-1]
+    dia = mv[k]["data"]
+    ate = mv[:k + 1]
+    cap = sum(m.get("caixa") or 0.0 for m in ate if m.get("op") in ("Depósito", "Levantamento"))
+    cash = sum(m.get("caixa") or 0.0 for m in ate)
+    q = {}
+    for m in ate:
+        if m.get("op") in ("Compra", "Venda") and m.get("ticker"):
+            q[m["ticker"]] = q.get(m["ticker"], 0.0) + (m["qtd"] if m["op"] == "Compra" else -m["qtd"])
+    q = {t: v for t, v in q.items() if v > 1e-6}
+    moedas = {txt(d.get("ticker")).upper(): txt(d.get("moeda")) for d in ls[0] + ls[1]}
+    d0 = datetime.fromisoformat(dia)
+    print(f"Última venda de um título que já não tens: {mv[k].get('nome')} em {d0:%d/%m/%Y}. A ler os fechos...")
+    tab, _ = _sim_cotacoes_eur(sorted(q), moedas, d0 - timedelta(days=10), d0 + timedelta(days=1), ajustado=False)
+    tab = tab.ffill() if tab is not None else None
+    lin = []
+    for t, v in sorted(q.items()):
+        p_ = None
+        if tab is not None and t in tab.columns:
+            s_ = tab[t].loc[tab.index <= pd.Timestamp(d0.date())].dropna()
+            p_ = float(s_.iloc[-1]) if len(s_) else None
+        lin.append((t, v, p_, v * p_ if p_ else None))
+    falta = [t for t, _, p_, _ in lin if p_ is None]
+    tit = sum(x[3] for x in lin if x[3])
+    conta = cash + tit
+    res = conta - cap
+    txt_ = (f"Conta logo a seguir à última venda ({mv[k].get('nome')}, {d0:%d/%m/%Y}), com os títulos ao fecho desse dia:\n"
+            f"   capital posto (depositado − levantado) ..... {fmt_eur(cap)}\n"
+            f"   dinheiro na conta ........................... {fmt_eur(cash)}\n"
+            f"   títulos que tinhas ({len(lin)}) ..................... {fmt_eur(tit)}\n"
+            f"   valor da conta .............................. {fmt_eur(conta)}\n"
+            f"   ganho / perda da conta toda ................. {fmt_eur(res, True)} ({f'{res / cap:+.2%}'.replace('.', ',')})"
+            + (f"\n   (sem cotação: {', '.join(falta)} — contam 0)" if falta else ""))
+    print("\n" + txt_ + "\n\n   por título (nº · fecho · valor):")
+    for t, v, p_, vv in lin:
+        print(f"   {t:12s} {v:10.4f} · {p_ if p_ else 0:10.2f} € · {fmt_eur(vv or 0)}")
+    registo("conta na última venda: " + txt_.replace("\n", " | "))
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, txt_, "Conta na última venda", 0x40)
+    except Exception:
+        pass
+
+
 def ver_posicao():
     """▣ VER POSIÇÃO: lê as folhas Ações e ETFs como estão (nº de ações e preços de agora) e abre a janela."""
     try:
@@ -2585,6 +2645,8 @@ def folha_cart(wb):
     wsR.sheet_properties.tabColor = "1F3864"
     botao(wsR, "D3", "▣ VER POSIÇÃO", f"{PROTOCOLO}://posicao", "595959", "3A3A3A", 10)   # V347: era na folha Ordens
     botao(wsR, "D5", "⬇ IMPORTAR DA TRADING 212", f"{PROTOCOLO}://t212imp", "1F3864", "0E1F3D", 10)   # V364
+    botao(wsR, "D7", "▶ CONTA NA ÚLTIMA VENDA", f"{PROTOCOLO}://ultvenda", "7F6000", "4D3A00", 10)   # V427
+    wsR.row_dimensions[7].height = 24
     wsR.row_dimensions[5].height = 24
     wsR.row_dimensions[3].height = 22
     if "Carteira" in wb.sheetnames:                     # V347: a seguir à Carteira (no lugar da antiga folha Ordens)
@@ -12175,6 +12237,8 @@ def main():
     elif "://ganhos" in arg:                 # V248: ↻ RECALCULAR NOTAS DOS GANHOS (sem descarregar os dados das folhas)
         atualizar_precos(reclassificar=True, ganhos=True)
         reordenar_folhas()
+    elif "://ultvenda" in arg:               # V427: Cart-Res: a conta toda na última venda dos títulos que já não tens
+        conta_ultima_venda()
     elif "posicao" in arg:                   # ▣ VER POSIÇÃO
         ver_posicao()
     elif "fechar_quadro" in arg:             # ✕ do quadro da carteira (versões anteriores)
