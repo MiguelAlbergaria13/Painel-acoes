@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V433", "23/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V434", "23/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3017,15 +3017,17 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     try:                                           # V433: dinheiro na conta (Trading 212, pela folha Cart-Dados)
         k_cx = conta_resumo(mov_guardados() or [])
         if k_cx and "saldo" in k_cx:
-            ws["R6"] = "Dinheiro na conta (Trading 212):"
+            ws["R6"] = "Dinheiro na conta (Trading 212)"
             ws["R6"].font = Font(size=9, bold=True)
-            ws["R6"].alignment = Alignment(horizontal="right", vertical="center")
+            ws["R6"].alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
             ws.merge_cells("R6:S6")
-            ws["T6"] = round(float(k_cx["saldo"]), 2)
+            ws.row_dimensions[6].height = max(ws.row_dimensions[6].height or 0, 26)
+            ws["T6"] = round(float(k_cx["saldo"]), 2)       # V434: valor em T6:U6 (a coluna T sozinha é estreita)
             ws["T6"].number_format = '#,##0.00 "€"'
             ws["T6"].font = Font(size=11, bold=True, color="375623")
             ws["T6"].fill = PatternFill("solid", fgColor="E2EFDA")
-            ws["T6"].alignment = Alignment(horizontal="center", vertical="center")
+            ws["T6"].alignment = Alignment(horizontal="center", vertical="center", shrink_to_fit=True)
+            ws.merge_cells("T6:U6")
     except Exception:
         pass
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
