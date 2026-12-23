@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V432", "22/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V433", "23/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2756,6 +2756,15 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         for cel, v in estado.get("proc", {}).get(pf, {}).items():
             if v not in (None, ""):
                 p[cel] = v
+        tab_, est_, lst_ = (estado.get("proc_tab") or {}).get(pf, ([], None, []))   # V433
+        for i_, l_ in enumerate(tab_[:MAXP]):
+            for j_, v_ in enumerate(l_[:NC_P], 1):
+                if v_ not in (None, ""):
+                    p.cell(L_TAB + 1 + i_, j_, v_)
+        if est_ not in (None, ""):
+            p[C_ESTADO] = est_
+        for i_, v_ in enumerate(lst_[:P_LISTA_N]):
+            p[f"{P_LISTA_COL}{P_LISTA_L0 + i_}"] = v_
     folha_acrescentados(wb, acrescentados)
     try:
         folha_apagados(wb)                        # V302
@@ -3005,6 +3014,20 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws.row_dimensions[2].height = 24
     ws.merge_cells("R2:T2")                       # V302/V303: longe do ↕ ORDENAR (V325: + uma coluna)
     botao(ws, "R2", "✖ APAGAR MARCADOS (x col. A)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
+    try:                                           # V433: dinheiro na conta (Trading 212, pela folha Cart-Dados)
+        k_cx = conta_resumo(mov_guardados() or [])
+        if k_cx and "saldo" in k_cx:
+            ws["R6"] = "Dinheiro na conta (Trading 212):"
+            ws["R6"].font = Font(size=9, bold=True)
+            ws["R6"].alignment = Alignment(horizontal="right", vertical="center")
+            ws.merge_cells("R6:S6")
+            ws["T6"] = round(float(k_cx["saldo"]), 2)
+            ws["T6"].number_format = '#,##0.00 "€"'
+            ws["T6"].font = Font(size=11, bold=True, color="375623")
+            ws["T6"].fill = PatternFill("solid", fgColor="E2EFDA")
+            ws["T6"].alignment = Alignment(horizontal="center", vertical="center")
+    except Exception:
+        pass
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
           "BF8F00", "7F6000", 9)                   # V334
     ws.merge_cells("R4:T4")
@@ -9164,6 +9187,13 @@ def ler_estado():
                            [{"op": "ler", "folha": pf, "rng": c} for c in cels])
                 if r and txt(r[0][0][0]) == CAB_P[-1]:
                     estado["proc"][pf] = {c: r[k + 1][0][0] for k, c in enumerate(cels)}
+                    r2 = tentar([{"op": "ler", "folha": pf, "rng": P_TAB}, {"op": "ler", "folha": pf, "rng": C_ESTADO},
+                                 {"op": "ler", "folha": pf, "rng": P_LISTA}])   # V433: os resultados e a lista ficam
+                    if r2:
+                        estado.setdefault("proc_tab", {})[pf] = (
+                            [list(l) for l in (r2[0] or []) if l and any(v not in (None, "") for v in l)],
+                            r2[1][0][0] if r2[1] else None,
+                            [l[0] for l in (r2[2] or []) if l and l[0] not in (None, "")])
         ler_apagados_folha(ex)                     # V302
         try:
             ler_cart(ex)                           # V346: o que está colado na Cart-Dados e os ajustes da Cart-Pos
@@ -10181,7 +10211,7 @@ function graficos(){
     tc_=ext_.length?' · total = capital posto '+eur(K_.cap):'';
   return ev_+tarte(t.map(x=>({n:x.n,v:x.c})).concat(ext_),'Carteira por valor de compra (€ e %)'+tc_)
     +tarte([{n:'Ações',v:ca,cor:'#4e79a7'},{n:'ETFs',v:ce,cor:'#f28e2b'}].concat(ext_).filter(x=>x.v),'Ações vs ETFs (valor de compra)'+tc_)
-    +tarte([{n:'Ações',v:va,cor:'#4e79a7'},{n:'ETFs',v:ve,cor:'#f28e2b'}].filter(x=>x.v),'Ações vs ETFs (valor atual)')
+    +tarte([{n:'Ações',v:va,cor:'#4e79a7'},{n:'ETFs',v:ve,cor:'#f28e2b'}].concat(sx_?[{n:'Dinheiro na conta',v:sx_,cor:'#bdbdbd'}]:[]).filter(x=>x.v),'Ações vs ETFs (valor atual)')
     +tarte(lucros(t),'Lucros (verde) e prejuízos (vermelho) por título',true)
     +barras(t);
 }
