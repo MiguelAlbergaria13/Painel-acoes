@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V436", "25/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V437", "25/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2572,7 +2572,8 @@ T212_CAMPOS = {"action": ["Action"], "time": ["Time (UTC)", "Time"], "isin": ["I
                "name": ["Name"], "shares": ["No. of shares"], "total": ["Total", "Gross Total"], "result": ["Result"],
                "fx": ["Currency conversion fee"], "stamp": ["Stamp duty reserve tax"], "ftt": ["French transaction tax"],
                "txfee": ["Transaction fee"], "finra": ["Finra fee"], "depfee": ["Deposit fee"],
-               "charge": ["Charge amount"], "id": ["ID"]}
+               "charge": ["Charge amount"], "id": ["ID"],
+               "moeda": ["Currency (Total)", "Currency (Gross Total)"], "moeda_res": ["Currency (Result)"]}
 
 
 def _cart_num(v):
@@ -2647,6 +2648,22 @@ def movs_t212(titulos, ex=None, gravar=True):
             sem.append(f"{nomes.get(isin) or isin} ({lst[0]})")
         mapa[isin] = (r[0], r[1] or ("ETF" if T212_ETF_RE.search(nomes.get(isin, "")) else "Ação"))
     res, ids = [], set()
+    cambio_ = {}
+    def eur_(v, moe):
+        """V437: dinheiro que ficou noutra moeda na conta (ex.: a venda da Cencora a 24/12 ficou em dólares, sem
+        «Currency conversion»): passa a euros ao câmbio de agora, como a Trading 212 mostra o dinheiro na conta."""
+        moe = txt(moe).upper()
+        if not moe or moe == "EUR" or not v:
+            return v
+        if moe not in cambio_:
+            try:
+                cambio_[moe] = taxas_eur([moe]).get(moe, (None, None))[0]
+            except Exception:
+                cambio_[moe] = None
+            if not cambio_[moe]:
+                cambio_[moe] = {"USD": 0.93, "GBP": 1.17}.get(moe)
+                registo(f"Trading 212: sem câmbio {moe}->EUR; usado {cambio_[moe]}")
+        return v * cambio_[moe] if cambio_[moe] else v
     for l in linhas:
         a = txt(g(l, "action"))
         al = a.lower()
@@ -2658,7 +2675,7 @@ def movs_t212(titulos, ex=None, gravar=True):
         ids.add(id_)
         t_ = g(l, "time")
         data = _mov_data(t_) if not isinstance(t_, str) else _mov_data(t_.strip()[:10])
-        tot = _cart_num(g(l, "total"))
+        tot = eur_(_cart_num(g(l, "total")), g(l, "moeda"))
         isin = txt(g(l, "isin")).upper()
         b = {"plat": "TRD212", "data": data, "isin": isin, "id": id_, "nome": "", "ticker": "", "tipo": "", "qtd": None,
              "desp": 0.0, "res": None}
@@ -2672,7 +2689,7 @@ def movs_t212(titulos, ex=None, gravar=True):
             res.append({**b, "op": "Venda" if v_ else "Compra", "nome": nomes.get(isin) or txt(g(l, "name")),
                         "ticker": tk, "tipo": tp, "qtd": q, "valor": round(abs(tot) + tx if v_ else abs(tot) - tx, 6),
                         "desp": round(tx, 2), "caixa": round(abs(tot) if v_ else -abs(tot), 2),
-                        "res": _cart_num(g(l, "result")) if v_ else None})
+                        "res": eur_(_cart_num(g(l, "result")), g(l, "moeda_res")) if v_ else None})
         elif al == "deposit":
             fee = abs(_cart_num(g(l, "depfee")))
             res.append({**b, "op": "Depósito", "valor": round(abs(_cart_num(g(l, "charge"))) or abs(tot) + fee, 2),
