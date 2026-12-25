@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V437", "25/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V438", "25/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2177,10 +2177,18 @@ def _cart_normalizar(linhas):
             return None
     convs = [l for l in out[1:] if txt(g(l, iA)).lower().startswith("currency conversion")]
     usados = set()
+    import re as re_
+    RX_PROV = re_.compile(r"\[painel: (-?[\d.]+) ([A-Z]{3}) -> (-?[\d.]+) EUR; res (-?[\d.]+|-); câmbio provisório\]")
+    cambio_ = {}
     for l in out[1:]:
         moe = txt(g(l, iGc)).upper()
         v_ = num_(g(l, iG))
         a_ = txt(g(l, iA)).lower()
+        prov_ = RX_PROV.search(txt(g(l, iN))) if iN is not None else None
+        res_orig = None
+        if prov_ and moe == "EUR":                     # V438: convertido antes ao câmbio do dia: procura a conversão real
+            v_, moe = float(prov_.group(1)), prov_.group(2)
+            res_orig = None if prov_.group(4) == "-" else float(prov_.group(4))
         if not moe or moe == "EUR" or v_ is None or a_.startswith("currency conversion"):
             continue
         entra = "buy" not in a_                               # venda / dividendo: entram dólares que passam a euros
@@ -2201,16 +2209,36 @@ def _cart_normalizar(linhas):
             if eur is not None:
                 usados.add(k_)
                 break
+        nota_ = txt(g(l, iN)) if iN is not None else ""
+        if prov_:
+            nota_ = RX_PROV.sub("", nota_).strip()
         if eur is None:
-            continue
+            if prov_:                                 # V438: continua ao câmbio provisório
+                continue
+            # V438: o dinheiro ficou nessa moeda na conta (ex.: venda da Cencora em dólares a 24/12, sem conversão):
+            # passa a euros ao câmbio de hoje, para a Cart-Dados / Cart-Res / Cart-Pos contarem euros.
+            if moe not in cambio_:
+                try:
+                    cambio_[moe] = taxas_eur([moe]).get(moe, (None, None))[0]
+                except Exception:
+                    cambio_[moe] = None
+            if not cambio_[moe]:
+                continue
+            eur = v_ * cambio_[moe]
+            r0_ = num_(g(l, iR)) if iR is not None and txt(g(l, iRc)).upper() == moe else None
+            tag_ = (f"[painel: {v_:.2f} {moe} -> {abs(eur):.2f} EUR; res {('%.2f' % r0_) if r0_ is not None else '-'}; "
+                    f"câmbio provisório]")
+        else:
+            r0_ = res_orig if prov_ else (num_(g(l, iR)) if iR is not None and txt(g(l, iRc)).upper() == moe else None)
+            tag_ = f"[painel: {v_:.2f} {moe} -> {abs(eur):.2f} EUR]"
         f_ = abs(eur) / abs(v_) if v_ else 1.0
         l[iG], l[iGc] = round(abs(eur) * (1 if v_ >= 0 else -1), 2), "EUR"
-        if iR is not None and num_(g(l, iR)) is not None and txt(g(l, iRc)).upper() == moe:
-            l[iR] = round(num_(g(l, iR)) * f_, 2)
+        if iR is not None and r0_ is not None:
+            l[iR] = round(r0_ * f_, 2)
             if iRc is not None:
                 l[iRc] = "EUR"
         if iN is not None:
-            l[iN] = (txt(g(l, iN)) + " " if txt(g(l, iN)) else "") + f"[painel: {v_:.2f} {moe} -> {abs(eur):.2f} EUR]"
+            l[iN] = (nota_ + " " if nota_ else "") + tag_
     return out
 
 
@@ -2342,7 +2370,7 @@ def folha_cart(wb):
         idx[k] = f"$U${i}"
     for c, h in enumerate(["Ação", "Data", "ISIN", "Ticker", "Nome", "Tipo", "Nº ações", "Total €", "Resultado €",
                            "Taxas €", "Δ ações", "Δ custo € (s/ taxas)", "Δ caixa €", "Nº título", "ID",
-                           "Repetições ID"], 1):
+                           "Repetições ID", "Ações acumuladas", "Ciclo"], 1):
         wsK.cell(1, c, h)
     for n in range(2, LAST + 1):
         rr = f"{D}!$A${n}:$AZ${n}"
@@ -2371,6 +2399,10 @@ def folha_cart(wb):
                   f'IF(COUNTIF(C$2:C{n},C{n})=1,MAX(N$1:N{n - 1})+1,""))'),
             "O": f'=IFERROR({g("ID")}&"","")',
             "P": f'=IF(O{n}="","",COUNTIF(O$2:O${LAST},O{n}))',
+            # V438: ações do título depois desta linha; ciclo = nº de vezes que a posição ficou a zero antes desta linha
+            "Q": f'=IF(OR(C{n}="",K{n}=0),"",SUMIFS(K$2:K{n},C$2:C{n},C{n}))',
+            "R": (f'=IF(OR(C{n}="",K{n}=0),"",COUNTIFS(C$2:C{n},C{n},F$2:F{n},"Venda",Q$2:Q{n},"<0.000001",'
+                  f'Q$2:Q{n},">-0.000001")-IF(AND(F{n}="Venda",ABS(N(Q{n}))<0.000001),1,0))'),
         }
         for col, v in f_.items():
             wsK[f"{col}{n}"] = v
@@ -2432,7 +2464,10 @@ def folha_cart(wb):
             "C": f'=IF(A{r}="","",LOOKUP(2,1/({KC}=A{r}),{K}!$E$2:$E${LAST}))',
             "D": (f'=IF(A{r}="","",IF(ABS(SUMIFS({K}!$K$2:$K${LAST},{KC},A{r}))<0.000001,0,'
                   f'SUMIFS({K}!$K$2:$K${LAST},{KC},A{r})))'),
-            "E": f'=IF(A{r}="","",IF(D{r}=0,0,SUMIFS({K}!$L$2:$L${LAST},{KC},A{r})))',
+            # V438: só o ciclo atual (desde a última vez que a posição ficou a zero), como o preço médio da Trading 212
+            "E": (f'=IF(A{r}="","",IF(D{r}=0,0,SUMIFS({K}!$L$2:$L${LAST},{KC},A{r},{K}!$R$2:$R${LAST},'
+                  f'COUNTIFS({KC},A{r},{K}!$F$2:$F${LAST},"Venda",{K}!$Q$2:$Q${LAST},"<0.000001",'
+                  f'{K}!$Q$2:$Q${LAST},">-0.000001"))))'),
             "F": (f'=IF(A{r}="","",IF(D{r}=0,IFERROR(SUMIFS({K}!$L$2:$L${LAST},{KC},A{r},{K}!$F$2:$F${LAST},"Compra")'
                   f'/SUMIFS({K}!$G$2:$G${LAST},{KC},A{r},{K}!$F$2:$F${LAST},"Compra"),""),E{r}/D{r}))'),   # V420
             "G": f'=IF({hx}{r}<>"",INDEX({rA(cM)},{hx}{r}),IF({hy}{r}<>"",INDEX({rE(cM)},{hy}{r}),""))',
