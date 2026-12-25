@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V435", "23/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V436", "25/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -984,8 +984,10 @@ def texto_quadro(tot):
     return "\n".join(ls)
 
 
-def _carteira_ops(linhas, etfs):
-    """V339: ↻ PREÇOS: escreve na folha Carteira os valores de agora (mesma ordem e linhas que a folha já tem)."""
+def _carteira_ops(linhas, etfs, ex=None):
+    """V339/V436: ↻ PREÇOS: escreve na folha Carteira os valores de agora, nas linhas que a folha já tem (os gráficos
+    apontam para elas). Se agora houver menos títulos, as linhas a mais ficam vazias; se houver mais, avisa para
+    refazer a folha com ▶ ATUALIZAR TUDO. Também a tabela dos lucros e prejuízos e os totais."""
     import copy
     la_, le_ = [copy.copy(d) for d in linhas], [copy.copy(d) for d in etfs]
     ls_ = la_ + le_
@@ -1001,13 +1003,46 @@ def _carteira_ops(linhas, etfs):
     dados.sort(key=lambda x: -x[2])
     if not dados:
         return []
-    vals = [[n, t, c, a, l, (a / c - 1) if c else None, min(c, a), max(l, 0), max(-l, 0), bt] for n, t, c, a, l, bt in dados]
+    col_a = None
+    if ex is not None:                             # V436: a arrumação que a folha tem agora
+        try:
+            col_a = [txt(l[0]) if l else "" for l in ex.ops([{"op": "ler", "folha": "Carteira", "rng": "A1:A120"}])[0]]
+        except Exception:
+            col_a = None
     n = len(dados)
-    r0 = 4 + n + 2
-    ops = [{"op": "escrever", "folha": "Carteira", "rng": f"A4:J{3 + n}", "valores": vals}]
-    for i, k in zip((r0 + 1, r0 + 2, r0 + 3), ("acoes", "etfs", "total")):
+    if col_a:
+        r_tot = next((i + 1 for i, v in enumerate(col_a) if v == "Totais"), None)
+        r_lp = next((i + 1 for i, v in enumerate(col_a) if v.startswith("Lucros e prejuízos")), None)
+        n_old = (r_tot - 6) if r_tot else n
+    else:
+        r_tot, r_lp, n_old = 4 + n + 2, None, n
+    vals = [[nm, t, c, a, l, (a / c - 1) if c else None, min(c, a), max(l, 0), max(-l, 0), bt] for nm, t, c, a, l, bt in dados]
+    ops = []
+    if n <= n_old:
+        vals += [[None] * 10] * (n_old - n)
+        ops.append({"op": "escrever", "folha": "Carteira", "rng": f"A4:J{3 + n_old}", "valores": vals})
+    else:
+        ops.append({"op": "escrever", "folha": "Carteira", "rng": "A2", "valores": [[
+            f"A carteira tem agora {n} títulos (a folha tem lugar para {n_old}): carrega em ▶ ATUALIZAR TUDO para a refazer."]]})
+    for i, k in zip((r_tot + 1, r_tot + 2, r_tot + 3), ("acoes", "etfs", "total")):
         ops.append({"op": "escrever", "folha": "Carteira", "rng": f"C{i}:D{i}",
                     "valores": [[round(tot[k][0], 2), round(tot[k][1], 2)]]})
+    if r_lp and col_a:                             # V436: a tabela dos lucros e prejuízos (gráfico circular)
+        n_lp_old = 0
+        for v in col_a[r_lp + 1:]:
+            if not v:
+                break
+            n_lp_old += 1
+        lp = sorted([x for x in dados if x[4] > 0], key=lambda x: -x[4]) + sorted([x for x in dados if x[4] < 0], key=lambda x: x[4])
+        if len(lp) <= n_lp_old:
+            tl_ = sum(abs(x[4]) for x in lp) or 1.0
+            v2 = []
+            for nm, _, c, a, l, *_r in lp:
+                sg = "+" if l >= 0 else "−"
+                v2.append([f"{nm} ({sg})", f"{nm}: {sg}€ {abs(l):,.0f} ({sg}{abs(l) / tl_ * 100:.1f}%)"
+                           .replace(",", " ").replace(".", ","), round(l, 2), round(abs(l), 2)])
+            v2 += [[None] * 4] * (n_lp_old - len(lp))
+            ops.append({"op": "escrever", "folha": "Carteira", "rng": f"A{r_lp + 2}:D{r_lp + 1 + n_lp_old}", "valores": v2})
     return ops
 
 
@@ -9718,7 +9753,14 @@ def atualizar_precos(reclassificar=False, ganhos=False):
                 ops.append({"op": "largura", "folha": idx, "rng": f"{get_column_letter(j)}{L0}",
                             "w": 9 if k_ in ("preco", "preco_alt") else 6 if k_ in ("p_alvo", "pe_v", "pe_rel") else 12.71})
     try:                                          # V339: a folha Carteira também com os preços de agora
-        ops += _carteira_ops(folhas[1][1], folhas[2][1])
+        ops += _carteira_ops(folhas[1][1], folhas[2][1], ex)
+    except Exception as e:
+        print("   aviso: folha Carteira:", e)
+    try:                                          # V436: o dinheiro na conta (Q6:U6) também no ↻ PREÇOS
+        k_cx = conta_resumo(mov_guardados() or [])
+        if k_cx and "saldo" in k_cx:
+            for idx in (1, 2):
+                ops.append({"op": "escrever", "folha": idx, "rng": "T6", "valores": [[round(float(k_cx["saldo"]), 2)]]})
     except Exception as e:
         print("   aviso: folha Carteira:", e)
     com_filtros(ex, ops, [1, 2])                # sem filtro durante a escrita; depois os teus filtros voltam
