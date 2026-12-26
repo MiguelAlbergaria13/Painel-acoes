@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V445", "26/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V446", "26/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -9703,7 +9703,7 @@ def _g_pre_disco(etf_, acoes, todos_nm, p, dias_max=None):
     return {"hist": dict(c["hist"]), "eur": c["eur"]}
 
 
-def atualizar_precos(reclassificar=False, ganhos=False):
+def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True):
     """reclassificar=True (botão da folha Ponderações): só volta a calcular notas e decisões com as percentagens novas
     e reordena, sem descarregar nada.
     ↻ PREÇOS: preços de agora (com pré-abertura e pós-fecho) e as contas que dependem deles, nas folhas Ações e ETFs,
@@ -9723,7 +9723,8 @@ def atualizar_precos(reclassificar=False, ganhos=False):
                          f"em {C_REF} e carrega em ▶ ATUALIZAR.")
     for idx in (1, 2):
         if passada[idx]:
-            print(f"A folha {'Ações' if idx == 1 else 'ETFs'} está numa data passada: os preços dela ficam como estão.")
+            if aviso_passada:
+                print(f"A folha {'Ações' if idx == 1 else 'ETFs'} está numa data passada: os preços dela ficam como estão.")
     try:
         _ord_min_de(ex.ops([{"op": "ler", "folha": 1, "rng": C_ORD_MIN}])[0])
     except Exception:
@@ -9818,7 +9819,7 @@ def atualizar_precos(reclassificar=False, ganhos=False):
         print("   aviso: calibração da nota pelo negócio/preço:", e)
     for idx in (1, 2):
         msg_ = msg
-        if passada.get(idx) and not reclassificar:   # V445: data passada: o ↻ PREÇOS não mexe nos preços desta folha
+        if passada.get(idx) and not reclassificar and aviso_passada:   # V445 (V446: não no ↻ PREÇOS, que já refaz a folha): data passada: o ↻ PREÇOS não mexe nos preços desta folha
             nm_ = "Ações" if idx == 1 else "ETFs"
             msg_ = (f"⚠ Folha numa data passada ({C_REF} / {C_DATAREF}): o ↻ PREÇOS não muda os preços nem as notas desta "
                     f"folha. Para a situação nessa data carrega em ▶ ATUALIZAR {nm_.upper()} (ou ▶ ATUALIZAR TUDO); "
@@ -12274,7 +12275,7 @@ def main():
             atualizar_tudo()
             reordenar_folhas()
         else:
-            atualizar_precos(ganhos=True)
+            atualizar_precos(ganhos=True, aviso_passada=False)
             reordenar_folhas()
             for idx_, so_ in ((1, "acoes"), (2, "etfs")):
                 if pas_[idx_]:
