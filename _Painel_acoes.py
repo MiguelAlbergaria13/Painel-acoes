@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V447", "26/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V449", "26/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -6658,7 +6658,13 @@ def acrescentar_acoes_dos_etfs():
     linhas, etfs = linhas_por_cabecalho(rr[0], 1), linhas_por_cabecalho(rr[1], 2)
     comp = _ler_json(FICH_COMP, {})
     ap_ = apag_mao()
-    falta = [x for x in acoes_em_falta(linhas, etfs, comp) if x[2].upper() not in ap_ and x[1].upper() not in ap_]
+    ap_u = {k.upper() for k in ap_}
+    if any(t.upper() not in ap_u for t in comp.get("_apagados", [])):   # V449: só não voltam as da folha Apagados
+        n_ = sum(1 for t in comp.get("_apagados", []) if t.upper() not in ap_u)
+        comp["_apagados"] = sorted(t for t in comp.get("_apagados", []) if t.upper() in ap_u)
+        _gravar_json(FICH_COMP, comp)
+        print(f"{n_} ação(ões) dos ETFs que tinham saído da folha sem estar em Apagados podem voltar.")
+    falta = [x for x in acoes_em_falta(linhas, etfs, comp) if x[2].upper() not in ap_u and x[1].upper() not in ap_u]
     if not falta:
         print("Todas as ações das composições dos ETFs já estão na folha Ações (ou foram apagadas / não têm dados).")
         return
@@ -7737,6 +7743,28 @@ def recuperar_apagados(tipo):
         atualizar_tudo("acoes")
 
 
+def _acoes_ligadas_etfs(linhas, etfs):
+    """V448: tickers (maiúsculas) das ações da folha Ações que estão nas composições dos ETFs da folha ETFs (as que
+    entram na nota ponderada e no preço / valor justo dos ETFs) e as acrescentadas pelas composições."""
+    out = set()
+    try:
+        comp = _ler_json(FICH_COMP, {}) or {}
+        indice = {}
+        for d in linhas:
+            for c in _chaves_acao(d) | {_nome_chave(d.get("nome"))} - {None}:
+                indice.setdefault(c, d)
+        for e in etfs:
+            c = comp.get(txt(e.get("ticker"))) or comp.get(txt(e.get("_orig"))) or {}
+            for sym, nm, w in c.get("hold", []):
+                a = _acao_de(sym, indice, nm)
+                if a is not None:
+                    out.add(txt(a.get("ticker")).upper())
+        out |= {txt(x[2]).upper() for x in _ler_json(FICH_ACOES_ETF, []) if len(x) > 2}
+    except Exception as e:
+        print("   aviso: ações dos ETFs:", e)
+    return out - {""}
+
+
 def marcar_sem_interesse(idx):
     """V334: ☑ MARCAR (x) … SEM INTERESSE (folhas Ações / ETFs): x na coluna A dos títulos cuja média das colunas
     Subida 6 meses e Valorização em 1, 5 e 10 anos (as que existam) fica abaixo do valor ao lado. Mostra todas as
@@ -7756,7 +7784,14 @@ def marcar_sem_interesse(idx):
     if [chaves.get(h) for h in cab] != [k for k, *_ in COLS]:
         raise SystemExit("A folha é de outra versão do script: carrega primeiro em ▶ ATUALIZAR.")
     ik = {k: i for i, (k, *_) in enumerate(COLS)}
-    col_a, marc, ponto = [], [], 0
+    col_a, marc, ponto, n_etf = [], [], 0, 0
+    ligadas = set()
+    if idx == 1:                                    # V448: as ações dos ETFs não se marcam
+        try:
+            r2 = ex.ops([{"op": "ler", "folha": 2, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0]
+            ligadas = _acoes_ligadas_etfs(linhas_por_cabecalho(r[0], 1), linhas_por_cabecalho(r2, 2))
+        except Exception as e:
+            print("   aviso: ações dos ETFs:", e)
     for lin in r[0][1:]:
         lin = list(lin) + [None] * (len(COLS) - len(lin))
         tk = txt(lin[ik["ticker"]])
@@ -7772,6 +7807,10 @@ def marcar_sem_interesse(idx):
             col_a.append([a0])
         elif e_detido(lin[ik["det"]]) if "det" in ik else False:
             col_a.append([a0])
+        elif tk.upper() in ligadas:                 # V448: está num ETF: fica (conta para as notas dos ETFs)
+            if med is not None and med < lim - 1e-12:
+                n_etf += 1
+            col_a.append([a0])
         elif med is not None and med < lim - 1e-12:
             col_a.append(["x"])
             nm_ = txt(lin[ik["nome"]])
@@ -7783,7 +7822,9 @@ def marcar_sem_interesse(idx):
            {"op": "escrever", "folha": idx, "rng": f"A{L0 + 1}:A{L0 + len(col_a)}", "valores": col_a}]
     ex.ops(ops, guardar=True)
     print(f"{len(marc)} título(s) com a média (6 meses, 1, 5 e 10 anos) abaixo de {lim:.1%} marcados com x na coluna A"
-          + (f" ({ponto} «.» não marcados)" if ponto else "") + ". Estão à vista todas as linhas.")
+          + (f" ({ponto} «.» não marcados)" if ponto else "")
+          + (f" ({n_etf} ações dos ETFs abaixo do limite não marcadas: contam para as notas dos ETFs)" if n_etf else "")
+          + ". Estão à vista todas as linhas.")
     for m_ in marc[:40]:
         print("   ·", m_)
     if marc:
@@ -7802,6 +7843,18 @@ def apagar_marcados(idx):
     marc = [d for d in marc if not e_detido(d.get("det"))]
     if tenho:
         print("Não se apagam os que tens: " + ", ".join(txt(d.get("nome")) for d in tenho))
+    if idx == 1 and marc:                            # V448: as ações dos ETFs não se apagam
+        try:
+            r2 = ex.ops([{"op": "ler", "folha": 2, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0]
+            lig_ = _acoes_ligadas_etfs(linhas, linhas_por_cabecalho(r2, 2))
+        except Exception as e:
+            lig_ = set()
+            print("   aviso: ações dos ETFs:", e)
+        dos_ = [d for d in marc if txt(d.get("ticker")).upper() in lig_]
+        if dos_:
+            marc = [d for d in marc if txt(d.get("ticker")).upper() not in lig_]
+            print("Não se apagam as ações que estão nos ETFs (contam para as notas e o preço / valor justo deles): "
+                  + ", ".join(txt(d.get("nome")) for d in dos_[:30]) + (" …" if len(dos_) > 30 else ""))
     if not marc:
         print("Nenhum título com x na coluna A para apagar.")
         return
@@ -12484,6 +12537,9 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                     continue
                 if (esc_a if idx == 1 else esc_e) is not None or (REF_A if idx == 1 else REF_E) is not None:
                     continue                        # atualização parcial escolhida ou data passada: como antes
+                if (_ler_json(FICH_SIT, {}) or {}).get(str(idx)):   # V448: a folha estava numa data passada: os
+                    print(f"{nome_}: a folha estava numa data passada: atualização extensiva de todos os títulos.")
+                    continue                        # dados guardados são dessa data -> todos de novo
                 dv = _ext_devidos(ant[idx], dias_ext, nome_)
                 if dv is not None:
                     per[idx] = True
@@ -12498,16 +12554,38 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         if servidor is None and ant:               # V257: os da folha Acrescentados que não estão nas folhas entram
             fa, fe = _acr_em_falta(acrescentados, ant, so, fa, fe)
         dos_etfs = [tuple(x) for x in _ler_json(FICH_ACOES_ETF, [])]       # ações acrescentadas pelas composições
-        if univ and dos_etfs:                    # ações dos ETFs que apagou da folha: não voltam a ser acrescentadas
-            apag = [x for x in dos_etfs if x[0] not in univ and x[2].upper() not in univ
-                    and x[2].upper() not in (FORCAR_SO_A or ())]          # V304: as que se acabam de acrescentar
+        if servidor is None:                     # V449: só não voltam as ações dos ETFs que estão na folha Apagados
+            ap_m = apag_mao()
+            ap_m_ = {k.upper() for k in ap_m}
+            apag = [x for x in dos_etfs if x[2].upper() in ap_m_ or txt(x[1]).upper() in ap_m_]
             if apag:
                 dos_etfs = [x for x in dos_etfs if x not in apag]
                 _gravar_json(FICH_ACOES_ETF, [list(x) for x in dos_etfs])
+            try:
                 comp0 = _ler_json(FICH_COMP, {})
-                comp0["_apagados"] = sorted(set(comp0.get("_apagados", [])) | {x[2] for x in apag})
-                _gravar_json(FICH_COMP, comp0)
-                print(f"   {len(apag)} ação(ões) dos ETFs apagadas da folha: não voltam a ser acrescentadas.")
+                ant_ap = [t for t in comp0.get("_apagados", []) if t.upper() not in ap_m_]
+                if ant_ap:                       # a lista interna antiga: só fica o que está na folha Apagados
+                    comp0["_apagados"] = sorted(t for t in comp0.get("_apagados", []) if t.upper() in ap_m_)
+                    _gravar_json(FICH_COMP, comp0)
+                    print(f"   {len(ant_ap)} ação(ões) dos ETFs que tinham saído da folha sem estar em Apagados podem voltar.")
+                if so in (None, "acoes") and ant.get(1) and ant.get(2):   # as ações dos ETFs que faltam entram já
+                    ja_ = {x[2].upper() for x in dos_etfs}
+                    novas_ = [x for x in acoes_em_falta(ant[1], ant[2], comp0)
+                              if x[2].upper() not in ap_m_ and txt(x[1]).upper() not in ap_m_ and x[2].upper() not in ja_]
+                    if novas_:
+                        dos_etfs += [tuple(x) for x in novas_]
+                        _gravar_json(FICH_ACOES_ETF, [list(x) for x in dos_etfs])
+                        print(f"   {len(novas_)} ação(ões) dos ETFs que faltavam na folha Ações entram agora: "
+                              + ", ".join(x[0] for x in novas_[:15]) + (" …" if len(novas_) > 15 else ""))
+            except Exception as e:
+                print("   aviso: ações dos ETFs que faltam:", e)
+            na_folha_ = {txt(d0.get("ticker")).upper() for d0 in (ant.get(1) or [])}
+            for x in dos_etfs:                   # entram mesmo que não estejam na folha (filtro do universo)
+                if x[2].upper() in na_folha_:
+                    continue
+                for f_ in (fa, fe):
+                    if isinstance(f_, set):
+                        f_.update({x[0], x[2].upper()})
         ja = {t.upper() for _, _, t, _, _ in acrescentados}
         acr = list(acrescentados) + [(n, c, t, b, "Ação") for n, c, t, b in dos_etfs if t.upper() not in ja]
         REPETIDOS.clear()
