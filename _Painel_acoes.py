@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V449", "26/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V451", "26/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3117,6 +3117,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
             ws.merge_cells("T6:U6")
     except Exception:
         pass
+    ws.merge_cells("R3:T3")                       # V450: entre o ✖ APAGAR MARCADOS e o ☑ MARCAR SEM INTERESSE
+    botao(ws, "R3", "✖ APAGAR OUTRAS MOEDAS (não € nem $)", f"{PROTOCOLO}://outrasmoedas/{idx}", "C00000", "800000", 9)
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
           "BF8F00", "7F6000", 9)                   # V334
     ws.merge_cells("R4:T4")
@@ -3193,7 +3195,10 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws.merge_cells("M3:N3")
     botao(ws, "M3", "↕ ORDENAR", f"{PROTOCOLO}://ordenar/{idx}", "2E75B6", "1F4E79")
     ws[C_AT] = atualizado
-    ws[C_AT].font = Font(italic=True, color="595959")
+    ws[C_AT].font = Font(italic=True, color="595959", size=8)
+    ws.merge_cells("O3:Q3")                       # V450: o botão ✖ APAGAR OUTRAS MOEDAS está em R3
+    ws[C_AT].alignment = Alignment(wrap_text=True, vertical="center")
+    ws.row_dimensions[3].height = max(ws.row_dimensions[3].height or 0, 34)
     # linha 4: ↻ PREÇOS · longo prazo mínimo · Situação em
     ws.merge_cells("A4:D4")
     botao(ws, "A4", "↻ PREÇOS (rápido)", f"{PROTOCOLO}://precos", "BF8F00", "7F6000", 11)
@@ -7831,14 +7836,33 @@ def marcar_sem_interesse(idx):
         print("Revê os x e carrega em ✖ APAGAR MARCADOS (ou ↕ ORDENAR para voltar a esconder sem apagar).")
 
 
-def apagar_marcados(idx):
+def apagar_outras_moedas(idx):
+    """V450: ✖ APAGAR OUTRAS MOEDAS (não € nem $) (folhas Ações / ETFs): apaga (para a folha Apagados) os títulos cuja
+    moeda da cotação não é o euro nem o dólar americano. Não apaga os que tens, os «.» nem as ações dos ETFs."""
+    ex = Excel(FICHEIRO)
+    ultima = get_column_letter(len(COLS))
+    linhas = linhas_por_cabecalho(ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0], idx)
+    sel = {txt(d.get("ticker")).upper() for d in linhas
+           if txt(d.get("ticker")) and txt(d.get("moeda")) and txt(d.get("moeda")).upper() not in ("EUR", "USD")
+           and not e_ponto(d)}
+    if not sel:
+        print("Não há títulos noutras moedas (que não euros nem dólares) nesta folha.")
+        return
+    print(f"{len(sel)} título(s) em moedas que não são euros nem dólares nesta folha.")
+    apagar_marcados(idx, sel=sel, porque="moeda que não é euro nem dólar")
+
+
+def apagar_marcados(idx, sel=None, porque=None):
     """V302: ✖ APAGAR MARCADOS: os títulos com x na coluna A (V357: só a A) desta folha saem do painel (e da folha Acrescentados) e
     passam para a folha Apagados. Os que tens não se apagam."""
     ex = Excel(FICHEIRO)
     ultima = get_column_letter(len(COLS))
     r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0]
     linhas = linhas_por_cabecalho(r, idx)
-    marc = [d for d in linhas if txt(d.get("sel")).lower() == "x"]   # V357: só os x da coluna A
+    if sel is not None:                              # V450: os escolhidos pelo ✖ APAGAR OUTRAS MOEDAS
+        marc = [d for d in linhas if txt(d.get("ticker")).upper() in sel]
+    else:
+        marc = [d for d in linhas if txt(d.get("sel")).lower() == "x"]   # V357: só os x da coluna A
     tenho = [d for d in marc if e_detido(d.get("det"))]
     marc = [d for d in marc if not e_detido(d.get("det"))]
     if tenho:
@@ -7865,7 +7889,8 @@ def apagar_marcados(idx):
         w = Tk()
         w.withdraw()
         w.attributes("-topmost", True)
-        ok = messagebox.askyesno("Apagar títulos", f"Apagar {len(marc)} título(s) do painel?\n\n{lista}\n\n"
+        ok = messagebox.askyesno("Apagar títulos", f"Apagar {len(marc)} título(s) do painel"
+                                 + (f" ({porque})" if porque else "") + f"?\n\n{lista}\n\n"
                                  "Passam para a folha Apagados (para voltarem, apaga lá a linha).", parent=w)
         w.destroy()
     except Exception:
@@ -11120,7 +11145,7 @@ NOME_PROC_ANT = {FOLHA_PROC: "Procurar ações", FOLHA_PROC_ETF: "Procurar ETFs"
 P_TXT, P_CRIT, P_REG, P_N = "C3", "C4", "C5", "C6"
 P_LISTA_COL, P_LISTA_L0, P_LISTA_N = "L", 4, 300    # V245: lista de tickers / nomes (um por linha) para ▶ PROCURAR
 P_LISTA = f"{P_LISTA_COL}{P_LISTA_L0}:{P_LISTA_COL}{P_LISTA_L0 + P_LISTA_N - 1}"
-MAXP = 500            # nº máximo de resultados
+MAXP = 3000           # nº máximo de resultados (V451: era 500; ~ todas as empresas > 1000 M$ dos EUA)
 CAB_P = ["x", "Empresa / ETF", "Tipo", "Código", "Ticker Yahoo", "Bolsa", "Capitalização (mil M USD)",
          "Moeda", "Já está em", "Pontuação / outras bolsas da mesma empresa ou fundo (não se copiam)"]
 NC_P = len(CAB_P)
@@ -11722,7 +11747,7 @@ def mais_significativas():
     quotes = []
     for regiao in REGIOES[reg]:
         q = yf.EquityQuery("and", [yf.EquityQuery("eq", ["region", regiao])] + filtros)
-        pedidos = min(MAXP, 500 if (qualidade or hv or rec) else n * 2 if volume else n)   # pontuação/analistas/valorização: universo maior
+        pedidos = min(MAXP, 500 if (qualidade or rec) else max(500, n) if hv else n * 2 if volume else n)   # V451: valorização: até n
         offset = 0
         while offset < pedidos:
             try:
@@ -12306,6 +12331,8 @@ def main():
         marcar_apag_inexistentes("e" if arg.rstrip("/").endswith("e") else "a")
     elif "://apagrec" in arg:                # V334: folha Apagados: ↩ RECUPERAR … MARCADOS
         recuperar_apagados("e" if arg.rstrip("/").endswith("e") else "a")
+    elif "://outrasmoedas" in arg:           # V450: ✖ APAGAR OUTRAS MOEDAS (folhas Ações / ETFs)
+        apagar_outras_moedas(2 if arg.rstrip("/").endswith("2") else 1)
     elif "://apagar" in arg:                 # V302: ✖ APAGAR MARCADOS (folhas Ações / ETFs)
         apagar_marcados(2 if arg.rstrip("/").endswith("2") else 1)
     elif "ordenar" in arg:                   # ↕ ORDENAR (painelacoes://ordenar/1 ou /2)
