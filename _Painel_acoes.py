@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V441", "26/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V444", "26/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -8534,6 +8534,7 @@ def _ops_pywin32(livro, ops, guardar):
                     rg.Interior.Color = int(h_[4:6] + h_[2:4] + h_[0:2], 16)
                 if o.get("centro"):
                     rg.HorizontalAlignment = -4108
+                    rg.VerticalAlignment = -4108          # V443: também ao meio na vertical
             except Exception:
                 pass
             res.append(None)
@@ -13149,7 +13150,7 @@ SM_EXPLICA = ("Sinal de mercado (só informação; não muda nada na compra). Co
               "> 70: −1; > 75: −2). VIX: > 30: +2; > 25: +1; < 13 com o mercado esticado: −1. Soma de −8 a +8: "
               "≤ −3,5 compra fortemente desaconselhada (vermelho); ≤ −1,5 mediamente desaconselhada (laranja); até "
               "+1,5 indiferente (cinzento); até +3,5 mediamente aconselhada (verde claro); acima fortemente "
-              "aconselhada (verde escuro). Gráfico: 📈 GRÁFICO, entre as datas de início e fim (P13:Q14). Histórico: em cada sexta-feira desde 2003, quanto subiu o S&P 500 nos 3 meses seguintes, por nível.")
+              "aconselhada (verde escuro). Gráfico: 📈 GRÁFICO, entre as datas de início e fim (P13:W14; as colunas Q a V estão escondidas). Histórico: em cada sexta-feira desde 2003, quanto subiu o S&P 500 nos 3 meses seguintes, por nível.")
 
 
 def _sm_nivel(s):
@@ -13289,7 +13290,7 @@ def _sm_datas_grafico():
     ini, fim = _sm_data(dts.get("ini")), _sm_data(dts.get("fim"))
     try:
         ex_ = Excel(FICHEIRO)
-        r = _ler_opcional(ex_, [{"op": "ler", "folha": FOLHA_COMPRA, "rng": "Q13:Q14"}])
+        r = _ler_opcional(ex_, [{"op": "ler", "folha": FOLHA_COMPRA, "rng": "W13:W14"}])
         registo(f"gráfico do sinal de mercado: datas lidas ({ex_.modo}): {r[0] if r else None}")
         if ex_.modo == "ficheiro":
             print("   aviso: não consegui ler o Excel aberto; usei as datas do ficheiro gravado (grava o livro e tenta outra vez).")
@@ -13297,25 +13298,31 @@ def _sm_datas_grafico():
             ini, fim = _sm_data(r[0][0][0]), _sm_data(r[0][1][0])
             if ex_.modo == "pywin32":                 # V440: volta a pôr o formato (amarelo, centrado, data)
                 try:
-                    ex_.ops([{"op": "estilo", "folha": FOLHA_COMPRA, "rng": "Q13:Q14", "fundo": "FFFF00", "centro": True},
-                             {"op": "formato", "folha": FOLHA_COMPRA, "rng": "Q13:Q14", "fmt": "dd/mm/yyyy"},
-                             {"op": "fonte", "folha": FOLHA_COMPRA, "rng": "Q13:Q14", "tam": 10, "negrito": True,
-                              "cor": "000000"}])
+                    fim_cheio = r[0][1][0] not in (None, "")
+                    ex_.ops([{"op": "estilo", "folha": FOLHA_COMPRA, "rng": "W13", "fundo": "FFF2CC", "centro": True},
+                             {"op": "estilo", "folha": FOLHA_COMPRA, "rng": "W14", "centro": True,
+                              "fundo": "FFC7CE" if fim_cheio else "FFF2CC"},
+                             {"op": "formato", "folha": FOLHA_COMPRA, "rng": "W13:W14", "fmt": "dd/mm/yyyy"},
+                             {"op": "fonte", "folha": FOLHA_COMPRA, "rng": "W13", "tam": 10, "negrito": True,
+                              "cor": "000000"},
+                             {"op": "fonte", "folha": FOLHA_COMPRA, "rng": "W14", "tam": 10, "negrito": True,
+                              "cor": "FF0000" if fim_cheio else "000000"}])
                 except Exception as e:
                     print("   aviso: formato das datas:", e)
             _gravar_json(FICH_SM_DATAS, {"ini": ini.strftime("%Y-%m-%d") if ini else None,
-                                         "fim": fim.strftime("%Y-%m-%d") if fim and fim != hoje else None})
+                                         "fim": fim.strftime("%Y-%m-%d") if fim else None})   # V443
     except Exception as e:
         print("   aviso: datas do gráfico:", e)
     ini = ini or datetime(2003, 1, 1)
+    vazio = fim is None                           # V443: fim vazio = hoje; com data (mesmo a de hoje) = vermelho
     fim = fim or hoje
     if fim < ini:
         ini, fim = fim, ini
-    return ini, fim, fim == hoje
+    return ini, fim, vazio
 
 
 def grafico_sinal():
-    """V415/V439/V440: 📈 GRÁFICO (folha Compra): entre as datas de início e fim da folha Compra (Q13 / Q14; fim = hoje
+    """V415/V439/V440: 📈 GRÁFICO (folha Compra): entre as datas de início e fim da folha Compra (W13 / W14; fim = hoje
     por defeito), em _Painel_acoes_sinal_mercado.xlsx: a nota global do sinal de mercado e, por baixo, o S&P 500 e o
     STOXX 600, em linhas coloridas pelos 5 patamares. Até 2 anos: todos os dias de bolsa; mais: sextas-feiras."""
     import pandas as pd
@@ -13358,11 +13365,8 @@ def grafico_sinal():
         lin = [d.to_pydatetime().date(), v_, niv[i], pv["^GSPC"], pv["^STOXX"], pv["^VIX"]]
         for nm_, tk in graf:
             y_ = v_ if tk is None else pv[tk]
-            for n in nomes:                 # cada troço (ponto anterior -> este) fica com a cor do patamar deste ponto
-                if tk is None:              # V441: nota global só com bolas (cada ponto na cor do seu patamar)
-                    lin.append(y_ if niv[i] == n else None)
-                else:
-                    lin.append(y_ if (niv[i] == n or (i + 1 < N and niv[i + 1] == n)) else None)
+            for n in nomes:                 # V444: cada troço (este ponto -> o seguinte) fica com a cor do ponto inicial
+                lin.append(y_ if (niv[i] == n or (i > 0 and niv[i - 1] == n)) else None)
         wd.append(lin)
     for r in range(2, N + 2):
         wd.cell(r, 1).number_format = "dd/mm/yyyy"
@@ -13387,13 +13391,13 @@ def grafico_sinal():
     if not e_hoje:
         ws["B4"].font = Font(bold=True, color="FF0000")
         ws["B4"].fill = PatternFill("solid", fgColor="FFC7CE")
-        ws["C4"] = "(não é hoje)"
+        ws["C4"] = "(fim escolhido)"
         ws["C4"].font = Font(color="FF0000", italic=True)
     ws["D3"] = (("Todos os dias de bolsa" if diario else "Sextas-feiras") + f" · {N} pontos · último: "
                 f"{sem.index[-1]:%d/%m/%Y} = {float(sem.iloc[-1]):+.1f} ({niv[-1]})")
     ws["D4"] = ("Verde escuro = compra fortemente aconselhada; verde claro = mediamente aconselhada; cinzento = "
                 "indiferente; laranja = mediamente desaconselhada; vermelho = fortemente desaconselhada. As datas "
-                "mudam-se na folha Compra (Q13 / Q14). Só informação.")
+                "mudam-se na folha Compra (W13 / W14). Só informação.")
     for c_ in ("D3", "D4"):
         ws[c_].font = Font(size=9, italic=True, color="595959")
     lin0 = 6
@@ -13411,8 +13415,12 @@ def grafico_sinal():
                 import math as _m
                 v_s = px_[tk].dropna()
                 ex_ = 10 ** _m.floor(_m.log10(max(float(v_s.max() - v_s.min()), 1e-9)))
-                ch.y_axis.scaling.min = _m.floor(float(v_s.min()) * 0.97 / ex_) * ex_
-                ch.y_axis.scaling.max = _m.ceil(float(v_s.max()) * 1.03 / ex_) * ex_
+                if tk != "^VIX" and (fim - ini).days > 1500:   # V442: escala log: limites em potências de 10 (0 estragava o ficheiro)
+                    ch.y_axis.scaling.min = 10 ** _m.floor(_m.log10(float(v_s.min())))
+                    ch.y_axis.scaling.max = 10 ** _m.ceil(_m.log10(float(v_s.max())))
+                else:
+                    ch.y_axis.scaling.min = max(0.0, _m.floor(float(v_s.min()) * 0.97 / ex_) * ex_)
+                    ch.y_axis.scaling.max = _m.ceil(float(v_s.max()) * 1.03 / ex_) * ex_
             except Exception:
                 pass
             if tk != "^VIX" and (fim - ini).days > 1500:
@@ -13424,15 +13432,8 @@ def grafico_sinal():
             se = ch.series[-1]
             se.graphicalProperties = GraphicalProperties()
             se.smooth = False
-            if tk is None:                            # V441: só bolas
-                se.graphicalProperties.line = LineProperties(noFill=True)
-                se.marker.symbol = "circle"
-                se.marker.size = 6 if N <= 300 else 4
-                se.marker.graphicalProperties = GraphicalProperties(solidFill=cores[n])
-                se.marker.graphicalProperties.line = LineProperties(solidFill=cores[n])
-            else:
-                se.graphicalProperties.line = LineProperties(solidFill=cores[n], w=22225)
-                se.marker.symbol = "none"
+            se.graphicalProperties.line = LineProperties(solidFill=cores[n], w=22225)   # V444: linhas outra vez
+            se.marker.symbol = "none"
         ch.set_categories(Reference(wd, min_col=1, min_row=2, max_row=N + 1))
         ch.x_axis.number_format = ("dd/mm/yy" if (fim - ini).days <= 200 else "mm/yyyy") if diario else "yyyy"
         ch.x_axis.tickLblPos = "low"
@@ -13502,22 +13503,22 @@ def _sm_folha(ws, sm):
     dts = _ler_json(FICH_SM_DATAS, {}) or {}
     ini_, fim_ = _sm_data(dts.get("ini")) or datetime(2003, 1, 1), _sm_data(dts.get("fim"))
     ws["P13"], ws["P14"] = "Início", "Fim"
-    ws["Q13"] = ini_
-    ws["Q14"] = fim_ if fim_ else "=TODAY()"
+    ws["W13"] = ini_
+    ws["W14"] = fim_ if fim_ else None            # V443: vazio = hoje
     for c_ in ("P13", "P14"):
         ws[c_].font = Font(size=9, bold=True, color="1F4E79")
         ws[c_].alignment = Alignment(horizontal="right", vertical="center")
-    for c_ in ("Q13", "Q14"):
+    for c_ in ("W13", "W14"):
         ws[c_].number_format = "dd/mm/yyyy"
-        ws[c_].fill = PatternFill("solid", fgColor="FFFF00")
+        ws[c_].fill = PatternFill("solid", fgColor="FFF2CC")   # V443: amarelo mais claro
         ws[c_].font = Font(size=10, bold=True)
         ws[c_].alignment = Alignment(horizontal="center", vertical="center")
-    ws.conditional_formatting.add("Q14", FormulaRule(formula=["AND(ISNUMBER(Q14),INT(Q14)<>TODAY())"],
+    ws.conditional_formatting.add("W14", FormulaRule(formula=["NOT(ISBLANK(W14))"],
                                                     font=Font(color="FF0000", bold=True),
                                                     fill=PatternFill("solid", fgColor="FFC7CE")))
     from openpyxl.comments import Comment as _Cm
-    ws["Q14"].comment = _Cm("Fim do gráfico do sinal de mercado: hoje (=HOJE()) por defeito; a vermelho se for "
-                            "outra data. Apaga a célula para voltar a hoje.", "Painel")
+    ws["W14"].comment = _Cm("Fim do gráfico do sinal de mercado: vazio = hoje; com uma data fica a vermelho. "
+                            "Apaga a célula para voltar a hoje.", "Painel")
 
 
 def folha_compra(wb):
