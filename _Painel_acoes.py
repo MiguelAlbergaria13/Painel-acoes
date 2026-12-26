@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V439", "26/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V440", "26/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -8527,6 +8527,16 @@ def _ops_pywin32(livro, ops, guardar):
             except Exception as e:
                 print("   aviso: gráfico:", e)
             res.append(None)
+        elif o["op"] == "estilo":                     # V440: preenchimento e alinhamento horizontal
+            try:
+                if o.get("fundo"):
+                    h_ = o["fundo"]
+                    rg.Interior.Color = int(h_[4:6] + h_[2:4] + h_[0:2], 16)
+                if o.get("centro"):
+                    rg.HorizontalAlignment = -4108
+            except Exception:
+                pass
+            res.append(None)
         elif o["op"] == "fonte":                      # V235: tamanho, negrito e cor
             try:
                 h_ = o.get("cor") or "000000"
@@ -8823,6 +8833,15 @@ def _ops_ficheiro(caminho, ops, guardar):
                 pc_.height, pc_.width = 6.3, 8.3
                 ws_.add_chart(pc_, o["area"].split(":")[0])
             res.append(None)
+        elif o["op"] == "estilo":                      # V440
+            cel = folha(o["folha"])[o["rng"]]
+            for r in (cel if isinstance(cel, tuple) else ((cel,),)):
+                for c in r:
+                    if o.get("fundo"):
+                        c.fill = PatternFill("solid", fgColor=o["fundo"])
+                    if o.get("centro"):
+                        c.alignment = Alignment(horizontal="center", vertical="center")
+            res.append(None)
         elif o["op"] == "fonte":                       # V235
             cel = folha(o["folha"])[o["rng"]]
             for r in (cel if isinstance(cel, tuple) else ((cel,),)):
@@ -8839,7 +8858,7 @@ def _ops_ficheiro(caminho, ops, guardar):
                     if j_ in (o.get("preto") or []):          # V234: nomes com ligação: preto, sem sublinhado
                         c.font = _FontL(color="000000", underline=None, size=c.font.size, bold=c.font.bold)
             res.append(None)
-    if guardar or any(o["op"] in ("escrever", "fonte") for o in ops):
+    if guardar or any(o["op"] in ("escrever", "fonte", "estilo") for o in ops):
         wb.save(caminho)
     return res
 
@@ -13269,9 +13288,21 @@ def _sm_datas_grafico():
     dts = _ler_json(FICH_SM_DATAS, {}) or {}
     ini, fim = _sm_data(dts.get("ini")), _sm_data(dts.get("fim"))
     try:
-        r = _ler_opcional(Excel(FICHEIRO), [{"op": "ler", "folha": FOLHA_COMPRA, "rng": "Q13:Q14"}])
+        ex_ = Excel(FICHEIRO)
+        r = _ler_opcional(ex_, [{"op": "ler", "folha": FOLHA_COMPRA, "rng": "Q13:Q14"}])
+        registo(f"gráfico do sinal de mercado: datas lidas ({ex_.modo}): {r[0] if r else None}")
+        if ex_.modo == "ficheiro":
+            print("   aviso: não consegui ler o Excel aberto; usei as datas do ficheiro gravado (grava o livro e tenta outra vez).")
         if r and r[0]:
             ini, fim = _sm_data(r[0][0][0]), _sm_data(r[0][1][0])
+            if ex_.modo == "pywin32":                 # V440: volta a pôr o formato (amarelo, centrado, data)
+                try:
+                    ex_.ops([{"op": "estilo", "folha": FOLHA_COMPRA, "rng": "Q13:Q14", "fundo": "FFFF00", "centro": True},
+                             {"op": "formato", "folha": FOLHA_COMPRA, "rng": "Q13:Q14", "fmt": "dd/mm/yyyy"},
+                             {"op": "fonte", "folha": FOLHA_COMPRA, "rng": "Q13:Q14", "tam": 10, "negrito": True,
+                              "cor": "000000"}])
+                except Exception as e:
+                    print("   aviso: formato das datas:", e)
             _gravar_json(FICH_SM_DATAS, {"ini": ini.strftime("%Y-%m-%d") if ini else None,
                                          "fim": fim.strftime("%Y-%m-%d") if fim and fim != hoje else None})
     except Exception as e:
@@ -13284,13 +13315,14 @@ def _sm_datas_grafico():
 
 
 def grafico_sinal():
-    """V415/V439: 📈 GRÁFICO (folha Compra): a nota global do sinal de mercado ao longo do tempo, entre as datas de
-    início e fim da folha Compra (Q13 / Q14; fim = hoje por defeito), colorida pelos 5 patamares, em
-    _Painel_acoes_sinal_mercado.xlsx. Até 2 anos: todos os dias de bolsa; mais: sextas-feiras."""
+    """V415/V439/V440: 📈 GRÁFICO (folha Compra): entre as datas de início e fim da folha Compra (Q13 / Q14; fim = hoje
+    por defeito), em _Painel_acoes_sinal_mercado.xlsx: a nota global do sinal de mercado e, por baixo, o S&P 500 e o
+    STOXX 600, em linhas coloridas pelos 5 patamares. Até 2 anos: todos os dias de bolsa; mais: sextas-feiras."""
     import pandas as pd
     from openpyxl import Workbook
-    from openpyxl.chart import BarChart, Reference
+    from openpyxl.chart import LineChart, Reference
     from openpyxl.chart.shapes import GraphicalProperties
+    from openpyxl.drawing.line import LineProperties
     from openpyxl.styles import Font, PatternFill, Alignment
     ini, fim, e_hoje = _sm_datas_grafico()
     print(f"Sinal de mercado de {ini:%d/%m/%Y} a {fim:%d/%m/%Y}: a descarregar S&P 500, STOXX 600 e VIX...")
@@ -13305,34 +13337,47 @@ def grafico_sinal():
     sem = s_ if diario else s_[s_.index.dayofweek == 4]
     if s_.index[-1] not in sem.index:
         sem = pd.concat([sem, s_.iloc[-1:]])
+    px_ = cl.reindex(sem.index).ffill()
     niv = [_sm_nivel(v)[0] for v in sem.values]
     nomes = [n for _, n, _ in SM_NIVEIS][::-1]          # legenda: do mais aconselhado ao menos
     cores = {n: c for _, n, c in SM_NIVEIS}
+    graf = [("Nota global", None), ("S&P 500", "^GSPC"), ("STOXX 600", "^STOXX")]
     wb = Workbook()
     ws = wb.active
     ws.title = "Gráfico"
     wd = wb.create_sheet("Dados")
-    wd.append(["Data", "Nota global", "Patamar"] + nomes)
+    cab = ["Data", "Nota global", "Patamar", "S&P 500", "STOXX 600", "VIX"]
+    for nm_, _ in graf:
+        cab += list(nomes)                            # V440: legenda só com o patamar
+    wd.append(cab)
     N = len(sem)
     for i, d in enumerate(sem.index):
         v_ = round(float(sem.iloc[i]), 2)
-        wd.append([d.to_pydatetime().date(), v_, niv[i]] + [v_ if niv[i] == n else None for n in nomes])
+        pv = {t: (None if pd.isna(px_.at[d, t]) else float(px_.at[d, t])) if t in px_.columns else None
+              for t in ("^GSPC", "^STOXX", "^VIX")}
+        lin = [d.to_pydatetime().date(), v_, niv[i], pv["^GSPC"], pv["^STOXX"], pv["^VIX"]]
+        for nm_, tk in graf:
+            y_ = v_ if tk is None else pv[tk]
+            for n in nomes:                 # cada troço (ponto anterior -> este) fica com a cor do patamar deste ponto
+                lin.append(y_ if (niv[i] == n or (i + 1 < N and niv[i + 1] == n)) else None)
+        wd.append(lin)
     for r in range(2, N + 2):
         wd.cell(r, 1).number_format = "dd/mm/yyyy"
     wd.column_dimensions["A"].width = 12
     wd.column_dimensions["C"].width = 32
-    ws["A1"] = "Sinal de mercado: nota global ao longo do tempo (S&P 500 + STOXX 600 + VIX, −8 a +8)"
+    ws["A1"] = "Sinal de mercado ao longo do tempo (S&P 500 + STOXX 600 + VIX)"
     ws["A1"].font = Font(size=14, bold=True)
     ws["A3"], ws["A4"] = "Início", "Fim"
+    ws["B3"], ws["B4"] = ini, fim
     ws.column_dimensions["B"].width = 12
     ws.column_dimensions["C"].width = 12
-    ws["B3"], ws["B4"] = ini, fim
     for c_ in ("A3", "A4"):
         ws[c_].font = Font(bold=True)
     for c_ in ("B3", "B4"):
         ws[c_].number_format = "dd/mm/yyyy"
         ws[c_].alignment = Alignment(horizontal="center")
         ws[c_].font = Font(bold=True)
+        ws[c_].fill = PatternFill("solid", fgColor="FFFF00")
     if not e_hoje:
         ws["B4"].font = Font(bold=True, color="FF0000")
         ws["B4"].fill = PatternFill("solid", fgColor="FFC7CE")
@@ -13345,25 +13390,37 @@ def grafico_sinal():
                 "mudam-se na folha Compra (Q13 / Q14). Só informação.")
     for c_ in ("D3", "D4"):
         ws[c_].font = Font(size=9, italic=True, color="595959")
-    ch = BarChart()
-    ch.type, ch.grouping, ch.overlap, ch.gapWidth = "col", "clustered", 100, 0
-    ch.title = f"Nota global do sinal de mercado ({ini:%d/%m/%Y} a {fim:%d/%m/%Y})"
-    ch.height, ch.width = 14, 34
-    for j, n in enumerate(nomes):
-        ch.add_data(Reference(wd, min_col=4 + j, min_row=1, max_row=N + 1), titles_from_data=True)
-        se = ch.series[-1]
-        se.graphicalProperties = GraphicalProperties(solidFill=cores[n])
-        se.graphicalProperties.line.solidFill = cores[n]
-    ch.set_categories(Reference(wd, min_col=1, min_row=2, max_row=N + 1))
-    ch.x_axis.number_format = "mm/yyyy" if diario else "yyyy"
-    ch.y_axis.scaling.min, ch.y_axis.scaling.max = -8, 8
-    ch.y_axis.title = "Nota global"
-    ch.legend.position = "b"
-    ch.display_blanks = "gap"
-    ch.x_axis.delete = False
-    ch.y_axis.delete = False
-    ch.x_axis.tickLblPos = "low"
-    ws.add_chart(ch, "A6")
+    lin0 = 6
+    for k, (nm_, tk) in enumerate(graf):
+        c0 = 7 + k * len(nomes)
+        ch = LineChart()
+        if tk is None:
+            ch.title = f"Nota global ({ini:%d/%m/%Y} a {fim:%d/%m/%Y})"
+            ch.y_axis.scaling.min, ch.y_axis.scaling.max = -8, 8
+            ch.y_axis.majorUnit = 2
+            ch.height = 13
+        else:
+            ch.title = f"{nm_} (cor = patamar do sinal nesse dia)"
+            if (fim - ini).days > 1500:
+                ch.y_axis.scaling.logBase = 10
+            ch.height = 10
+        ch.width = 34
+        for j_, n in enumerate(nomes):
+            ch.add_data(Reference(wd, min_col=c0 + j_, min_row=1, max_row=N + 1), titles_from_data=True)
+            se = ch.series[-1]
+            se.graphicalProperties = GraphicalProperties()
+            se.graphicalProperties.line = LineProperties(solidFill=cores[n], w=22225)
+            se.smooth = False
+            se.marker.symbol = "none"
+        ch.set_categories(Reference(wd, min_col=1, min_row=2, max_row=N + 1))
+        ch.x_axis.number_format = ("dd/mm/yy" if (fim - ini).days <= 200 else "mm/yyyy") if diario else "yyyy"
+        ch.x_axis.tickLblPos = "low"
+        ch.legend.position = "b"
+        ch.display_blanks = "gap"
+        ch.x_axis.delete = False
+        ch.y_axis.delete = False
+        ws.add_chart(ch, f"A{lin0}")
+        lin0 += 27 if tk is None else 21
     try:
         wb.save(FICH_SINAL_GRAF)
     except PermissionError:
