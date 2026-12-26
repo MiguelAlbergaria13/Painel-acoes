@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V440", "26/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V441", "26/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -13341,7 +13341,7 @@ def grafico_sinal():
     niv = [_sm_nivel(v)[0] for v in sem.values]
     nomes = [n for _, n, _ in SM_NIVEIS][::-1]          # legenda: do mais aconselhado ao menos
     cores = {n: c for _, n, c in SM_NIVEIS}
-    graf = [("Nota global", None), ("S&P 500", "^GSPC"), ("STOXX 600", "^STOXX")]
+    graf = [("Nota global", None), ("S&P 500", "^GSPC"), ("STOXX 600", "^STOXX"), ("VIX", "^VIX")]   # V441: + VIX
     wb = Workbook()
     ws = wb.active
     ws.title = "Gráfico"
@@ -13359,13 +13359,19 @@ def grafico_sinal():
         for nm_, tk in graf:
             y_ = v_ if tk is None else pv[tk]
             for n in nomes:                 # cada troço (ponto anterior -> este) fica com a cor do patamar deste ponto
-                lin.append(y_ if (niv[i] == n or (i + 1 < N and niv[i + 1] == n)) else None)
+                if tk is None:              # V441: nota global só com bolas (cada ponto na cor do seu patamar)
+                    lin.append(y_ if niv[i] == n else None)
+                else:
+                    lin.append(y_ if (niv[i] == n or (i + 1 < N and niv[i + 1] == n)) else None)
         wd.append(lin)
     for r in range(2, N + 2):
         wd.cell(r, 1).number_format = "dd/mm/yyyy"
     wd.column_dimensions["A"].width = 12
     wd.column_dimensions["C"].width = 32
     ws["A1"] = "Sinal de mercado ao longo do tempo (S&P 500 + STOXX 600 + VIX)"
+    ws["A2"] = ("Nota global = média dos pontos do S&P 500 e do STOXX 600 (variação de 5 e 10 dias, distância à média "
+                "de 200 dias e RSI, de −6 a +6) + pontos do VIX (−1 a +2). Por baixo, os três índices com a cor do patamar.")
+    ws["A2"].font = Font(size=9, italic=True, color="595959")
     ws["A1"].font = Font(size=14, bold=True)
     ws["A3"], ws["A4"] = "Início", "Fim"
     ws["B3"], ws["B4"] = ini, fim
@@ -13401,7 +13407,15 @@ def grafico_sinal():
             ch.height = 13
         else:
             ch.title = f"{nm_} (cor = patamar do sinal nesse dia)"
-            if (fim - ini).days > 1500:
+            try:                                      # V441: eixo a partir de perto do mínimo (não de 0)
+                import math as _m
+                v_s = px_[tk].dropna()
+                ex_ = 10 ** _m.floor(_m.log10(max(float(v_s.max() - v_s.min()), 1e-9)))
+                ch.y_axis.scaling.min = _m.floor(float(v_s.min()) * 0.97 / ex_) * ex_
+                ch.y_axis.scaling.max = _m.ceil(float(v_s.max()) * 1.03 / ex_) * ex_
+            except Exception:
+                pass
+            if tk != "^VIX" and (fim - ini).days > 1500:
                 ch.y_axis.scaling.logBase = 10
             ch.height = 10
         ch.width = 34
@@ -13409,9 +13423,16 @@ def grafico_sinal():
             ch.add_data(Reference(wd, min_col=c0 + j_, min_row=1, max_row=N + 1), titles_from_data=True)
             se = ch.series[-1]
             se.graphicalProperties = GraphicalProperties()
-            se.graphicalProperties.line = LineProperties(solidFill=cores[n], w=22225)
             se.smooth = False
-            se.marker.symbol = "none"
+            if tk is None:                            # V441: só bolas
+                se.graphicalProperties.line = LineProperties(noFill=True)
+                se.marker.symbol = "circle"
+                se.marker.size = 6 if N <= 300 else 4
+                se.marker.graphicalProperties = GraphicalProperties(solidFill=cores[n])
+                se.marker.graphicalProperties.line = LineProperties(solidFill=cores[n])
+            else:
+                se.graphicalProperties.line = LineProperties(solidFill=cores[n], w=22225)
+                se.marker.symbol = "none"
         ch.set_categories(Reference(wd, min_col=1, min_row=2, max_row=N + 1))
         ch.x_axis.number_format = ("dd/mm/yy" if (fim - ini).days <= 200 else "mm/yyyy") if diario else "yyyy"
         ch.x_axis.tickLblPos = "low"
