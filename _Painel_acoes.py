@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V444", "26/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V445", "26/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -9817,7 +9817,17 @@ def atualizar_precos(reclassificar=False, ganhos=False):
     except Exception as e:
         print("   aviso: calibração da nota pelo negócio/preço:", e)
     for idx in (1, 2):
-        ops.append({"op": "escrever", "folha": idx, "rng": C_ORD_EST if reclassificar else C_PRECOS_EST, "valores": [[msg]]})
+        msg_ = msg
+        if passada.get(idx) and not reclassificar:   # V445: data passada: o ↻ PREÇOS não mexe nos preços desta folha
+            nm_ = "Ações" if idx == 1 else "ETFs"
+            msg_ = (f"⚠ Folha numa data passada ({C_REF} / {C_DATAREF}): o ↻ PREÇOS não muda os preços nem as notas desta "
+                    f"folha. Para a situação nessa data carrega em ▶ ATUALIZAR {nm_.upper()} (ou ▶ ATUALIZAR TUDO); "
+                    f"para preços de agora escolhe «Atual» em {C_REF}.")
+            print(f"\n⚠ {nm_}: a folha está numa data passada: os preços ficam como estavam. Carrega em ▶ ATUALIZAR "
+                  f"{nm_.upper()} para a situação da data de {C_DATAREF}.")
+        ops.append({"op": "escrever", "folha": idx, "rng": C_ORD_EST if reclassificar else C_PRECOS_EST, "valores": [[msg_]]})
+        ops.append({"op": "fonte", "folha": idx, "rng": C_PRECOS_EST, "tam": 9, "negrito": msg_ is not msg,
+                    "cor": "C00000" if msg_ is not msg else "595959"})
         ops.append({"op": "escrever", "folha": idx, "rng": "A1", "valores": [[TXT_VERSAO]]})
     for idx in (1, 2):                            # V355: as colunas de preços com 12,71 (também no ↻ PREÇOS)
         for j, (k_, _h, _w, fmt_, _g) in enumerate(COLS, start=1):
@@ -12258,8 +12268,21 @@ def main():
     elif "acrescentar" in arg:               # folhas Procurar: ➕ ACRESCENTAR MARCADOS (/acoes ou /etfs)
         acrescentar_marcados(FOLHA_PROC_ETF if "etf" in arg else FOLHA_PROC)
     elif "precos" in arg:                    # ↻ PREÇOS (rápido); V248: também as notas dos ganhos
-        atualizar_precos(ganhos=True)
-        reordenar_folhas()
+        pas_ = _folhas_passadas()             # V445: folha numa data passada (I4 / K4): a situação dessa data
+        if pas_[1] and pas_[2]:
+            print("As duas folhas estão numa data passada: ▶ ATUALIZAR das duas, cada uma com a sua data.")
+            atualizar_tudo()
+            reordenar_folhas()
+        else:
+            atualizar_precos(ganhos=True)
+            reordenar_folhas()
+            for idx_, so_ in ((1, "acoes"), (2, "etfs")):
+                if pas_[idx_]:
+                    print(f"\nA folha {'Ações' if idx_ == 1 else 'ETFs'} está numa data passada: a pôr a situação "
+                          f"dessa data (preços de fecho, notas e decisões), como o ▶ ATUALIZAR "
+                          f"{'AÇÕES' if idx_ == 1 else 'ETFs'}...")
+                    atualizar_tudo(so_)
+                    reordenar_folhas((idx_,))
     elif "://modo" in arg:                   # ◎ / € / $ : bolsa preferida, e atualiza tudo
         m = next((k for k in MODOS if re.search(rf"modo/+{k}", arg)), "eur")
         guardar_modo(m)
@@ -12278,6 +12301,16 @@ def main():
     else:                                    # duplo clique no .bat (ou link antigo): tudo
         atualizar_tudo()
         reordenar_folhas()
+
+
+def _folhas_passadas():
+    """V445: {1: bool, 2: bool}: folha Ações / ETFs numa data passada (I4 diferente de «Atual»)."""
+    try:
+        rr = Excel(FICHEIRO).ops([{"op": "ler", "folha": 1, "rng": C_REF}, {"op": "ler", "folha": 2, "rng": C_REF}])
+        ok_ = lambda v: txt(v) not in ("", "Atual") and (txt(v) in REFS or txt(v).startswith("Data ("))
+        return {1: ok_(rr[0][0][0]), 2: ok_(rr[1][0][0])}
+    except Exception:
+        return {1: False, 2: False}
 
 
 def ler_folha_atual(idx):
