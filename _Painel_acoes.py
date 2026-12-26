@@ -808,7 +808,7 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V446", "26/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V447", "26/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -12271,7 +12271,7 @@ def main():
     elif "precos" in arg:                    # ↻ PREÇOS (rápido); V248: também as notas dos ganhos
         pas_ = _folhas_passadas()             # V445: folha numa data passada (I4 / K4): a situação dessa data
         if pas_[1] and pas_[2]:
-            print("As duas folhas estão numa data passada: ▶ ATUALIZAR das duas, cada uma com a sua data.")
+            print("As duas folhas não estão na situação pedida: ▶ ATUALIZAR das duas, cada uma com a sua data.")
             atualizar_tudo()
             reordenar_folhas()
         else:
@@ -12279,9 +12279,9 @@ def main():
             reordenar_folhas()
             for idx_, so_ in ((1, "acoes"), (2, "etfs")):
                 if pas_[idx_]:
-                    print(f"\nA folha {'Ações' if idx_ == 1 else 'ETFs'} está numa data passada: a pôr a situação "
-                          f"dessa data (preços de fecho, notas e decisões), como o ▶ ATUALIZAR "
-                          f"{'AÇÕES' if idx_ == 1 else 'ETFs'}...")
+                    print(f"\nA folha {'Ações' if idx_ == 1 else 'ETFs'} não está na situação pedida em {C_REF} / "
+                          f"{C_DATAREF}: a refazê-la (preços, notas e decisões dessa data, ou de agora), como o "
+                          f"▶ ATUALIZAR {'AÇÕES' if idx_ == 1 else 'ETFs'}...")
                     atualizar_tudo(so_)
                     reordenar_folhas((idx_,))
     elif "://modo" in arg:                   # ◎ / € / $ : bolsa preferida, e atualiza tudo
@@ -12304,14 +12304,39 @@ def main():
         reordenar_folhas()
 
 
+FICH_SIT = os.path.join(PASTA_AUX, BASE + "_situacao.json")   # V447: data da situação de cada folha (None = atual)
+
+
 def _folhas_passadas():
-    """V445: {1: bool, 2: bool}: folha Ações / ETFs numa data passada (I4 diferente de «Atual»)."""
+    """V445/V447: {1: bool, 2: bool}: a folha Ações / ETFs tem de ser refeita no ↻ PREÇOS porque a situação pedida
+    (I4 / K4) não é a que lá está: uma data passada, outra data, ou «Atual» depois de uma data passada."""
+    res = {1: False, 2: False}
     try:
-        rr = Excel(FICHEIRO).ops([{"op": "ler", "folha": 1, "rng": C_REF}, {"op": "ler", "folha": 2, "rng": C_REF}])
-        ok_ = lambda v: txt(v) not in ("", "Atual") and (txt(v) in REFS or txt(v).startswith("Data ("))
-        return {1: ok_(rr[0][0][0]), 2: ok_(rr[1][0][0])}
-    except Exception:
-        return {1: False, 2: False}
+        ex = Excel(FICHEIRO)
+        rr = ex.ops([{"op": "ler", "folha": 1, "rng": C_REF}, {"op": "ler", "folha": 1, "rng": C_DATAREF},
+                     {"op": "ler", "folha": 2, "rng": C_REF}, {"op": "ler", "folha": 2, "rng": C_DATAREF}])
+        sit = _ler_json(FICH_SIT, None)
+        for idx, k in ((1, 0), (2, 2)):
+            try:
+                quer = data_ref(rr[k][0][0], rr[k + 1][0][0])
+            except SystemExit:
+                quer = None
+            quer_ = quer.strftime("%Y-%m-%d") if quer is not None else None
+            if isinstance(sit, dict) and str(idx) in sit:
+                res[idx] = quer_ != sit.get(str(idx))
+            else:                                  # sem registo: a coluna «Da data de referência até hoje» cheia
+                tem_ref = False                    # = a folha está numa data passada
+                try:
+                    col = get_column_letter([k_ for k_, *_ in COLS].index("desde_ref") + 1)
+                    v_ = ex.ops([{"op": "ler", "folha": idx, "rng": f"{col}{L0 + 1}:{col}{L0 + 40}"}])[0]
+                    cheias = sum(1 for l_ in v_ if l_ and l_[0] not in (None, ""))
+                    tem_ref = cheias >= 10
+                except Exception:
+                    pass
+                res[idx] = (quer is not None) or tem_ref
+    except Exception as e:
+        print("   aviso: situação das folhas:", e)
+    return res
 
 
 def ler_folha_atual(idx):
@@ -12616,6 +12641,16 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             apagados_foto(linhas, etfs)            # V251
         OCULTOS.clear()
         guardar_e_abrir(wb)                     # abre o livro e repõe os filtros (OCULTOS = as linhas que escondem)
+        if servidor is None:                    # V447: de que data é a situação de cada folha
+            try:
+                sit_ = _ler_json(FICH_SIT, {}) or {}
+                if so in (None, "acoes"):
+                    sit_["1"] = REF_A.strftime("%Y-%m-%d") if REF_A is not None else None
+                if so in (None, "etfs"):
+                    sit_["2"] = REF_E.strftime("%Y-%m-%d") if REF_E is not None else None
+                _gravar_json(FICH_SIT, sit_)
+            except Exception as e:
+                print("   aviso: data da situação:", e)
         gerar_html(linhas, etfs, texto if isinstance(texto, str) else texto[0] if so == "acoes" else texto[1])
         qual = {"acoes": f"{len(linhas)} ações ({n_alvo} com preço-alvo); ETFs como estavam",
                 "etfs": f"{len(etfs)} ETFs; ações como estavam"}.get(so, f"{len(linhas)} ações ({n_alvo} com preço-alvo) e {len(etfs)} ETFs")
