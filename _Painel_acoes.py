@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V467", "27/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V468", "27/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3579,21 +3579,28 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws.auto_filter.ref = f"A{L0}:{let(len(COLS))}{n}"
     try:                                           # V283: só as linhas «À vista» (ordenação, mínimos, moedas, «.»)
         guardar_crit(idx, criterio)
-        for d_ in linhas:
+        for i_, d_ in enumerate(linhas):                   # V468: pela posição (o .index era muito lento com milhares)
             d_["vis"] = vis_calc(d_, criterio)
             if txt(d_.get("vis")):
-                ws.cell(L0 + 1 + linhas.index(d_), COL["vis"]).value = "sim"
+                ws.cell(L0 + 1 + i_, COL["vis"]).value = "sim"
             else:
-                ws.cell(L0 + 1 + linhas.index(d_), COL["vis"]).value = None
-                ws.row_dimensions[L0 + 1 + linhas.index(d_)].hidden = True   # V303: o filtro «À vista» já aplicado
+                ws.cell(L0 + 1 + i_, COL["vis"]).value = None
+                ws.row_dimensions[L0 + 1 + i_].hidden = True   # V303: o filtro «À vista» já aplicado
         ws.auto_filter.add_filter_column(COL["vis"] - 1, ["sim"])
         for k_, w_ in (("rentab", 9), ("entra", 9), ("vis", 5), ("falha", 10), ("mom6", 7), ("val1", 7), ("val5", 7), ("val10", 7), ("val_sempre", 7),
                        ("fator_tend", 8)):           # V277: cabem percentagens acima de 100%
             ws.column_dimensions[let(COL[k_])].width = w_
-        for r_ in range(L0 + 1, L0 + MAX_LINHAS + 1):  # V338: «falha» e «desde sempre» em letra 9
+        f9_ = {}                                       # V468: cada letra faz-se uma vez
+        for r_ in range(L0 + 1, L0 + (MAX_ACOES if ranking else MAX_ETFS) + 1):  # V338: «falha» e «desde sempre» em letra 9
             for k_ in ("falha", "val_sempre"):
                 c_ = ws.cell(r_, COL[k_])
-                c_.font = Font(size=9, bold=c_.font.bold, color=c_.font.color)
+                i_ = c_._style.fontId if c_._style is not None else None
+                if i_ in f9_ and i_ is not None:
+                    c_._style.fontId = f9_[i_]
+                else:
+                    c_.font = Font(size=9, bold=c_.font.bold, color=c_.font.color)
+                    if i_ is not None:
+                        f9_[i_] = c_._style.fontId
         from openpyxl.formatting.rule import ColorScaleRule as _CSR
         guardar_crit(idx, criterio)
         for d_ in linhas:
@@ -8348,6 +8355,7 @@ class _Ritmo:
     def __init__(self, inicio, maximo):
         self.c = threading.Condition()
         self.n, self.max, self.uso, self.bons, self.pico = min(inicio, maximo), maximo, 0, 0, min(inicio, maximo)
+        self.max0 = maximo
 
     def entrar(self):
         with self.c:
@@ -8368,7 +8376,22 @@ class _Ritmo:
         with self.c:
             self.max = max(2, self.n - 1)
             self.n, self.bons = max(2, self.n // 2), 0
+            try:                                        # V468: durante 1 dia começa-se já com cautela
+                _gravar_json(os.path.join(PASTA_LOCAL, BASE + "_ritmo.json"), {"t": time.time(), "max": max(6, self.n)})
+            except Exception:
+                pass
             return self.n
+
+
+def _ritmo_max():
+    """V468: o máximo de pedidos ao mesmo tempo: YF_PAR_MAX ou, se o Yahoo recusou nas últimas 24 h, metade de então."""
+    try:
+        g = _ler_json(os.path.join(PASTA_LOCAL, BASE + "_ritmo.json"), {}) or {}
+        if time.time() - g.get("t", 0) < 86400:
+            return max(6, min(YF_PAR_MAX, int(g.get("max") or YF_PAR_MAX)))
+    except Exception:
+        pass
+    return YF_PAR_MAX
 
 
 _RITMO = {"r": None}
@@ -8378,7 +8401,7 @@ YF_DESC = 8 if "--servidor" in sys.argv else 20     # V463: cotações descarreg
 def _novo_ritmo():
     """V463: a fase seguinte continua no ritmo a que a anterior ficou."""
     a = _RITMO["r"]
-    _RITMO["r"] = _Ritmo(a.n if a else YF_PARALELO, a.max if a else YF_PARALELO if "--servidor" in sys.argv else YF_PAR_MAX)
+    _RITMO["r"] = _Ritmo(a.n if a else YF_PARALELO, a.max if a else YF_PARALELO if "--servidor" in sys.argv else _ritmo_max())
     return _RITMO["r"]
 
 
@@ -8586,7 +8609,7 @@ def _dados_varios(yf, pedidos, linha):
         ex_.shutdown(wait=False, cancel_futures=True)
     if pedidos:
         registo(f"dados de {len(pedidos)} título(s) em {(time.time() - t0) / 60:.1f} min (até {ritmo.pico} de cada vez"
-                + (f"; o Yahoo recusou, acabou a {ritmo.n}" if ritmo.max < YF_PAR_MAX and "--servidor" not in sys.argv else "") + ")")
+                + (f"; o Yahoo recusou, acabou a {ritmo.n}" if ritmo.max < ritmo.max0 and "--servidor" not in sys.argv else "") + ")")
     return out
 
 
@@ -9728,7 +9751,9 @@ def txt(v):
 
 
 # ================================================================================================ ↕ ORDENAR
-MAX_LINHAS = 5000                       # V454: eram 1000 (V257: 400): títulos em cada folha
+MAX_ACOES, MAX_ETFS = 10000, 5000       # V468 (V454: 5000 em cada uma; antes 1000): títulos em cada folha
+MAX_LINHAS = max(MAX_ACOES, MAX_ETFS)   # linhas que se leem / escrevem em cada folha
+MAX_ACR = MAX_ACOES + MAX_ETFS          # linhas da folha Acrescentados (ações e ETFs juntos)
 
 
 def _ord_min_de(v):
@@ -11282,7 +11307,9 @@ async function abrir(pw){
   const b=B(DADOS), sal=b.slice(0,16), iv=b.slice(16,28), ct=b.slice(28);
   const k0=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
   const k=await crypto.subtle.deriveKey({name:'PBKDF2',salt:sal,iterations:ITER,hash:'SHA-256'},k0,{name:'AES-GCM',length:256},false,['decrypt']);
-  const html=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:iv},k,ct));
+  let u=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:iv},k,ct));
+  if(u[0]===0x1f&&u[1]===0x8b)u=new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  const html=new TextDecoder().decode(u);
   SS.set('painel_s',pw);                 // enquanto a app estiver aberta não volta a pedir (p. ex. ao recarregar dados novos)
   document.open();document.write(html);document.close();
 }
@@ -11430,8 +11457,9 @@ def _config_github():
     return None
 
 
-def _cifrar(texto, senha):
-    import base64, hashlib
+def _cifrar(texto, senha, comprimir=False):
+    """V468: comprimir=True: gzip antes de cifrar (a página com milhares de títulos fica ~10 vezes mais pequena)."""
+    import base64, gzip, hashlib
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     except ImportError:
@@ -11441,15 +11469,19 @@ def _cifrar(texto, senha):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     sal, iv = os.urandom(16), os.urandom(12)
     chave = hashlib.pbkdf2_hmac("sha256", senha.encode("utf-8"), sal, PBKDF2_ITER, 32)
-    return base64.b64encode(sal + iv + AESGCM(chave).encrypt(iv, texto.encode("utf-8"), None)).decode()
+    dados = texto.encode("utf-8")
+    if comprimir:
+        dados = gzip.compress(dados, 6)
+    return base64.b64encode(sal + iv + AESGCM(chave).encrypt(iv, dados, None)).decode()
 
 
 def _decifrar(b64, senha):
-    import base64, hashlib
+    import base64, gzip, hashlib
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     b = base64.b64decode(b64)
     chave = hashlib.pbkdf2_hmac("sha256", senha.encode("utf-8"), b[:16], PBKDF2_ITER, 32)
-    return AESGCM(chave).decrypt(b[16:28], b[28:], None).decode("utf-8")
+    dados = AESGCM(chave).decrypt(b[16:28], b[28:], None)
+    return (gzip.decompress(dados) if dados[:2] == b"\x1f\x8b" else dados).decode("utf-8")
 
 
 def _json_num(o):
@@ -11460,7 +11492,7 @@ def _json_num(o):
 
 
 def pagina_cifrada(html, senha):
-    return PUB_TPL.replace("__DADOS__", _cifrar(html, senha)).replace("__ITER__", str(PBKDF2_ITER))
+    return PUB_TPL.replace("__DADOS__", _cifrar(html, senha, True)).replace("__ITER__", str(PBKDF2_ITER))
 
 
 GH_RAMO_PAGINA = "gh-pages"      # a página (e os dados das atualizações automáticas) vivem neste ramo
@@ -11624,7 +11656,7 @@ def publicar_github(html, versao="", dados=None):
                       "pc": time.time()}            # V344: dados do PC (o servidor não os substitui pelos dele)
                 dd_ = _cifrar(json.dumps(
                     dd, ensure_ascii=False, default=lambda o: _json_num(o) if isinstance(o, (int, float)) or
-                    type(o).__module__ == "numpy" else str(o)), cfg["senha"])
+                    type(o).__module__ == "numpy" else str(o)), cfg["senha"], True)
             except Exception as e:
                 print("   aviso: dados para as atualizações automáticas não enviados:", e)
         ocul_ = _cifrar(json.dumps(sorted(OCULTOS)), cfg["senha"])
@@ -11936,7 +11968,7 @@ REGIOES = {  # principais mercados primeiro
     "Arábia Saudita": ["sa"], "Emirados": ["ae"], "Turquia": ["tr"], "Indonésia": ["id"], "Tailândia": ["th"],
     "Malásia": ["my"]}
 FOLHA_ACR = "Acrescentados"     # pelo nome (V118: a folha Compra mudou a posição das seguintes)
-A_TAB = f"A{AC_L0 + 1}:E{AC_L0 + MAX_LINHAS}"   # Empresa / ETF, Código, Ticker Yahoo, Bolsa, Tipo
+A_TAB = f"A{AC_L0 + 1}:E{AC_L0 + MAX_ACR}"   # Empresa / ETF, Código, Ticker Yahoo, Bolsa, Tipo
 CAB_A = ["Empresa / ETF", "Código", "Ticker Yahoo", "Bolsa", "Tipo"]
 
 
@@ -11959,7 +11991,7 @@ def folha_acrescentados(wb, acrescentados):
             ws.cell(i, j, v)
     dv = DataValidation(type="list", formula1='"Ação,ETF"', allow_blank=True)
     ws.add_data_validation(dv)
-    dv.add(f"E{AC_L0 + 1}:E{AC_L0 + MAX_LINHAS}")
+    dv.add(f"E{AC_L0 + 1}:E{AC_L0 + MAX_ACR}")
     ws.freeze_panes = f"A{AC_L0 + 1}"
 
 
@@ -12881,7 +12913,9 @@ def acrescentar_marcados(pf):
     col_t = get_column_letter(COL["ticker"])
     n_folha = sum(1 for l_ in ex.ops([{"op": "ler", "folha": 2 if etf_ else 1,
                                        "rng": f"{col_t}{L0 + 1}:{col_t}{L0 + MAX_LINHAS}"}])[0] if l_ and txt(l_[0]))
-    livres = max(0, MAX_LINHAS - max(n_folha, len(atuais)))   # V454: nunca se perde nenhum sem aviso
+    max_ = MAX_ETFS if etf_ else MAX_ACOES
+    n_acr = sum(1 for a in atuais if (a[4] == "ETF") == etf_)  # V468: conta só os do mesmo tipo
+    livres = max(0, min(max_ - max(n_folha, n_acr), MAX_ACR - len(atuais)))   # V454: nunca se perde nenhum sem aviso
     res = [(list(r) + [None] * NC_P)[:NC_P] for r in res]
     for r in res:
         if not txt(r[0]) or not txt(r[4]):
@@ -12900,13 +12934,13 @@ def acrescentar_marcados(pf):
             novos += 1
         r[0], r[8] = None, ja.get(t.upper()) or next((ja[o] for o in outras if o in ja), None) or nomes.get(nome_norm(r[1]))
     if not novos and nao_cabem:
-        raise SystemExit(f"A folha está cheia ({MAX_LINHAS} títulos): apaga alguns antes de acrescentar mais.")
+        raise SystemExit(f"A folha está cheia ({max_} títulos): apaga alguns antes de acrescentar mais.")
     if not novos:
         raise SystemExit(f"Nenhum título novo marcado com x na folha {NOME_PROC[pf]} (os marcados já estavam no painel).")
-    linhas = [list(a) for a in atuais][:MAX_LINHAS]
-    linhas += [[None] * 5] * (MAX_LINHAS - len(linhas))
+    linhas = [list(a) for a in atuais][:MAX_ACR]
+    linhas += [[None] * 5] * (MAX_ACR - len(linhas))
     msg = (f"{datetime.now():%d/%m/%Y %H:%M} · {novos} título(s) acrescentado(s) à folha Acrescentados e às folhas "
-           "Ações / ETFs." + (f" {nao_cabem} não couberam (máximo {MAX_LINHAS}) e continuam com x." if nao_cabem else ""))
+           "Ações / ETFs." + (f" {nao_cabem} não couberam (máximo {max_}) e continuam com x." if nao_cabem else ""))
     res = [[None if v in ("", None) else v for v in r] for r in res]
     guardar_copia_acr(atuais)
     folha_a = FOLHA_ACR
@@ -13079,7 +13113,7 @@ def atualizar_servidor(tipo):
     with open(os.path.join(PASTA, "versao.txt"), "w", encoding="utf-8") as f:
         f.write(versao)
     with open(fd, "w", encoding="utf-8") as f:
-        f.write(_cifrar(json.dumps({"a": linhas, "e": etfs, "quando": quando}, ensure_ascii=False, default=_json_num), senha))
+        f.write(_cifrar(json.dumps({"a": linhas, "e": etfs, "quando": quando}, ensure_ascii=False, default=_json_num), senha, True))
     print(f"Página gerada ({len(linhas)} ações, {len(etfs)} ETFs) · versão {versao}")
 
 
