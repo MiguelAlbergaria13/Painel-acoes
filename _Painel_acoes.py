@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V464", "27/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V465", "27/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -5618,12 +5618,23 @@ def fator_estab(vol, r2, inc1a):
     return 1 + PESOS.get("ft_bmax", 0.09) * g_vol * g_r2
 
 
+def _interp(x, escala):
+    """Como o np.interp, para um só valor: escala = [(x, y), ...] por ordem crescente de x."""
+    if x != x:
+        return float("nan")
+    if x <= escala[0][0]:
+        return float(escala[0][1])
+    for (x0, y0), (x1, y1) in zip(escala, escala[1:]):
+        if x < x1:
+            return float((y1 - y0) / (x1 - x0) * (x - x0) + y0)
+    return float(escala[-1][1])
+
+
 def fator_tend(d):
     """Fator de tendência (folha Ponderações) -> (fator, média ponderada, [(período, inclinação, conta)]) ou None.
     Média ponderada das inclinações das retas (desde sempre, 10, 5 anos, último ano, 6 meses), cada uma limitada a
     ± ft_lim; as quedas contam ft_mult vezes; as subidas do último ano e dos 6 meses contam × R² (regularidade).
     Fator = escala FT_ESCALA (−20%/ano ou pior → 0,70; 0% → 0,85; +5% → 0,93; +10% ou mais → 1,00)."""
-    import numpy as np
     if not PESOS.get("ft_usar", 1):
         return None
     n = lambda k: d.get(k) if isinstance(d.get(k), (int, float)) else None
@@ -5649,7 +5660,7 @@ def fator_tend(d):
     if sw < 0.25:                               # quase sem história: sem fator
         return None
     m = soma / sw + sub                          # volta à escala da subida por ano (para mostrar e para a escala)
-    f = float(np.interp(m, [x for x, _ in FT_ESCALA], [y for _, y in FT_ESCALA]))   # a escala é a de sempre
+    f = _interp(m, FT_ESCALA)                    # a escala é a de sempre (V465: sem o numpy, muito mais rápido)
     fv = fator_vol(n("vol1a"), etf)
     # quem sobe muito (média ≥ +20%/ano) não é penalizado pela volatilidade (p. ex. Micron); entre +10% e +20%, parte
     fv = 1 - (1 - fv) * max(0.0, min(1.0, (0.20 - m) / 0.10))
@@ -16734,6 +16745,36 @@ def sec_preparar(linhas_acoes, ini, fim):
     return out
 
 
+SEC_EXT_V = 1            # subir quando mudar o que se extrai dos relatórios (_sec_anuais, _sec_ttm_eps)
+
+
+def _sec_extraido(cik):
+    """V465: (relatórios anuais, lucro por ação de 12 meses) de uma empresa. O ficheiro da SEC tem 4-7 MB e lia-se inteiro
+    em cada simulação; o que se aproveita dele (uns kB) fica guardado no disco do PC."""
+    f = os.path.join(PASTA_SEC, f"CIK{cik:010d}.json")
+    ext = os.path.join(PASTA_LOCAL, "_sec_extraido", f"CIK{cik:010d}.json")
+    try:
+        mt = os.path.getmtime(f)
+    except OSError:
+        mt = 0
+    if mt and time.time() - mt < 30 * 86400:
+        g = _ler_json(ext, {})
+        if g.get("v") == SEC_EXT_V and g.get("mt") == mt:
+            return g["an"], g["ttm"]
+    js = _sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", f)
+    an = _sec_anuais(js)
+    try:
+        ttm = _sec_ttm_eps(js)
+    except Exception:
+        ttm = []
+    try:
+        os.makedirs(os.path.dirname(ext), exist_ok=True)
+        _gravar_json(ext, {"v": SEC_EXT_V, "mt": os.path.getmtime(f), "an": an, "ttm": ttm})
+    except Exception:
+        pass
+    return an, ttm
+
+
 def _sec_preparar_eua(linhas_acoes, ini, fim):
     """{ticker Yahoo: SecHist} para as ações da lista cuja empresa está na SEC (relatórios 10-K, EUA)."""
     import pandas as pd
@@ -16766,9 +16807,7 @@ def _sec_preparar_eua(linhas_acoes, ini, fim):
     sp_ = _splits_yahoo(yf, [c for _, c, _, _ in pares])                          # V463
     for t, c, cik, fin in pares:
         try:
-            js = _sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json",
-                          os.path.join(PASTA_SEC, f"CIK{cik:010d}.json"))
-            an = _sec_anuais(js)
+            an, ttm = _sec_extraido(cik)
             df = h.get(c) if hasattr(h, "get") else None
             if not an or df is None or "Close" not in df:
                 continue
@@ -16777,10 +16816,6 @@ def _sec_preparar_eua(linhas_acoes, ini, fim):
                 p.index = p.index.tz_localize(None)
             p.index = p.index.normalize()
             sp = sp_.get(c)
-            try:
-                ttm = _sec_ttm_eps(js)
-            except Exception:
-                ttm = []
             out[t] = SecHist(an, sp, p, fin, ttm)
         except Exception:
             continue
@@ -19150,7 +19185,8 @@ def g_calcular(acoes, todos_nm, p, etf_, pre=None, gravar=True):
 
 
 SIM_CACHE_V = 1          # V258: subir quando mudarem as fórmulas das notas (apaga as notas guardadas do simulador)
-FICH_SIM_CACHE = os.path.join(PASTA_AUX, BASE + "_simulador_notas.pkl")
+FICH_SIM_CACHE_ANT = os.path.join(PASTA_AUX, BASE + "_simulador_notas.pkl")
+FICH_SIM_CACHE = os.path.join(PASTA_LOCAL, BASE + "_simulador_notas.pkl")      # V465: no disco do PC (200 MB)
 
 
 _SIM_CACHE_MEM = {}                                  # V331: o ficheiro de dados lido uma vez e guardado no fim
@@ -19161,7 +19197,7 @@ def _sim_cache():
         return _SIM_CACHE_MEM["c"]
     try:
         import pickle
-        with open(FICH_SIM_CACHE, "rb") as f_:
+        with open(_mais_recente(FICH_SIM_CACHE, FICH_SIM_CACHE_ANT) or FICH_SIM_CACHE, "rb") as f_:
             c = pickle.load(f_)
         c = c if isinstance(c, dict) and c.get("v") == SIM_CACHE_V else {"v": SIM_CACHE_V, "k": {}}
     except Exception:
@@ -19249,6 +19285,150 @@ def _sim_pre_princ(lst, tab_h):
     return {"hist": {t: pr for t, pr in hist.items() if pr in eur.columns and eur[pr].dropna().size > 60}, "eur": eur}
 
 
+class _GRapido:
+    """V465: a nota pelos ganhos (g_n5) e a Rentabilidade (g_nota) numa data passada, com as MESMAS contas do g_calcular,
+    mas com as cotações de cada título preparadas uma só vez (antes refazia-se tudo em cada data)."""
+    CAMPOS = ("g_n5", "g_nota")
+
+    def __init__(self, p0, etf_, pre):
+        import numpy as np
+        import pandas as pd
+        self.np, self.pd, self.etf, self.pre = np, pd, etf_, pre
+        self.p = dict(p0)
+        self.p["meia"] = self.p.get("meia") or 1e6
+        self.eur = pre["eur"]
+        self.idx = self.eur.dropna(how="all").index
+        self.t = {}
+
+    def _titulo(self, t):
+        if t in self.t:
+            return self.t[t]
+        np, pd = self.np, self.pd
+        x = None
+        for c_ in (self.pre["hist"].get(t, t), t):
+            if c_ in self.eur.columns:
+                s = self.eur[c_].dropna()
+                if s.size > 60:
+                    v = s.to_numpy(dtype=float)
+                    dd = s.index.values.astype("datetime64[D]").astype("int64")
+                    ym = s.index.year.values * 12 + s.index.month.values
+                    fm = (s.index + pd.offsets.MonthEnd(0)).values.astype("datetime64[D]").astype("int64")
+                    with np.errstate(all="ignore"):
+                        r = np.r_[np.nan, v[1:] / v[:-1]]
+                        lg = np.log(v)
+                    igual = np.r_[False, np.diff(v) == 0]
+                    pos = np.arange(len(v))
+                    ult = np.maximum.accumulate(np.where(igual, -1, pos))
+                    x = {"v": v, "d": dd, "ym": ym, "fm": fm, "lg": lg, "par": pos - ult,
+                         "salto": np.flatnonzero((r >= 1 + EVO_SALTO) | (r <= 1 / (1 + EVO_SALTO))),
+                         "fins": np.flatnonzero(np.r_[ym[1:] != ym[:-1], True])}
+                    break
+        self.t[t] = x
+        return x
+
+    def data(self, dia, tickers):
+        """{ticker: {"g_n5": ..., "g_nota": ...}} ou None se esta data tiver de ir pelo g_calcular."""
+        import math
+        np, pd, p = self.np, self.pd, self.p
+        dref = pd.Timestamp(dia)
+        if dref.date() >= datetime.now().date() - timedelta(days=3) or not (self.idx <= dref).any():
+            return None
+        fim = self.idx[self.idx <= dref][-1]
+        inicio = pd.Timestamp(fim) - pd.Timedelta(days=int(p["anos"] * 365.25))
+        dia_ = lambda x: int(pd.Timestamp(x).to_datetime64().astype("datetime64[D]").astype("int64"))
+        f_d, i_d = dia_(fim), dia_(inicio)
+        meia, hmin = p["meia"], min(p["hmin"], p["anos"] - 0.05)
+        cortes, out = {}, {}
+        for t in tickers:
+            out[t] = {"g_n5": None, "g_nota": None}
+            x = self._titulo(t)
+            if x is None:
+                continue
+            d, v, lg = x["d"], x["v"], x["lg"]
+            a, b = int(np.searchsorted(d, i_d, "left")), int(np.searchsorted(d, f_d, "right"))
+            n = b - a
+            anos_h = (d[b - 1] - d[a]) / 365.25 if n > 1 else 0
+            if anos_h < hmin:
+                continue
+            sl = x["salto"]
+            sl = sl[np.searchsorted(sl, a + 1):np.searchsorted(sl, b)]
+            if len(sl):
+                saltos = sum(1 for i in sl if (np.abs(v[i + 1:min(b, i + 6)] / v[i - 1] - 1) <= 0.15).any())
+                if len(sl) >= 8:
+                    saltos = max(saltos, 2)
+                if saltos >= 2:
+                    continue
+            par = x["par"][a:b]
+            if par.max() >= EVO_PARADO and np.minimum(par, np.arange(n)).max() >= EVO_PARADO:
+                continue
+            ult = d[b - 1]
+            pond = vol = None
+            if n >= 60:
+                fi = x["fins"]
+                e = fi[np.searchsorted(fi, a):np.searchsorted(fi, b - 1)]
+                e = np.r_[e, b - 1]                        # o último dia de cada mês (o último mês até à data)
+                rot, val, mes = x["fm"][e], lg[e], x["ym"][e]
+                r = np.diff(val)
+                ok = np.diff(mes) == 1
+                rr, rt = r[ok], rot[1:][ok]
+                if rot[0] != d[a]:                          # do 1.º dia até ao fim do 1.º mês
+                    rr, rt = np.r_[val[0] - lg[a], rr], np.r_[rot[0], rt]
+                if len(rr):
+                    w = 0.5 ** ((ult - rt) / 365.25 / meia)
+                    pond = float(np.exp(12 * float((w * rr).sum() / w.sum()))) - 1
+                    rd = np.diff(lg[a:b])
+                    vol = float(rd.std(ddof=1) * np.sqrt(252))
+                    if p.get("vol_pond") == "x":
+                        wd = 0.5 ** ((ult - d[a + 1:b]) / 365.25 / meia)
+                        sw = wd.sum()
+                        md = float((wd * rd).sum() / sw)
+                        vol = float(np.sqrt((wd * (rd - md) ** 2).sum() / sw * 252)) or vol
+            if p.get("base") == ALT_BASES[1]:
+                pond = None
+                if n >= 30:
+                    if ult not in cortes:
+                        cortes[ult] = dia_(pd.Timestamp(np.datetime64(int(ult), "D")) -
+                                           pd.DateOffset(months=int(round(p["tmin"]))))
+                    k = np.arange(a, b, max(1, int(p["passo"])))
+                    k = k[d[k] <= cortes[ult]]
+                    an = (ult - d[k]) / 365.25
+                    ok = (an > 0) & (v[k] > 0)
+                    if ok.any():
+                        an, lk = an[ok], lg[k][ok]
+                        w = 0.5 ** (an / meia)
+                        den = float((w * an).sum())
+                        pond = math.exp(float((w * (lg[b - 1] - lk)).sum()) / den) - 1 if den else None
+            if pond is None:
+                continue
+            out[t]["g_nota"] = round(pond, 5)
+            f_vol = 1.0 if not p.get("n") else max(1.0, (vol / p["vol_ref"]) ** (1 / p["n"])) if vol else None
+            if not f_vol:
+                continue
+            xx = (d[a:b] - d[a]).astype(float)               # preço da data ÷ reta de crescimento (log) do período
+            xm, ym_ = xx.mean(), lg[a:b].mean()
+            sxx = float(((xx - xm) ** 2).sum())
+            f_pe = 1.0
+            if sxx > 0:
+                inc = float(((xx - xm) * (lg[a:b] - ym_)).sum()) / sxx
+                f_pe = math.exp(float(lg[b - 1]) - (ym_ + inc * (xx[-1] - xm))) ** (1 / p["m"])
+            f = f_pe * f_vol
+            out[t]["g_n5"] = g5_nota(float(pond / f if pond >= 0 else pond * f), self.etf)
+        return out
+
+
+_G_RAP = {}
+
+
+def _g_rapido(p0, etf_, pre):
+    """O último _GRapido, se for para as mesmas cotações e parâmetros (a Rentabilidade e a nota usam as mesmas)."""
+    ch = (id(pre["eur"]), etf_, json.dumps(p0, sort_keys=True, default=str), json.dumps(pre["hist"], sort_keys=True))
+    if _G_RAP.get("ch") != ch or _G_RAP["r"].eur is not pre["eur"]:
+        _G_RAP["ch"], _G_RAP["r"] = ch, _GRapido(p0, etf_, pre)
+        if _G_RAP.get("pre") is not None and _G_RAP["pre"]["eur"] is not pre["eur"]:
+            _G_RAP["lento"] = {}                      # outras cotações: as contas guardadas deixam de servir
+    return _G_RAP["r"]
+
+
 def g_notas_datas(grupo, todos_nm, etf_, dias, pre=None, campo="g_n5"):
     """V206: nota pelos ganhos (0-5) de cada título do grupo em cada data passada (só com as cotações até essa data; o
     preço pela distância à tendência, como na «Data de cálculo»), com os parâmetros da folha. {dia: {ticker: nota}}.
@@ -19279,6 +19459,7 @@ def g_notas_datas(grupo, todos_nm, etf_, dias, pre=None, campo="g_n5"):
     if reconf:
         print(f"   a recalcular {len(reconf)} títulos que tinham ficado guardados sem nota: "
               + ", ".join(sorted(reconf)[:12]) + (" ..." if len(reconf) > 12 else ""))
+    rap_, t_av = None, time.time()
     for dia in sorted(dias):
         k_ = pd.Timestamp(dia).date().isoformat()
         guard = dict(C.get(k_) or {}) if pd.Timestamp(dia) < hoje else {}
@@ -19286,10 +19467,34 @@ def g_notas_datas(grupo, todos_nm, etf_, dias, pre=None, campo="g_n5"):
             if guard.get(t_) is None:
                 guard.pop(t_, None)
         faltam = [d for d in grupo if txt(d.get("ticker")).upper() not in guard]
+        if faltam and pre and campo in _GRapido.CAMPOS:      # V465: a conta rápida (as mesmas fórmulas)
+            try:
+                rap_ = rap_ or _g_rapido(p0, etf_, pre)
+                r_ = rap_.data(dia, [txt(d.get("ticker")).upper() for d in faltam])
+            except Exception as e:
+                registo(f"ganhos por data, conta rápida: {e}")
+                r_ = None
+            if r_ is not None:
+                guard.update({t: x_[campo] for t, x_ in r_.items()})
+                n_calc += 1
+                C[k_] = guard
+                out[dia] = guard
+                faltam = []
+                if time.time() - t_av > 20:
+                    t_av = time.time()
+                    print(f"   ... {len(out)} de {len(dias)} datas")
+                continue
         if faltam:
             try:
-                res, _ = g_calcular(faltam, todos_nm, dict(p0, data=pd.Timestamp(dia).to_pydatetime()), etf_,
-                                    pre=pre, gravar=False)
+                cr_ = (id(pre["eur"]), etf_, json.dumps(p0, sort_keys=True, default=str), str(dia),
+                       tuple(txt(d.get("ticker")).upper() for d in faltam)) if pre else None
+                res = _G_RAP.get("lento", {}).get(cr_) if cr_ else None      # V465: a mesma conta serve para as duas notas
+                if res is None:
+                    res, _ = g_calcular(faltam, todos_nm, dict(p0, data=pd.Timestamp(dia).to_pydatetime()), etf_,
+                                        pre=pre, gravar=False)
+                    if cr_:
+                        _G_RAP["pre"] = pre                                 # (não deixa o id ser reutilizado)
+                        _G_RAP.setdefault("lento", {})[cr_] = res
             except BaseException as e:
                 print(f"   nota pelos ganhos em {pd.Timestamp(dia):%d/%m/%Y} não calculada: {e}")
                 continue
@@ -19695,37 +19900,61 @@ def _sim_notas_painel(P, tipos, dias, sec=None, niveis=None, decisoes=None, etf_
               if pd.notna(ref6.at[dia, t]) and ref6.at[dia, t] and pd.notna(P.at[dia, t])}
         ordem = sorted(m6, key=lambda t: -m6[t])
         pos6 = {t: (i / (len(ordem) - 1) if len(ordem) > 1 else 0.0) for i, t in enumerate(ordem)}
+        # V465: a linha desta data de cada tabela num dicionário (o .at do pandas, célula a célula, era muito lento)
+        ln_ = lambda df_: dict(zip(df_.columns, df_.loc[dia].to_numpy().tolist()))
+        l_P = ln_(P)
+        l_nval = ln_(nval)
+        l_m200 = ln_(m200)
+        l_m100 = ln_(m100)
+        l_m50 = ln_(m50)
+        l_arrq = ln_(arrq)
+        l_sub60 = ln_(sub60)
+        l_mx1 = ln_(mx1)
+        l_i60s = ln_(i60s)
+        l_stop = ln_(stop)
+        l_ref6 = ln_(ref6)
+        l_ref12 = ln_(ref12)
+        l_rda = ln_(rda)
+        l_rde = ln_(rde)
+        l_i1 = ln_(i1)
+        l_q1 = ln_(q1)
+        l_i6 = ln_(i6)
+        l_q6 = ln_(q6)
+        l_v1 = ln_(v1)
+        pos5 = P.index.get_loc(dia) - 5
+        l_gap = dict(zip(gap.columns, gap.iloc[pos5].to_numpy().tolist())) if pos5 >= 0 else {}
+        if mes_fechado is not None:
+            l_s_all, l_s5, l_s10 = (dict(zip(x_.columns, x_.loc[mes_fechado].to_numpy().tolist())) for x_ in (s_all, s5, s10))
         for t in ordem_cols:
-            pr = P.at[dia, t]
-            if pd.isna(pr) or nval.at[dia, t] < 200 or pd.isna(m200.at[dia, t]):
+            pr = l_P[t]
+            if pr != pr or l_nval[t] < 200 or l_m200[t] != l_m200[t]:
                 continue
-            d = {"tipo": tipos.get(t) or "Ação", "mm100c": float(m100.at[dia, t]), "mm200c": float(m200.at[dia, t]),
-                 "mm50": float(m50.at[dia, t]) if pd.notna(m50.at[dia, t]) else None, "preco": float(P.at[dia, t]),
-                 "arranque": 1 if bool(arrq.at[dia, t]) else 0, "sub60": 1 if bool(sub60.at[dia, t]) else 0,
-                 "max1a": float(mx1.at[dia, t]) if pd.notna(mx1.at[dia, t]) else None,
-                 "inc60": float(i60s.at[dia, t]) if pd.notna(i60s.at[dia, t]) else None}
-            for k_, df_ in (("rec_a", rda), ("rec_e", rde)):
-                v_ = df_.at[dia, t]
-                if pd.notna(v_) and v_ <= REC_MEMO:
+            d = {"tipo": tipos.get(t) or "Ação", "mm100c": float(l_m100[t]), "mm200c": float(l_m200[t]),
+                 "mm50": float(l_m50[t]) if l_m50[t] == l_m50[t] else None, "preco": float(l_P[t]),
+                 "arranque": 1 if bool(l_arrq[t]) else 0, "sub60": 1 if bool(l_sub60[t]) else 0,
+                 "max1a": float(l_mx1[t]) if l_mx1[t] == l_mx1[t] else None,
+                 "inc60": float(l_i60s[t]) if l_i60s[t] == l_i60s[t] else None}
+            for k_, df_ in (("rec_a", l_rda), ("rec_e", l_rde)):
+                v_ = df_[t]
+                if v_ == v_ and v_ is not None and v_ <= REC_MEMO:
                     d[k_] = int(v_)
-            pos5 = P.index.get_loc(dia) - 5
-            if pos5 >= 0 and pd.notna(gap.iloc[pos5][t]):
-                d["gap5"] = float(gap.iloc[pos5][t])
-            if pd.notna(stop.at[dia, t]):
-                d["venda_min"] = d["stop"] = float(stop.at[dia, t])
-            if pd.notna(ref6.at[dia, t]):
-                d["ref6m"] = float(ref6.at[dia, t])
-            if mes_fechado is not None and pd.notna(s_all.at[mes_fechado, t]):
-                sa = float(s_all.at[mes_fechado, t])
-                v5 = float(s5.at[mes_fechado, t]) if pd.notna(s5.at[mes_fechado, t]) else None
-                v10 = float(s10.at[mes_fechado, t]) if pd.notna(s10.at[mes_fechado, t]) else None
+            if pos5 >= 0 and l_gap[t] == l_gap[t]:
+                d["gap5"] = float(l_gap[t])
+            if l_stop[t] == l_stop[t]:
+                d["venda_min"] = d["stop"] = float(l_stop[t])
+            if l_ref6[t] == l_ref6[t]:
+                d["ref6m"] = float(l_ref6[t])
+            if mes_fechado is not None and l_s_all[t] == l_s_all[t]:
+                sa = float(l_s_all[t])
+                v5 = float(l_s5[t]) if l_s5[t] == l_s5[t] else None
+                v10 = float(l_s10[t]) if l_s10[t] == l_s10[t] else None
                 d["lp"] = min(sa, v5) if v5 is not None else sa
                 d["lp10"] = v10 if v10 is not None else sa
                 d["lp5"] = v5 if v5 is not None else sa
                 d["val_sempre"], d["val10"], d["val5"] = sa, v10, v5
-            for k_, df_ in (("inc1a", i1), ("r2_1a", q1), ("inc6m", i6), ("r2_6m", q6), ("vol1a", v1)):
-                if pd.notna(df_.at[dia, t]):
-                    d[k_] = float(df_.at[dia, t])
+            for k_, df_ in (("inc1a", l_i1), ("r2_1a", l_q1), ("inc6m", l_i6), ("r2_6m", l_q6), ("vol1a", l_v1)):
+                if df_[t] == df_[t]:
+                    d[k_] = float(df_[t])
             if t in pos6:
                 d["_pos6"], d["_n6"] = pos6[t], len(ordem)
             if sec and t in sec:                        # EUA: fundamentos dos relatórios já divulgados nesse dia
@@ -19759,10 +19988,10 @@ def _sim_notas_painel(P, tipos, dias, sec=None, niveis=None, decisoes=None, etf_
                 if isinstance(d.get("nivel_preco"), (int, float)):
                     dia_nv[t] = d["nivel_preco"]
             if metricas is not None:                    # V276
-                if pd.notna(ref12.at[dia, t]) and ref12.at[dia, t]:
-                    d["val1"] = float(P.at[dia, t] / ref12.at[dia, t] - 1)
-                if pd.notna(ref6.at[dia, t]) and ref6.at[dia, t]:        # V278: 6 meses
-                    d["mom6"] = float(P.at[dia, t] / ref6.at[dia, t] - 1)
+                if l_ref12[t] == l_ref12[t] and l_ref12[t]:
+                    d["val1"] = float(l_P[t] / l_ref12[t] - 1)
+                if l_ref6[t] == l_ref6[t] and l_ref6[t]:        # V278: 6 meses
+                    d["mom6"] = float(l_P[t] / l_ref6[t] - 1)
                 jp_h = d.get("justo_pct")              # V326: valor justo dessa data (relatórios já divulgados)
                 if isinstance(jp_h, (int, float)) and jp_h > -1 and tipos.get(t) != "ETF":
                     d["preco_justo"] = 1 / (1 + jp_h)
@@ -20853,6 +21082,14 @@ def met_acertar(met, linhas_hoje, P=None):
             return nivel_preco(dd)[0]
         except Exception:
             return None
+    memo_ = {}
+
+    def ate_(t, dia):                                 # V465: (data, preço) da última cotação até «dia», sem copiar a série
+        if t not in memo_:
+            memo_[t] = P[t].dropna()
+        s_ = memo_[t]
+        i_ = int(s_.index.searchsorted(pd.Timestamp(dia), side="right"))
+        return (s_.index[i_ - 1], float(s_.iloc[i_ - 1])) if i_ else None
     for k, m in list(met.items()):
         dia, t = k
         d = hoje.get(t) or {}
@@ -20860,8 +21097,7 @@ def met_acertar(met, linhas_hoje, P=None):
         etf_ = txt(d.get("tipo")) == "ETF"
         if not etf_ and P is not None and t in getattr(P, "columns", []):
             try:
-                pr_ = P[t].loc[:dia].dropna()
-                pr_ = float(pr_.iloc[-1]) if len(pr_) else None
+                pr_ = (ate_(t, dia) or (None, None))[1]
             except Exception:
                 pr_ = None
             hist_ = isinstance(m[ims["preco_justo"]], (int, float))   # V326: há o valor justo dessa data (SEC/ESEF)
@@ -20873,13 +21109,13 @@ def met_acertar(met, linhas_hoje, P=None):
                 m[ims["preco_justo"]] = pr_ / vj_
         if etf_ and P is not None and t in getattr(P, "columns", []) and num(d.get("preco_justo")) and num(d.get("preco")):
             try:                                            # V300: preço/justo do ETF nessa data (ações de hoje)
-                pe_ = P[t].loc[:dia].dropna()
-                if len(pe_):
-                    v_ = num(d["preco_justo"]) * float(pe_.iloc[-1]) / num(d["preco"])
+                pe_ = ate_(t, dia)
+                if pe_:
+                    v_ = num(d["preco_justo"]) * pe_[1] / num(d["preco"])
                     g_ = num(d.get("val5")) if num(d.get("val5")) is not None else num(d.get("val_sempre"))
                     if num(d.get("pj_tend")) is not None and abs(num(d["pj_tend"]) - num(d["preco_justo"])) < 1e-6 \
                             and g_ is not None and g_ > -0.9:    # pela tendência: a reta era mais baixa no passado
-                        v_ *= (1 + g_) ** ((pe_.index[-1] - P[t].dropna().index[-1]).days / -365.25)
+                        v_ *= (1 + g_) ** ((pe_[0] - memo_[t].index[-1]).days / -365.25)
                     m[ims["preco_justo"]] = v_
             except Exception:
                 pass
