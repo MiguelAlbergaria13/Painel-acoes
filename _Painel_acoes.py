@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from datetime import datetime, timedelta
@@ -808,7 +809,9 @@ def cor_cabecalho(grupo):
 
 
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
-VERSAO, DATA_VERSAO = "V451", "26/12/2026"   # V431 = a V420 + a correção da V426
+import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
+_warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
+VERSAO, DATA_VERSAO = "V463", "27/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2107,13 +2110,16 @@ def _setores_completar(linhas):
                     return t, [txt(inf.get("sector")) or None, txt(inf.get("industry")) or None]
                 except Exception:
                     return t, None
-            with ThreadPoolExecutor(8) as ex_:
+            ex_ = ThreadPoolExecutor(8)
+            try:
                 fs = [ex_.submit(um, t) for t in falta]
                 feitos, _ = wait(fs, timeout=150)
                 for f_ in feitos:
                     t, v = f_.result()
                     if v and (v[0] or v[1]):
                         cache[t] = v
+            finally:                                  # V454: passados os 150 s não espera pelos outros (ficam para a próxima)
+                ex_.shutdown(wait=False, cancel_futures=True)
         except Exception as e_:
             print("   aviso: setores:", e_)
     for d in linhas:
@@ -2669,15 +2675,35 @@ def movs_t212(titulos, ex=None, gravar=True):
         if txt(d.get("codigo")):
             por_cod.setdefault(txt(d.get("codigo")).upper(), []).append((tk, tp))
     melhor = lambda c: sorted(c, key=lambda x: next((i for i, s_ in enumerate(pref) if x[0].endswith(s_)), len(pref)))[0]
+    isin_t2, pc_, l_ins = {}, {}, (_ler_json(os.path.join(PASTA_AUX, BASE + "_t212_instrumentos.json"), {}) or {}).get("l") or []
+    for c in l_ins:                                      # V456: o ISIN de cada linha do painel (lista da Trading 212)
+        isin_t2[txt(c.get("ticker"))] = txt(c.get("isin")).upper()
+        pc_.setdefault(txt(c.get("shortName")).upper(), []).append(c)
+    tit_tk = {txt(d.get("ticker")).upper(): d for d in titulos or []}
+
+    def certos(cands, isin):
+        """Das linhas do painel com o mesmo código, só as que podem ser esta empresa: as do mesmo ISIN; senão, as de
+        ISIN desconhecido (as que têm outro ISIN são outra empresa)."""
+        if not l_ins:
+            return cands
+        iguais, duvida = [], []
+        for x in cands:
+            i_ = isin_t2.get(_t212_ticker(tit_tk.get(x[0]) or {}, l_ins, pc_) or "")
+            if i_ == isin:
+                iguais.append(x)
+            elif not i_:
+                duvida.append(x)
+        return iguais or duvida
     mapa, sem = {}, []
     for isin, lst in tks.items():
         r = None
         if isin in man:
             r = por_tk.get(man[isin], (man[isin], None))
-        for dic, f_ in ((por_base, melhor), (por_tk, None), (por_cod, melhor)):
+        for dic in (por_base, {k_: [v_] for k_, v_ in por_tk.items()}, por_cod):
             for t in lst:
                 if not r and t in dic:
-                    r = f_(dic[t]) if f_ else dic[t]
+                    c_ = certos(dic[t], isin)
+                    r = melhor(c_) if c_ else None
         if not r:
             r = (lst[0], None)
             sem.append(f"{nomes.get(isin) or isin} ({lst[0]})")
@@ -3118,7 +3144,9 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     except Exception:
         pass
     ws.merge_cells("R3:T3")                       # V450: entre o ✖ APAGAR MARCADOS e o ☑ MARCAR SEM INTERESSE
-    botao(ws, "R3", "✖ APAGAR OUTRAS MOEDAS (não € nem $)", f"{PROTOCOLO}://outrasmoedas/{idx}", "C00000", "800000", 9)
+    botao(ws, "R3", TXT_OUTRAS_MOEDAS, f"{PROTOCOLO}://outrasmoedas/{idx}", "7F7F7F", "404040", 9)
+    ws.merge_cells("W3:Y3")                       # V457 (a coluna V está escondida)
+    botao(ws, "W3", TXT_FORA_T212, f"{PROTOCOLO}://foratrading/{idx}", "7F7F7F", "404040", 9)
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
           "BF8F00", "7F6000", 9)                   # V334
     ws.merge_cells("R4:T4")
@@ -4501,7 +4529,18 @@ def simular_sinal(Cl, Op, i0, i1, serie, custo=None, juro=None):
     return (T + Sh * Cl[i1]) / 100 - 1
 
 
-VJ_PE_HAB = [None]       # PER habitual (mediana de 3 anos) do último valor justo calculado
+class _PorThread(threading.local):
+    """V456: um valor por thread (vários títulos ao mesmo tempo não se misturam); usa-se como uma lista de 1."""
+    v = None
+
+    def __getitem__(self, i):
+        return self.v
+
+    def __setitem__(self, i, x):
+        self.v = x
+
+
+VJ_PE_HAB = _PorThread()   # PER habitual (mediana de 3 anos) do último valor justo calculado
 
 
 def valor_justo(tk, h, preco, info):
@@ -4649,23 +4688,30 @@ def _num(v):
         return None
 
 
+_TR_LOG, _TR_FX, _TR_EUR = threading.RLock(), threading.RLock(), threading.RLock()   # V456
+_FX_EUR = {}                                       # moeda -> (câmbio para euros, quando)
+
+
 def taxas_eur(moedas):
     """Câmbio para euros de cada moeda do Yahoo: (taxa da moeda principal, taxa do preço). Em Londres (GBp), Joanesburgo
     (ZAc) e Telavive (ILA) o preço vem em cêntimos, mas a capitalização vem na moeda principal."""
     import yfinance as yf
     menor = {"GBp": "GBP", "ZAc": "ZAR", "ILA": "ILS"}
-    pedir = sorted({menor.get(m, m) for m in moedas if m and menor.get(m, m) != "EUR"})
+    todas_ = sorted({menor.get(m, m) for m in moedas if m and menor.get(m, m) != "EUR"})
     tx = {"EUR": 1.0}
-    if pedir:
-        try:
-            h = yf.download([f"{m}EUR=X" for m in pedir], period="10d", progress=False, auto_adjust=True, threads=True)
-            fecho = h["Close"]
-            for m in pedir:
-                col = f"{m}EUR=X"
-                if col in fecho and fecho[col].dropna().size:
-                    tx[m] = float(fecho[col].dropna().iloc[-1])
-        except Exception as e:
-            print("Aviso: sem câmbios para euros:", e)
+    with _TR_FX:                                   # V456: câmbios guardados 1 hora (pediam-se outra vez por cada título)
+        pedir = [m for m in todas_ if time.time() - _FX_EUR.get(m, (0, 0))[1] > 3600]
+        if pedir:
+            try:
+                h = yf.download([f"{m}EUR=X" for m in pedir], period="10d", progress=False, auto_adjust=True, threads=YF_DESC)
+                fecho = h["Close"]
+                for m in pedir:
+                    col = f"{m}EUR=X"
+                    if col in fecho and fecho[col].dropna().size:
+                        _FX_EUR[m] = (float(fecho[col].dropna().iloc[-1]), time.time())
+            except Exception as e:
+                print("Aviso: sem câmbios para euros:", e)
+        tx.update({m: _FX_EUR[m][0] for m in todas_ if m in _FX_EUR})
     out = {}
     for m in moedas:
         t = tx.get(menor.get(m, m)) if m else None
@@ -4846,7 +4892,7 @@ def fonte_analistas(yf, nome, ticker, preco, moeda):
     """Listagem principal (com analistas) da mesma ação, procurada pelo nome e confirmada pelo preço (±5%, ou um
     múltiplo nos ADR). Guardada em FICH_EUR ("principal"), revista de DIAS_REVER_EUR em DIAS_REVER_EUR dias."""
     try:
-        with open(FICH_EUR, encoding="utf-8") as f:
+        with _TR_EUR, open(FICH_EUR, encoding="utf-8") as f:
             cache = json.load(f)
     except Exception:
         cache = {}
@@ -4875,10 +4921,17 @@ def fonte_analistas(yf, nome, ticker, preco, moeda):
                 break
     except Exception:
         escolha = None
-    cp[ticker] = {"alt": escolha, "data": datetime.now().strftime("%d/%m/%Y")}
     try:
-        with open(FICH_EUR, "w", encoding="utf-8") as f:
-            json.dump(cache, f, ensure_ascii=False, indent=1)
+        with _TR_EUR:                                 # V456: lê outra vez antes de gravar (outro título pode ter gravado)
+            try:
+                with open(FICH_EUR, encoding="utf-8") as f:
+                    cache = json.load(f)
+            except Exception:
+                cache = cache if not os.path.exists(FICH_EUR) else None
+            if cache is not None:
+                cache.setdefault("principal2", {})[ticker] = {"alt": escolha, "data": datetime.now().strftime("%d/%m/%Y")}
+                with open(FICH_EUR, "w", encoding="utf-8") as f:
+                    json.dump(cache, f, ensure_ascii=False, indent=1)
     except Exception:
         pass
     if escolha:
@@ -4908,21 +4961,21 @@ def bolsas_alt(titulos, modo=None):
         print(f"A procurar a mesma ação na bolsa preferida ({MODOS[modo]}) para {len(rever)} títulos "
               f"(só de {DIAS_REVER_EUR} em {DIAS_REVER_EUR} dias)...")
         cand = {}
-        for nome, t in rever:
+        res_ = _varios(lambda x: yf.Search(x[0], max_results=20, news_count=0, lists_count=0).quotes, rever, "bolsas")   # V463
+        for (nome, t), qs_ in zip(rever, res_):
             c = [CANDIDATOS[modo][t.upper()]] if t.upper() in CANDIDATOS[modo] else []
-            try:
-                for q in yf.Search(nome, max_results=20, news_count=0, lists_count=0).quotes or []:
-                    sym = q.get("symbol") or ""
-                    if alvo_ok(sym) and q.get("quoteType") in ("EQUITY", "ETF") and sym not in c:
-                        c.append(sym)
-            except Exception:
-                pass
+            for q in qs_ or []:
+                sym = q.get("symbol") or ""
+                nq_ = q.get("longname") or q.get("shortname") or q.get("longName") or q.get("shortName")
+                if nq_ and q.get("quoteType") == "EQUITY" and not mesmo_nome(nome, nq_):
+                    continue                           # V456: outra empresa
+                if alvo_ok(sym) and q.get("quoteType") in ("EQUITY", "ETF") and sym not in c:
+                    c.append(sym)
             cand[t] = c[:8]
-            time.sleep(0.2)
         todos = sorted({x for v in cand.values() for x in v} | {t for _, t in rever})
         try:
             h = _por_ticker(yf.download(todos, period="3mo", interval="1d", group_by="ticker", auto_adjust=False,
-                                        threads=True, progress=False), todos)
+                                        threads=YF_DESC, progress=False), todos)
         except Exception as e:
             print("Aviso: não consegui confirmar as outras bolsas:", e)
             h = {}
@@ -7016,7 +7069,7 @@ def _yf_ajustado(yf, tickers, **kw):
     """V227: yf.download com dividendos reinvestidos verificados (ver _ajustar_df): {ticker: DataFrame}."""
     kw.update(group_by="ticker", auto_adjust=False)
     kw.setdefault("progress", False)
-    kw.setdefault("threads", True)
+    kw.setdefault("threads", YF_DESC)
     h = _por_ticker(yf.download(tickers, **kw), tickers)
     return {t: _ajustar_df(d, t) for t, d in h.items()}
 
@@ -7073,24 +7126,25 @@ def incluir_novos(novos):
     inicio = ((REF or datetime.now()) - timedelta(days=max(d for _, d in PERIODOS) + 10)).strftime("%Y-%m-%d")
     try:
         hist = _cortar(_por_ticker(yf.download(pedir, start=inicio, interval="1d", group_by="ticker",
-                                               auto_adjust=False, threads=True, progress=False), pedir))
+                                               auto_adjust=False, threads=YF_DESC, progress=False), pedir))
     except Exception:
         hist = {}
     tx_orig = taxas_eur({moeda_prevista(t) for t in eur} | {"USD"})
     LONGO.update(longo_prazo(yf, [t for _, _, t, _, _ in novos]))
-    linhas = []
-    for (n, c, t, b, tipo) in novos:
-        d = dados_titulo(yf, n, c, t, b, tipo == "ETF", hist, eur, tx_orig)
-        if _incompleto(d):                                    # verificação: outra vez, só este
-            try:
-                p1 = [t] + ([eur[t]] if t in eur else [])
-                h1 = _por_ticker(yf.download(p1, start=inicio, interval="1d", group_by="ticker", auto_adjust=False,
-                                             threads=False, progress=False), p1)
-                d = dados_titulo(yf, n, c, t, b, tipo == "ETF", {**hist, **_cortar(h1)}, eur, tx_orig)
-            except Exception:
-                pass
-        linhas.append(d)
-        print(f"   {c:8} preço {d.get('preco')} | alvo {d.get('alvo')}")
+    vistos_ = _dados_varios(yf, [(n, c, t, b, tipo == "ETF", hist, eur, tx_orig) for n, c, t, b, tipo in novos],
+                            lambda k_, d_: print(f"   {k_:3}/{len(novos)} {txt(novos[k_ - 1][1]):8} preço {d_.get('preco')} | "
+                                                 f"alvo {d_.get('alvo')}"))
+    linhas = list(vistos_)
+    fl_ = [k for k, d in enumerate(linhas) if _incompleto(d)]     # verificação: outra vez, só estes (V462: juntos)
+    if fl_:
+        try:
+            h2 = {**hist, **_cortar(_historia_outra_vez(yf, [x for k in fl_ for x in [novos[k][2], eur.get(novos[k][2])] if x], inicio))}
+            for k, d in zip(fl_, _dados_varios(yf, [(*novos[k][:4], novos[k][4] == "ETF", h2, eur, tx_orig) for k in fl_],
+                                               lambda k_, d_: None)):
+                if (not _incompleto(d)) or sum(v is not None for v in d.values()) > sum(v is not None for v in linhas[k].values()):
+                    linhas[k] = d
+        except Exception as e:
+            print("   aviso: verificação:", e)
     valores_eur(linhas)
     for d in linhas:
         folhas[2 if d.get("tipo") == "ETF" else 1].append(d)
@@ -7118,7 +7172,7 @@ T212_URL = "https://live.trading212.com/api/v0"
 T212_SRV = {}                                          # V308: a chave no servidor (do config.enc cifrado)
 
 
-def _t212_chaves():
+def _t212_chaves(nova=False):
     """V304/V305: a chave da API da Trading 212 (id + segredo) fica na pasta Auxiliar (_Painel_acoes_trading212.json);
     nunca vai para o livro, para o GitHub nem para a app. Na primeira vez pergunta-se numa janela."""
     if T212_SRV.get("id") and T212_SRV.get("segredo"):     # V308: no servidor (vinda cifrada do PC)
@@ -7126,19 +7180,27 @@ def _t212_chaves():
     if os.environ.get("PAINEL_SERVIDOR"):
         raise SystemExit("Sem a chave da Trading 212 no servidor: faz um ▶ ATUALIZAR no PC (com a chave na pasta Auxiliar).")
     g = _ler_json(FICH_T212, {}) or _ler_json(FICH_T212_ANT, {})
-    if g.get("id") and g.get("segredo"):
+    if g.get("id") and g.get("segredo") and not nova:
         return g["id"], g["segredo"]
     try:
-        from tkinter import Tk, simpledialog
+        from tkinter import Tk, simpledialog, messagebox
         w = Tk()
         w.withdraw()
         w.attributes("-topmost", True)
+        if nova and not messagebox.askyesno("Trading 212", "A Trading 212 recusou a chave da API: foi apagada, substituída "
+                                            "ou deixou de ser válida.\n\nJá criaste uma chave nova (na app da Trading 212: "
+                                            "Definições > API) e queres escrevê-la agora?\n\nNão = continua sem a Trading 212 "
+                                            "(hoje não volto a perguntar).", parent=w):
+            w.destroy()
+            return None
         i_ = simpledialog.askstring("Trading 212", "Chave da API (o ID / «API key»):", parent=w)
         s_ = simpledialog.askstring("Trading 212", "Segredo da API («API secret»):", parent=w, show="•") if i_ else None
         w.destroy()
     except Exception:
         i_ = s_ = None
     if not (i_ and s_):
+        if nova:
+            return None
         raise SystemExit("Sem a chave da Trading 212: nada foi enviado.")
     os.makedirs(os.path.dirname(FICH_T212), exist_ok=True)
     _gravar_json(FICH_T212, {"id": i_.strip(), "segredo": s_.strip()})
@@ -7160,8 +7222,15 @@ def _t212(metodo, caminho, corpo=None):
             return json.loads(t)
     except urllib.error.HTTPError as e:
         corpo_e = e.read().decode(errors="replace")[:400]
+        if e.code == 401 and not os.environ.get("PAINEL_SERVIDOR"):   # V459: pede a chave nova (uma vez por dia)
+            f_, hoje_ = os.path.join(PASTA_AUX, BASE + "_t212_recusada.json"), datetime.now().strftime("%Y-%m-%d")
+            if _ler_json(f_, {}).get("dia") != hoje_:
+                _gravar_json(f_, {"dia": hoje_})
+                if _t212_chaves(nova=True):
+                    return _t212(metodo, caminho, corpo)
         if e.code in (401, 403):
-            raise SystemExit(f"Trading 212 recusou a chave ({e.code}). Se a mudaste, apaga {FICH_T212} e tenta outra vez. "
+            raise SystemExit(f"Trading 212 recusou a chave ({e.code}): cria uma nova na app da Trading 212 (Definições > API) "
+                             f"e apaga {FICH_T212} e {FICH_T212_ANT} para o painel a pedir. "
                              f"A chave tem de ter as permissões «pies:write» e «metadata». {corpo_e}")
         raise SystemExit(f"Trading 212: erro {e.code} em {caminho}: {corpo_e}")
 
@@ -7315,12 +7384,127 @@ def _t212_instrumentos():
     if g.get("dia") == datetime.now().strftime("%Y-%m-%d") and g.get("l"):
         return g["l"]
     print("   a ler a lista de instrumentos da Trading 212...")
-    l_ = _t212("GET", "/equity/metadata/instruments") or []
+    try:
+        l_ = _t212("GET", "/equity/metadata/instruments") or []
+    except BaseException as e_:                    # V455: sem resposta: serve a última lista guardada
+        if isinstance(e_, KeyboardInterrupt) or not g.get("l"):
+            raise
+        registo(f"Trading 212: lista de instrumentos não lida ({str(e_)[:140]}); usada a de {g.get('dia')}")
+        print("   aviso: a Trading 212 " + ("RECUSOU A TUA CHAVE da API (é preciso criar uma nova)" if "recusou a chave" in str(e_)
+                                            else "não respondeu (sem net?)") + f"; uso a lista de {g.get('dia')}.")
+        return g["l"]
+    if not l_ and g.get("l"):
+        return g["l"]
     _gravar_json(f, {"dia": datetime.now().strftime("%Y-%m-%d"), "l": l_})
     return l_
 
 
 _T212_NOMES = {}
+
+
+# V455: letra da bolsa no ticker da Trading 212 (SAPd_EQ = Alemanha) -> bolsa do Yahoo
+T212_BOLSA = {"d": ".DE", "p": ".PA", "e": ".MC", "a": ".AS", "m": ".MI", "l": ".L", "s": ".SW", "_AT": ".VI",
+              "_BE": ".BR", "_PT": ".LS"}
+_T212_MESMA = {".DE": "d", ".F": "d", ".MU": "d", ".SG": "d", ".PA": "p", ".MC": "e", ".AS": "a", ".MI": "m", ".L": "l",
+               ".IL": "l", ".SW": "s", ".VI": "_AT", ".BR": "_BE", ".LS": "_PT", ".TO": "_CA", "": "_US"}
+_T212_PAIS = {"AT": {"GR", "CY"}, "MI": {"IT", "NL", "LU"}, "MC": {"ES", "NL", "LU"}, "PA": {"FR", "NL", "LU", "BE", "CH"},
+              "LS": {"PT"}, "BR": {"BE", "NL", "LU"}, "AS": {"NL", "LU", "BE", "GB"}, "HE": {"FI", "SE"},
+              "ST": {"SE", "FI", "CH", "GB", "DK"}, "CO": {"DK"}, "OL": {"NO", "BM", "CY", "LU", "NL"}, "WA": {"PL", "NL", "LU"},
+              "L": {"GB", "IE", "JE", "GG", "BM", "IM", "KY", "NL", "ES"}}
+
+
+def _t212_letra(t2):
+    """«SAPd_EQ» -> «d»; «AAPL_US_EQ» -> «_US»; «EFIC1a_EQ» -> «a»; None se não se perceber."""
+    n = t2[:-3] if t2.endswith("_EQ") else t2
+    m = re.search(r"(_[A-Z]{2})$", n) or re.search(r"([a-z])\d?$", n)
+    return m.group(1) if m else None
+
+
+def _t212_mesma_empresa(d, c, pelo_nome=False):
+    """V455: o título do painel d e o instrumento c são a mesma empresa? Mesma bolsa e mesmo código: sim; senão, os
+    nomes têm de ser parecidos (o mesmo código noutra bolsa é muitas vezes outra empresa: NWL.MI não é a Newell)."""
+    tk = txt(d.get("ticker")).upper()
+    suf = "." + tk.split(".")[-1] if "." in tk else ""
+    if not pelo_nome and _T212_MESMA.get(suf) and _T212_MESMA[suf] == _t212_letra(txt(c.get("ticker"))):
+        return True
+    a, b = _t212_nome_norm(d.get("nome")).split(), _t212_nome_norm(c.get("name")).split()
+    if not a or not b or a[0] != b[0]:
+        return False
+    if a == b:
+        return True
+    paises = None if tk[:1] == "0" else _T212_PAIS.get(suf[1:])   # (0JVQ.L: linha internacional de Londres) só uma parte do nome é igual: o país do ISIN tem de bater certo
+    isin = txt(c.get("isin")).upper()[:2]
+    return not (paises and isin and isin not in paises)
+
+
+def _nomes_batem(a, bs):
+    """V456: 2 = os nomes são os mesmos (um pode ter mais palavras); 1 = só a primeira palavra; 0 = diferentes."""
+    x, melhor = _t212_nome_norm(a).split(), 0
+    for b in bs:
+        y = _t212_nome_norm(b).split()
+        if not x or not y or x[0] != y[0]:
+            continue
+        curto, longo = (x, y) if len(x) <= len(y) else (y, x)
+        melhor = max(melhor, 2 if x == y or (len(curto) >= 2 and set(curto) <= set(longo)) else 1)
+    return melhor
+
+
+def _t212_simbolos_yahoo(c):
+    """Tickers do Yahoo possíveis de um instrumento da Trading 212 (SAPd_EQ -> SAP.DE, SAP.F, ...)."""
+    b, l_ = txt(c.get("shortName")).upper().replace(" ", "-"), _t212_letra(txt(c.get("ticker")))
+    if not b or not l_:
+        return []
+    if l_ == "_US":
+        return [b.replace(".", "-")]
+    if l_ == "d":
+        return [b + x for x in (".DE", ".F", ".MU", ".SG")]
+    if l_ == "l":
+        return [b + ".L", b + ".IL"]
+    return [b + T212_BOLSA[l_]] if l_ in T212_BOLSA else []
+
+
+def _t212_provar(itens):
+    """V456: última verificação antes de criar uma pie. itens = [(chave, linha do painel, instrumento da Trading 212)].
+    Pede ao Yahoo as cotações dos DOIS lados e só aprova se for mesmo a mesma empresa: o nome na Trading 212 tem de bater
+    com o do painel ou com o do Yahoo, E o preço das duas cotações, em euros, tem de ser o mesmo. Sem prova, fica de
+    fora (também se o Yahoo não responder). -> {chave: (ok, motivo)}"""
+    simb = {}
+    for ch, d, c in itens:
+        simb[ch] = (txt(d.get("ticker")).upper(), [x.upper() for x in _t212_simbolos_yahoo(c)])
+    try:
+        yq = _yahoo_quotes(sorted({x for a, b in simb.values() for x in [a] + b if x}))
+    except Exception as e:
+        print("   aviso: Yahoo:", e)
+        yq = {}
+    fx = taxas_eur({q.get("currency") for q in yq.values() if q.get("currency")}) if yq else {}
+
+    def eur(q):
+        p, f = _num((q or {}).get("regularMarketPrice")), fx.get((q or {}).get("currency"), (None, None))[1]
+        return p * f if p and f else None
+    res = {}
+    for ch, d, c in itens:
+        tk, outros = simb[ch]
+        q1 = yq.get(tk)
+        p1 = eur(q1)
+        if not p1:
+            res[ch] = (False, "sem cotação no Yahoo para confirmar")
+            continue
+        nome = _nomes_batem(c.get("name"), [d.get("nome"), q1.get("longName"), q1.get("shortName")])
+        if tk in outros:                             # é a mesma cotação dos dois lados: basta o nome
+            res[ch] = (True, "") if nome else (False, f"o nome não bate: na Trading 212 é «{txt(c.get('name'))}»")
+            continue
+        q2 = next((yq[x] for x in outros if eur(yq.get(x))), None)
+        p2 = eur(q2)
+        if not nome:
+            res[ch] = (False, f"o nome não bate: na Trading 212 é «{txt(c.get('name'))}»")
+        elif not p2:
+            res[ch] = (False, "sem cotação da listagem da Trading 212 para comparar o preço")
+        else:
+            r, lim = p2 / p1, 0.05 if nome == 2 else 0.02
+            adr = nome == 2 and min(abs(r / k - 1) for k in RATIOS_ADR) < 0.03
+            res[ch] = ((True, "") if abs(r - 1) < lim or adr else
+                       (False, f"o preço não bate ({p1:.2f} € no painel, {p2:.2f} € na listagem da Trading 212)"))
+    return res
 
 
 def _t212_ticker(d, insts, por_curto):
@@ -7331,6 +7515,9 @@ def _t212_ticker(d, insts, por_curto):
     cands = por_curto.get(tk.split(".")[0]) or []    # V360: sempre pelo ticker Yahoo (o que está antes do ponto), não pelo código
     if txt(d.get("tipo")) == "ETF":
         cands = [c for c in cands if txt(c.get("type")).upper() == "ETF"] or cands
+    cands = [c for c in cands if _t212_mesma_empresa(d, c)]   # V455
+    suf_ = "." + tk.split(".")[-1] if "." in tk else ""
+    cands.sort(key=lambda c: _T212_MESMA.get(suf_) != _t212_letra(txt(c.get("ticker"))))   # a mesma bolsa primeiro
     um = [c for c in cands if txt(c.get("currencyCode")).upper().replace("GBX", "GBP") == moeda]
     if len(um) >= 1:
         return um[0]["ticker"]
@@ -7367,6 +7554,10 @@ def _t212_ticker(d, insts, por_curto):
     pn.sort(key=lambda c: ordem_m.get(txt(c.get("currencyCode")).upper().replace("GBX", "GBP"), 9))
     if mx == 1 and len({_t212_nome_norm(c.get("name")) for c in pn}) > 1:
         return None                                # vários nomes diferentes parecidos: não arrisca
+    if mx == 1:                                    # V455: Jumbo SA (Atenas) não é a Jumbo Interactive (Austrália)
+        pn = [c for c in pn if _t212_mesma_empresa(d, c, pelo_nome=True)]
+        if not pn:
+            return None
     return pn[0]["ticker"]
 
 
@@ -7378,7 +7569,9 @@ _T212_SUFIXOS = {"inc", "incorporated", "corp", "corporation", "co", "company", 
 def _t212_nome_norm(n):
     """V316: «Microsoft Corporation» -> «microsoft»; «ASML Holding N.V.» -> «asml»."""
     import unicodedata
-    n = unicodedata.normalize("NFKD", txt(n)).encode("ascii", "ignore").decode().lower()
+    n = unicodedata.normalize("NFC", txt(n)).translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae",
+                                                                     "Ö": "Oe", "Ü": "Ue", "ß": "ss"}))   # V455
+    n = unicodedata.normalize("NFKD", n).encode("ascii", "ignore").decode().lower().replace("koninklijke ", "")
     n = re.sub(r"\bs\.?\s?p\.?\s?a\.?\b|\bn\.v\.|\bs\.a\.|\bplc\.?", " ", n)
     ws_ = [w for w in re.sub(r"[^a-z0-9&]+", " ", n.replace(".", "")).split() if w not in _T212_SUFIXOS]
     return " ".join(ws_)
@@ -7423,7 +7616,7 @@ def enviar_pie(modo="s"):
         return
     pies, falta = _t212_pies(grupos, lin_f, modo)
     if not pies:
-        print("Nenhum título encontrado na Trading 212: nada foi enviado.")
+        print("Nenhum título confirmado na Trading 212: nada foi enviado.\n   " + "\n   ".join(falta[:20]))
         return
     _t212_enviar(pies, falta, confirmar=True)
 
@@ -7473,6 +7666,9 @@ def _t212_marcar_compra(ex, tab, lin_f):
     return nd
 
 
+T212_INFO = {}                                     # V456: ticker da Trading 212 -> «nome · ISIN» (janela de confirmação)
+
+
 def _t212_pies(grupos, lin_f, modo="s"):
     """V308: {"Ação": [(ticker Yahoo, nome, peso)], "ETF": [...]} -> ([(nome da pie, {ticker T212: fração})], falta)."""
     insts = _t212_instrumentos()
@@ -7485,6 +7681,20 @@ def _t212_pies(grupos, lin_f, modo="s"):
     except Exception:
         quando = datetime.now()
     pies, falta = [], []
+    pt_ = {txt(c.get("ticker")): c for c in insts}
+    itens = []
+    for tp_ in ("Ação", "ETF"):                    # V456: prova de que é a mesma empresa (nome + preço), antes de tudo
+        for tk, nm, _w in grupos[tp_]:
+            d = {**(lin_f.get(tk) or {"ticker": tk, "nome": nm, "codigo": tk.split(".")[0]}), "tipo": tp_}
+            t2 = _t212_ticker(d, insts, por_curto)
+            if t2:
+                itens.append(((tp_, tk), d, pt_[t2]))
+    print(f"A confirmar {len(itens)} título(s) (nome e preço na Trading 212 e no painel)...")
+    prova = _t212_provar(itens) if itens else {}
+    T212_INFO.update({txt(c.get("ticker")): f"{txt(c.get('name'))} · {txt(c.get('isin'))}" for _, _, c in itens})
+    for (tp_, tk), (ok_, m_) in prova.items():
+        if not ok_:
+            registo(f"pie: {tk} não enviado: {m_}")
     # V317: primeiro a pie com tudo (ações + ETFs, pelo valor em €), depois a das ações e a dos ETFs
     # V320: modo "u" = só a pie única (Compra-Tudo-…); modo "s" = as duas (Compra-Acoes-… e Compra-ETFS-…)
     for tp, nome_p in ((("Tudo", "Tudo"),) if modo == "u" else (("Ação", "Acoes"), ("ETF", "ETFS"))):
@@ -7497,10 +7707,11 @@ def _t212_pies(grupos, lin_f, modo="s"):
             d = dict(lin_f.get(tk) or {"ticker": tk, "nome": nm, "codigo": tk.split(".")[0]})
             d["tipo"] = "ETF" if tp_ == "ETF" else "Ação"
             t2 = _t212_ticker(d, insts, por_curto)
-            if t2:
+            ok_, m_ = prova.get((d["tipo"], tk), (False, "não está na Trading 212"))
+            if t2 and ok_:
                 sh[t2] = sh.get(t2, 0.0) + w
-            else:
-                falta.append(f"{nm} ({tk})")
+            elif f"{nm} ({tk}): {m_}" not in falta:
+                falta.append(f"{nm} ({tk}): {m_}")
         if not sh:
             continue
         if len(sh) > 50:
@@ -7515,10 +7726,12 @@ def _t212_pies(grupos, lin_f, modo="s"):
 
 
 def _t212_enviar(pies, falta, confirmar=True):
-    txt_c = "\n\n".join(f"{n}:\n" + "\n".join(f"  {k}  {v:.1%}" for k, v in sorted(sh.items(), key=lambda x: -x[1])[:25])
+    txt_c = "\n\n".join(f"{n}:\n" + "\n".join(f"  {v:.1%}  {T212_INFO.get(k) or k}" for k, v in sorted(sh.items(), key=lambda x: -x[1])[:25])
                          + (f"\n  … e mais {len(sh) - 25}" if len(sh) > 25 else "") for n, sh in pies)
     if falta:
-        txt_c += "\n\nNão encontrados na Trading 212 (ficam de fora): " + ", ".join(falta[:15])
+        txt_f = ("ATENÇÃO, ficam de fora (o peso deles divide-se pelos outros):\n  " + "\n  ".join(falta[:15])
+                 + (f"\n  … e mais {len(falta) - 15}" if len(falta) > 15 else ""))
+        txt_c = txt_f + "\n\n" + txt_c
     print(txt_c)
     if not confirmar:                              # V308: a app já pediu a confirmação no telemóvel
         ok = True
@@ -7529,7 +7742,7 @@ def _t212_enviar(pies, falta, confirmar=True):
         w.withdraw()
         w.attributes("-topmost", True)
         ok = messagebox.askyesno("Enviar PIES para a Trading212", "Criar estas pies na Trading212 (conta real)?\n\n"
-                                 + txt_c[:2500] + "\n\nSó cria as pies: não compra nada.", parent=w)
+                                 + txt_c[:3500] + "\n\nConfirma os nomes. Só cria as pies: não compra nada.", parent=w)
         w.destroy()
       except Exception:
         ok = False
@@ -7545,9 +7758,9 @@ def _t212_enviar(pies, falta, confirmar=True):
         print(f"Pie criada na Trading 212: {nome_p} ({len(sh)} títulos)" +
               (f" · id {res.get('settings', {}).get('id')}" if isinstance(res, dict) else ""))
     if falta:
-        print("Atenção: ficaram de fora (não encontrados na Trading 212): " + ", ".join(falta))
+        print("Atenção: ficaram de fora: " + "; ".join(falta))
     print("Abre a app da Trading 212 para pôr dinheiro nas pies e comprar.")
-    return [n for n, _ in pies]
+    return [n for n, _ in pies] + ([f"DE FORA: {'; '.join(falta[:6])}"] if falta else [])
 
 
 def pie_servidor(tipo, linhas, etfs):
@@ -7569,8 +7782,8 @@ def pie_servidor(tipo, linhas, etfs):
                 grupos[tp].append((str(tk).upper(), txt(d.get("nome")) or str(tk), float(w)))
     pies, falta = _t212_pies(grupos, lin_f, modo)
     if not pies:
-        print("Nenhum título encontrado na Trading 212: nada foi enviado.")
-        return None
+        print("Nenhum título confirmado na Trading 212: nada foi enviado. " + "; ".join(falta[:6]))
+        raise SystemExit("nada enviado: " + "; ".join(falta[:6]))
     return _t212_enviar(pies, falta, confirmar=False)
 
 
@@ -7606,7 +7819,7 @@ def folha_apagados(wb):
         ws.column_dimensions[get_column_letter(j)].width = w
     bd_ = Border(*(Side(style="thin", color="BFBFBF"),) * 4)   # V337: tabela formatada (1000 linhas)
     am_ = PatternFill("solid", fgColor="FFF2CC")
-    for i in range(AC_L0 + 1, AC_L0 + 1001):
+    for i in range(AC_L0 + 1, AC_L0 + 1 + max(1000, len(apag_mao()) + 200)):
         for j in range(1, 6):
             ws.cell(i, j).border = bd_
         ws.cell(i, 1).fill = am_
@@ -7634,11 +7847,12 @@ def folha_apagados(wb):
 
 
 APAG_CAB = ("Marcar (x)", "Ticker Yahoo", "Empresa / ETF", "Tipo", "Apagado em")
+APAG_MAX = 20000          # V454: linhas da folha Apagados (eram 1000)
 
 
 def _apag_ler(ex):
     """V334: linhas da folha Apagados -> [(marca, ticker, nome, tipo, data)] (também na disposição antiga, sem coluna A)."""
-    r = ex.ops([{"op": "ler", "folha": FOLHA_APAG, "rng": f"A{AC_L0}:E{AC_L0 + MAX_LINHAS}"}])[0]
+    r = ex.ops([{"op": "ler", "folha": FOLHA_APAG, "rng": f"A{AC_L0}:E{AC_L0 + APAG_MAX}"}])[0]
     if not r:
         return None
     cab = [txt(x) for x in r[0]]
@@ -7651,8 +7865,8 @@ def _apag_ler(ex):
 
 def _apag_escrever(ex, linhas):
     vals = [[("x" if m else None), t, n, tp, d] for m, t, n, tp, d in linhas]
-    vals += [[None] * 5 for _ in range(MAX_LINHAS - len(vals))]
-    ex.ops([{"op": "escrever", "folha": FOLHA_APAG, "rng": f"A{AC_L0 + 1}:E{AC_L0 + MAX_LINHAS}", "valores": vals}],
+    vals = vals[:APAG_MAX] + [[None] * 5 for _ in range(APAG_MAX - len(vals))]
+    ex.ops([{"op": "escrever", "folha": FOLHA_APAG, "rng": f"A{AC_L0 + 1}:E{AC_L0 + APAG_MAX}", "valores": vals}],
            guardar=True)
 
 
@@ -7789,14 +8003,10 @@ def marcar_sem_interesse(idx):
     if [chaves.get(h) for h in cab] != [k for k, *_ in COLS]:
         raise SystemExit("A folha é de outra versão do script: carrega primeiro em ▶ ATUALIZAR.")
     ik = {k: i for i, (k, *_) in enumerate(COLS)}
-    col_a, marc, ponto, n_etf = [], [], 0, 0
+    col_a, marc, ponto, n_etf, n_nov = [], [], 0, 0, 0
     ligadas = set()
-    if idx == 1:                                    # V448: as ações dos ETFs não se marcam
-        try:
-            r2 = ex.ops([{"op": "ler", "folha": 2, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0]
-            ligadas = _acoes_ligadas_etfs(linhas_por_cabecalho(r[0], 1), linhas_por_cabecalho(r2, 2))
-        except Exception as e:
-            print("   aviso: ações dos ETFs:", e)
+    if idx == 1:                                    # V448: as ações dos ETFs não se marcam (V457: nunca)
+        ligadas = _ligadas_seguras(ex, idx, linhas_por_cabecalho(r[0], 1))
     for lin in r[0][1:]:
         lin = list(lin) + [None] * (len(COLS) - len(lin))
         tk = txt(lin[ik["ticker"]])
@@ -7807,6 +8017,8 @@ def marcar_sem_interesse(idx):
         d = {"ticker": tk, "bolsa": lin[ik["bolsa"]]} if "bolsa" in ik else {"ticker": tk}
         vs = [x for x in (_num_ou(lin[ik[k]]) for k in ("mom6", "val1", "val5", "val10")) if x is not None]
         med = sum(vs) / len(vs) if vs else None
+        if tk.upper() in ligadas and txt(a0).lower() == "x":
+            a0 = None                               # V457: nenhum x em ações dos ETFs
         if e_ponto(d):
             ponto += 1
             col_a.append([a0])
@@ -7815,7 +8027,10 @@ def marcar_sem_interesse(idx):
         elif tk.upper() in ligadas:                 # V448: está num ETF: fica (conta para as notas dos ETFs)
             if med is not None and med < lim - 1e-12:
                 n_etf += 1
-            col_a.append([a0])
+            col_a.append([None if txt(a0).lower() == "x" else a0])
+        elif med is not None and med < lim - 1e-12 and _num_ou(lin[ik["val5"]]) is None:
+            n_nov += 1                              # V455: menos de 5 anos de bolsa: não se marca (e sai o x de antes)
+            col_a.append([None])
         elif med is not None and med < lim - 1e-12:
             col_a.append(["x"])
             nm_ = txt(lin[ik["nome"]])
@@ -7825,10 +8040,12 @@ def marcar_sem_interesse(idx):
             col_a.append([a0])
     ops = [{"op": "mostrar_tudo", "folha": idx},
            {"op": "escrever", "folha": idx, "rng": f"A{L0 + 1}:A{L0 + len(col_a)}", "valores": col_a}]
+    _botoes_novos(ex)
     ex.ops(ops, guardar=True)
     print(f"{len(marc)} título(s) com a média (6 meses, 1, 5 e 10 anos) abaixo de {lim:.1%} marcados com x na coluna A"
           + (f" ({ponto} «.» não marcados)" if ponto else "")
           + (f" ({n_etf} ações dos ETFs abaixo do limite não marcadas: contam para as notas dos ETFs)" if n_etf else "")
+          + (f" ({n_nov} com menos de 5 anos de bolsa não marcados)" if n_nov else "")
           + ". Estão à vista todas as linhas.")
     for m_ in marc[:40]:
         print("   ·", m_)
@@ -7836,20 +8053,69 @@ def marcar_sem_interesse(idx):
         print("Revê os x e carrega em ✖ APAGAR MARCADOS (ou ↕ ORDENAR para voltar a esconder sem apagar).")
 
 
-def apagar_outras_moedas(idx):
-    """V450: ✖ APAGAR OUTRAS MOEDAS (não € nem $) (folhas Ações / ETFs): apaga (para a folha Apagados) os títulos cuja
-    moeda da cotação não é o euro nem o dólar americano. Não apaga os que tens, os «.» nem as ações dos ETFs."""
+def _ligadas_seguras(ex, idx, linhas):
+    """V457: as ações dos ETFs, para nunca serem marcadas. Se não se souber quais são, não se marca nada."""
+    if idx != 1:
+        return set()
+    if not _ler_json(FICH_COMP, {}):
+        raise SystemExit("Não consegui ler as composições dos ETFs: não marquei nada, para não marcar ações dos ETFs. "
+                         "Carrega em ▶ ATUALIZAR ETFs e tenta outra vez.")
+    ultima = get_column_letter(len(COLS))
+    r2 = ex.ops([{"op": "ler", "folha": 2, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0]
+    return _acoes_ligadas_etfs(linhas, linhas_por_cabecalho(r2, 2))
+
+
+def _marcar_por(idx, escolher, o_que):
+    """V457: x na coluna A dos títulos de escolher(linhas) -> conjunto de tickers. Não apaga nada. Nunca marca as ações
+    dos ETFs (e tira-lhes um x antigo), os que tens, os «.» nem os que não têm valorização a 5 anos."""
     ex = Excel(FICHEIRO)
     ultima = get_column_letter(len(COLS))
-    linhas = linhas_por_cabecalho(ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0], idx)
-    sel = {txt(d.get("ticker")).upper() for d in linhas
-           if txt(d.get("ticker")) and txt(d.get("moeda")) and txt(d.get("moeda")).upper() not in ("EUR", "USD")
-           and not e_ponto(d)}
-    if not sel:
-        print("Não há títulos noutras moedas (que não euros nem dólares) nesta folha.")
-        return
-    print(f"{len(sel)} título(s) em moedas que não são euros nem dólares nesta folha.")
-    apagar_marcados(idx, sel=sel, porque="moeda que não é euro nem dólar")
+    tab = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0]
+    linhas = linhas_por_cabecalho(tab, idx)
+    por_tk = {txt(d.get("ticker")).upper(): d for d in linhas if txt(d.get("ticker"))}
+    ligadas = _ligadas_seguras(ex, idx, linhas)
+    alvo = escolher(list(por_tk.values()))
+    it = COL["ticker"] - 1
+    col_a, n, n_etf, n_nov, n_tem = [], 0, 0, 0, 0
+    for lin in tab[1:]:
+        tk = txt(lin[it]).upper() if len(lin) > it else ""
+        d, a0 = por_tk.get(tk), (lin[0] if lin else None)
+        if d is not None and tk in ligadas:
+            n_etf += tk in alvo
+            a0 = None if txt(a0).lower() == "x" else a0
+        elif d is not None and tk in alvo:
+            if e_detido(d.get("det")) or e_ponto(d):
+                n_tem += 1
+            elif _num_ou(d.get("val5")) is None:
+                n_nov += 1
+            else:
+                a0, n = "x", n + 1
+        col_a.append([a0])
+    _botoes_novos(ex)
+    ex.ops([{"op": "mostrar_tudo", "folha": idx},
+            {"op": "escrever", "folha": idx, "rng": f"A{L0 + 1}:A{L0 + len(col_a)}", "valores": col_a}], guardar=True)
+    print(f"{n} título(s) {o_que} marcados com x na coluna A (não se apagou nada)."
+          + (f" Não marcados: {n_etf} ações dos ETFs, {n_nov} com menos de 5 anos de bolsa, {n_tem} que tens ou «.»."
+             if n_etf or n_nov or n_tem else ""))
+    if n:
+        print("Revê os x e carrega em ✖ APAGAR MARCADOS.")
+
+
+def marcar_outras_moedas(idx):
+    """V455 (V450 apagava): ☑ MARCAR (x) OUTRAS MOEDAS: os títulos cuja moeda não é o euro nem o dólar."""
+    _marcar_por(idx, lambda ls: {txt(d.get("ticker")).upper() for d in ls
+                                 if txt(d.get("moeda")).upper() not in ("", "EUR", "USD")},
+                "em moedas que não são euros nem dólares")
+
+
+def marcar_fora_t212(idx):
+    """V457: ☑ MARCAR (x) AS QUE NÃO ESTÃO NA TRADING 212 (folhas Ações / ETFs), pela lista atual da Trading 212."""
+    def fora(ls):
+        nd = _t212_nao_disp([{**d, "tipo": "ETF" if idx == 2 else "Ação"} for d in ls])
+        if nd is None:
+            raise SystemExit("Não consegui ler a lista da Trading 212: não marquei nada.")
+        return nd
+    _marcar_por(idx, fora, "que não estão na Trading 212")
 
 
 def apagar_marcados(idx, sel=None, porque=None):
@@ -8023,6 +8289,243 @@ def apagados_foto(linhas, etfs):
         print("   aviso: lista dos títulos apagados:", e)
 
 
+YF_PARALELO = 3                                     # V456: títulos pedidos ao Yahoo ao mesmo tempo (no início)
+YF_PAR_MAX = 20                                     # V462: sobe até aqui, 1 de cada vez, enquanto o Yahoo não recusar
+YF_PAR_PASSO = 10                                   # V462: títulos seguidos sem recusas para subir mais 1
+
+
+class _Ritmo:
+    """V462: quantos títulos se pedem ao mesmo tempo. Começa em YF_PARALELO, sobe 1 a cada YF_PAR_PASSO títulos sem
+    recusas (até YF_PAR_MAX) e, quando o Yahoo recusa, passa a metade e já não volta ao nível em que recusou."""
+    def __init__(self, inicio, maximo):
+        self.c = threading.Condition()
+        self.n, self.max, self.uso, self.bons, self.pico = min(inicio, maximo), maximo, 0, 0, min(inicio, maximo)
+
+    def entrar(self):
+        with self.c:
+            while self.uso >= self.n:
+                self.c.wait(1)
+            self.uso += 1
+
+    def sair(self):
+        with self.c:
+            self.uso -= 1
+            self.bons += 1
+            if self.bons >= YF_PAR_PASSO and self.n < self.max:
+                self.n, self.bons = self.n + 1, 0
+                self.pico = max(self.pico, self.n)
+            self.c.notify_all()
+
+    def recusado(self):
+        with self.c:
+            self.max = max(2, self.n - 1)
+            self.n, self.bons = max(2, self.n // 2), 0
+            return self.n
+
+
+_RITMO = {"r": None}
+YF_DESC = 8 if "--servidor" in sys.argv else 20     # V463: cotações descarregadas ao mesmo tempo (era 1 por núcleo do PC)
+
+
+def _novo_ritmo():
+    """V463: a fase seguinte continua no ritmo a que a anterior ficou."""
+    a = _RITMO["r"]
+    _RITMO["r"] = _Ritmo(a.n if a else YF_PARALELO, a.max if a else YF_PARALELO if "--servidor" in sys.argv else YF_PAR_MAX)
+    return _RITMO["r"]
+
+
+def _varios(f, itens, texto=None):
+    """V463: [f(x) for x in itens] com vários pedidos ao Yahoo ao mesmo tempo, pela mesma ordem. Um que falhe dá None."""
+    from concurrent.futures import ThreadPoolExecutor
+    itens = list(itens)
+    if not itens:
+        return []
+    _travao_ja()
+    ritmo, out = _novo_ritmo(), []
+
+    def um(x):
+        ritmo.entrar()
+        try:
+            return f(x)
+        except Exception:
+            return None
+        finally:
+            ritmo.sair()
+    ex_ = ThreadPoolExecutor(ritmo.max)
+    try:
+        for k, r in enumerate(ex_.map(um, itens), 1):
+            out.append(r)
+            if texto and k % 50 == 0 and k < len(itens):
+                print(f"   {texto}: {k} de {len(itens)} ({ritmo.n} de cada vez)")
+    finally:
+        ex_.shutdown(wait=False, cancel_futures=True)
+    return out
+
+
+def _moedas_yahoo(yf, tickers):
+    """V463: {ticker: moeda} (só os que o Yahoo conhece)."""
+    ts = sorted({t for t in tickers if t})
+    return {t: m for t, m in zip(ts, _varios(lambda t: yf.Ticker(t).fast_info.get("currency"), ts, "moedas")) if m}
+
+
+def _bolsa_principal(d):
+    """O ticker da bolsa principal escrito na coluna Bolsa («... principal: ... XXX»), se for outro; senão None."""
+    m_ = re.search(r"principal: .* (\S+)$", txt(d.get("bolsa")))
+    return m_.group(1).upper() if m_ and m_.group(1).upper() != txt(d.get("ticker")).upper() else None
+
+
+def _splits_yahoo(yf, tickers):
+    ts = sorted(set(tickers))
+
+    def um(t):
+        sp = yf.Ticker(t).splits
+        if getattr(sp.index, "tz", None) is not None:
+            sp.index = sp.index.tz_localize(None)
+        return sp
+    return dict(zip(ts, _varios(um, ts, "divisões de ações")))
+_TRAVAO = {"ate": 0.0, "n": 0, "ultimo": 0.0, "espaco": 0.0, "vez": 0.0, "lock": threading.Lock()}
+
+
+def _travao_yahoo():
+    """V456: quando o Yahoo recusa pedidos por serem muitos (429), todos param (1 minuto; depois 2, 4... até 10), e o
+    mesmo pedido é repetido; daí em diante os pedidos vão mais espaçados. Nada se perde nem é preciso recomeçar."""
+    from yfinance.data import YfData
+    from yfinance.exceptions import YFRateLimitError
+    orig = YfData._make_request
+    if getattr(orig, "_travao", False):
+        return
+    tentativas = 3 if "--servidor" in sys.argv else 7
+
+    def pedido(self, *a, **k):
+        T = _TRAVAO
+        for t in range(tentativas):
+            while True:                              # espera pelo fim da pausa e pela sua vez
+                with T["lock"]:
+                    ag = time.time()
+                    falta = max(T["ate"], T["vez"]) - ag
+                    if falta <= 0:
+                        T["vez"] = ag + T["espaco"]
+                        break
+                time.sleep(min(falta, 5))
+            comeco = time.time()
+            try:
+                return orig(self, *a, **k)
+            except YFRateLimitError:
+                if t == tentativas - 1:
+                    raise
+                with T["lock"]:
+                    ag = time.time()
+                    if comeco >= T["ultimo"]:         # os que já iam a caminho não contam outra vez
+                        T["n"] = T["n"] + 1 if ag - T["ultimo"] < 1800 else 1
+                        pausa = min(600, 60 * 2 ** (T["n"] - 1))
+                        T["ate"], T["ultimo"] = ag + pausa, ag
+                        T["espaco"] = min(1.5, T["espaco"] + 0.3)
+                        if _RITMO["r"] is not None:   # V462
+                            _RITMO["r"].recusado()
+                        m_ = (f"o Yahoo recusou pedidos (muitos seguidos): pausa de {pausa // 60:.0f} min e continua "
+                              "sozinho, mais devagar")
+                        print(f"   {datetime.now():%H:%M} · {m_}...")
+                        registo(m_)
+    pedido._travao = True
+    YfData._make_request = pedido
+
+
+def _fonte2_varios(tickers, dias, minimo=1):
+    """V462: a 2.ª fonte para vários títulos; ao fim de 8 seguidos sem nada desiste (não os cobre). -> {ticker: (série, nome)}"""
+    out, seguidos = {}, 0
+    for t in tickers:
+        s_, nm_ = fonte2_diario(t, dias)
+        if s_ is not None and len(s_) >= minimo:
+            out[t], seguidos = (s_, nm_), 0
+        else:
+            seguidos += 1
+            if seguidos >= 8:
+                break
+    return out
+
+
+def _tem_cotacoes(h, t):
+    x = h.get(t) if isinstance(h, dict) else None
+    return x is not None and len(x) > 0 and "Close" in getattr(x, "columns", []) and bool(x["Close"].notna().any())
+
+
+def _historia_outra_vez(yf, pedir, inicio):
+    """V462: as cotações diárias dos títulos que falharam, pedidas em conjunto (até 2 vezes) e, para o que faltar, à 2.ª
+    fonte. Antes iam um a um, com esperas. -> {ticker: DataFrame}"""
+    h, pedir = {}, sorted(set(pedir))
+    for _ in range(2):
+        f_ = [t for t in pedir if not _tem_cotacoes(h, t)]
+        if not f_:
+            break
+        try:
+            n_ = _por_ticker(yf.download(f_, start=inicio, interval="1d", group_by="ticker", auto_adjust=False,
+                                         threads=YF_DESC, progress=False), f_)
+            h.update({t: x for t, x in n_.items() if _tem_cotacoes(n_, t)})
+        except Exception:
+            time.sleep(3)
+    f_ = [t for t in pedir if not _tem_cotacoes(h, t)]
+    if f_:
+        import pandas as _pd
+        for t, (s_, nm_) in _fonte2_varios(f_, 900, 21).items():     # V400/V401: 2.ª fonte (FMP, Stooq)
+            s_ = s_[s_.index >= _pd.Timestamp(inicio)]
+            h[t] = _pd.DataFrame({"Open": s_, "High": s_, "Low": s_, "Close": s_, "Adj Close": s_, "Volume": 0.0})
+            print(f"   {t}: cotações do {nm_} (o Yahoo não as deu)")
+            registo(f"atualizar: {t}: cotações do {nm_}")
+    return h
+
+
+def _travao_ja():
+    try:
+        _travao_yahoo()
+    except Exception as e:
+        print("   aviso: travão do Yahoo:", e)
+
+
+def _dados_varios(yf, pedidos, linha):
+    """V456: dados_titulo de vários títulos, alguns de cada vez (V462: ver _Ritmo), pela ordem dos pedidos. linha(k, d) escreve o
+    andamento. Um que falhe fica vazio (é pedido outra vez na verificação) e não estraga os outros."""
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        _travao_yahoo()
+    except Exception as e:
+        print("   aviso: travão do Yahoo:", e)
+
+    ritmo = _novo_ritmo()
+
+    def um(p):
+        ritmo.entrar()
+        try:
+            return um_(p)
+        finally:
+            ritmo.sair()
+
+    def um_(p):
+        try:
+            d = dados_titulo(yf, *p)
+        except Exception as e:
+            registo(f"dados de {p[2]}: {e}")
+            d = {k: None for k, *_ in COLS}
+            d.update(nome=p[0], codigo=p[1], ticker=(p[6] or {}).get(p[2]) or p[2], bolsa=p[3],
+                     tipo="ETF" if p[4] else "Ação", moeda="", notas="sem dados no Yahoo", _info_vazia=True)
+        time.sleep(0.3)
+        return d
+    out, t0 = [], time.time()
+    ex_ = ThreadPoolExecutor(ritmo.max)
+    try:
+        for k, d in enumerate(ex_.map(um, pedidos), 1):
+            out.append(d)
+            linha(k, d)
+            if k % 25 == 0 and k < len(pedidos):
+                print(f"   ... {k} de {len(pedidos)}; faltam cerca de {(time.time() - t0) / k * (len(pedidos) - k) / 60:.0f} min"
+                      f" ({ritmo.n} de cada vez)")
+    finally:
+        ex_.shutdown(wait=False, cancel_futures=True)
+    if pedidos:
+        registo(f"dados de {len(pedidos)} título(s) em {(time.time() - t0) / 60:.1f} min (até {ritmo.pico} de cada vez"
+                + (f"; o Yahoo recusou, acabou a {ritmo.n}" if ritmo.max < YF_PAR_MAX and "--servidor" not in sys.argv else "") + ")")
+    return out
+
+
 def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
     """filtro = (nomes/tickers das ações, dos ETFs) a ir buscar; None = todos."""
     import logging
@@ -8093,61 +8596,31 @@ def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
     if not tickers:                            # V252: nenhum título a descarregar (p. ex. todos em dia): nada a fazer
         print("Nenhum título para descarregar por inteiro.")
         return [], []
+    _travao_ja()                                # V462: o travão também nas descargas em conjunto
     LONGO.update(longo_prazo(yf, [a[2] for a in todos]))
-    print("A descarregar cotações diárias dos últimos 3 anos...")
+    print("A descarregar cotações diárias dos últimos 3 anos (em conjunto)...")
     inicio = ((REF or datetime.now()) - timedelta(days=max(d for _, d in PERIODOS) + 10)).strftime("%Y-%m-%d")
     hist = _cortar(_por_ticker(yf.download(tickers, start=inicio, interval="1d", group_by="ticker",
-                                           auto_adjust=False, threads=True, progress=False), tickers))
+                                           auto_adjust=False, threads=YF_DESC, progress=False), tickers))
     tx_orig = taxas_eur({moeda_prevista(todos[k][2]) for k in range(len(todos)) if alt_de[k]} | {"USD"})
-    linhas = []
-    for k, (nome, codigo, ticker_orig, bolsa) in enumerate(todos, start=1):
-        etf = k > len(lista_a)
-        d = dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, alt_dic(k - 1), tx_orig)
-        linhas.append(d)
-        print(f"{k:3}/{len(todos)} {codigo:8} preço {d.get('preco')} | alvo {d.get('alvo')}")
-        time.sleep(0.3)
+    linhas = _dados_varios(yf, [(n_, c_, t_, b_, k_ >= len(lista_a), hist, alt_dic(k_), tx_orig)
+                                for k_, (n_, c_, t_, b_) in enumerate(todos)],
+                           lambda k_, d_: print(f"{k_:3}/{len(todos)} {txt(todos[k_ - 1][1]):8} preço {d_.get('preco')} | "
+                                                f"alvo {d_.get('alvo')}"))
     # verificação: títulos com dados em falta (p. ex. o Yahoo falhou no pedido em conjunto) -> pede-os um a um, até 2 vezes
     for volta in (1, 2):
         faltam = [k for k, d in enumerate(linhas) if _incompleto(d)]
         if not faltam:
             break
-        print(f"\nVerificação ({volta}/2): {len(faltam)} título(s) com dados em falta; a pedir outra vez um a um...")
-        for k in faltam:
-            nome, codigo, ticker_orig, bolsa = todos[k]
-            pedir = [ticker_orig] + ([alt_de[k]] if alt_de[k] else [])
-            h1 = {}
-            for tent in range(2):
-                try:
-                    h1 = _por_ticker(yf.download(pedir, start=inicio, interval="1d", group_by="ticker",
-                                                 auto_adjust=False, threads=False, progress=False), pedir)
-                except Exception:
-                    h1 = {}
-                if h1:
-                    break
-                time.sleep(3)
-            if not h1:                                         # último recurso: a história do próprio título
-                try:
-                    h1 = {t: yf.Ticker(t).history(start=inicio, auto_adjust=False) for t in pedir}
-                except Exception:
-                    h1 = {}
-            for t in pedir:                                    # V400/V401: 2.ª fonte (FMP, Stooq) para o que o Yahoo não deu
-                h_t = h1.get(t) if isinstance(h1, dict) else None
-                if h_t is None or not len(h_t) or "Close" not in getattr(h_t, "columns", []) or not h_t["Close"].notna().any():
-                    s_, nm_ = fonte2_diario(t, 900)
-                    if s_ is not None and len(s_) > 20:
-                        import pandas as _pd
-                        s_ = s_[s_.index >= _pd.Timestamp(inicio)]
-                        h1 = dict(h1) if isinstance(h1, dict) else {}
-                        h1[t] = _pd.DataFrame({"Open": s_, "High": s_, "Low": s_, "Close": s_, "Adj Close": s_,
-                                               "Volume": 0.0})
-                        print(f"   {t}: cotações do {nm_} (o Yahoo não as deu)")
-                        registo(f"atualizar: {t}: cotações do {nm_}")
-            novo = dados_titulo(yf, nome, codigo, ticker_orig, bolsa, k >= len(lista_a), {**hist, **_cortar(h1)},
-                                alt_dic(k), tx_orig)
+        print(f"\nVerificação ({volta}/2): {len(faltam)} título(s) com dados em falta; a pedir outra vez...")
+        h1 = _historia_outra_vez(yf, [t for k in faltam for t in [todos[k][2], alt_de[k]] if t], inicio)   # V462
+        h2 = {**hist, **_cortar(h1)}
+        novos_ = _dados_varios(yf, [(*todos[k], k >= len(lista_a), h2, alt_dic(k), tx_orig) for k in faltam],
+                               lambda k_, d_: None)
+        for k, novo in zip(faltam, novos_):
             if (not _incompleto(novo)) or sum(v is not None for v in novo.values()) > sum(v is not None for v in linhas[k].values()):
                 linhas[k] = novo
-            print(f"   {codigo:8} {'completo' if not _incompleto(linhas[k]) else 'ainda incompleto'}")
-            time.sleep(1)
+        print(f"   ficaram completos {sum(not _incompleto(linhas[k]) for k in faltam)} de {len(faltam)}")
     pontuar_etfs(linhas)
     for d in linhas:                                           # o que faltar depois disto: dizer porquê, nas notas
         falta = []
@@ -8389,6 +8862,24 @@ def _como_linhas(v):
     return [[v]]
 
 
+def _ler_com(sh, rg):
+    """V454: valores de um intervalo; nos grandes (5000 linhas) só pede ao Excel até à última linha usada da folha e
+    completa com linhas vazias (o resultado tem o mesmo tamanho; muito mais rápido)."""
+    try:
+        nr, nc, r0 = rg.Rows.Count, rg.Columns.Count, rg.Row
+        if nr > 200:
+            ur = sh.UsedRange
+            usadas = max(1, min(nr, ur.Row + ur.Rows.Count - r0))
+            if usadas < nr:
+                c0 = rg.Column
+                v = _como_linhas(sh.Range(sh.Cells(r0, c0), sh.Cells(r0 + usadas - 1, c0 + nc - 1)).Value2)
+                if len(v) == usadas and len(v[0]) == nc:
+                    return v + [[None] * nc for _ in range(nr - usadas)]
+    except Exception:
+        pass
+    return _como_linhas(rg.Value2)
+
+
 def _ops_pywin32(livro, ops, guardar):
     import win32com.client
     wb = None
@@ -8533,7 +9024,23 @@ def _ops_pywin32(livro, ops, guardar):
             continue
         rg = wb.Worksheets(o["folha"]).Range(o["rng"])
         if o["op"] == "ler":
-            res.append(_como_linhas(rg.Value2))
+            res.append(_ler_com(wb.Worksheets(o["folha"]), rg))
+        elif o["op"] == "botao":                      # V455: botão (células juntas, texto, ligação e cor)
+            try:
+                if rg.Cells.Count > 1 and not rg.MergeCells:
+                    rg.Merge()
+                c1_ = rg.Cells(1, 1)
+                c1_.Hyperlinks.Delete()
+                wb.Worksheets(o["folha"]).Hyperlinks.Add(c1_, o["url"], "", "", o["texto"])
+                h_ = o["cor"]
+                rg.Interior.Color = int(h_[4:6] + h_[2:4] + h_[0:2], 16)
+                rg.Font.Color, rg.Font.Bold, rg.Font.Size, rg.Font.Underline = 16777215, True, o.get("tam", 10), -4142
+                rg.HorizontalAlignment, rg.VerticalAlignment, rg.WrapText = -4108, -4108, True
+                if c1_.RowHeight < 24:
+                    c1_.EntireRow.RowHeight = 24
+            except Exception as e_:
+                print("   aviso: botão:", e_)
+            res.append(None)
         elif o["op"] == "formato":                    # V321: formato dos números (datas, %, €)
             try:                                      # V323: em inglês (LCID 1033), como os ficheiros das outras
                 ole_ = rg._oleobj_                    # folhas; o Excel mostra-o à portuguesa (dd-mm-aaaa, 1 234,56)
@@ -9035,8 +9542,8 @@ def sem_esp(v):
     return None if isinstance(v, str) and not v.strip() else v
 
 
-URL_GRAFICO = "painelacoes://grafico/"   # V366: abre o Yahoo e a TradingView (era "https://finance.yahoo.com/quote/")
 URL_YAHOO = "https://finance.yahoo.com/quote/"
+URL_GRAFICO = URL_YAHOO                  # V460: os nomes abrem só o Yahoo, diretamente (V366: Yahoo + TradingView)
 TV_BOLSAS = {"DE": "XETR", "F": "FWB", "AS": "EURONEXT", "PA": "EURONEXT", "BR": "EURONEXT", "LS": "EURONEXT",
              "IR": "EURONEXT", "MI": "MIL", "L": "LSE", "IL": "LSE", "SW": "SIX", "MC": "BME", "ST": "OMXSTO",
              "CO": "OMXCOP", "HE": "OMXHEX", "OL": "OSL", "VI": "VIE", "WA": "GPW", "TO": "TSX", "V": "TSXV",
@@ -9064,17 +9571,13 @@ def url_tradingview(tk):
 
 
 def abrir_graficos(arg):
-    """V366: clique no nome de um título (painelacoes://grafico/TICKER/): abre o Yahoo e a TradingView."""
+    """V366: clique no nome de um título (painelacoes://grafico/TICKER/, livros até à V459): V460: só o Yahoo."""
     import webbrowser
     from urllib.parse import unquote
     tk = unquote(arg.split("://grafico/", 1)[1]).strip("/ ").split("/")[0]
     if not tk:
         return
     webbrowser.open_new_tab(URL_YAHOO + tk + "/")
-    u = url_tradingview(tk)
-    if u:
-        time.sleep(0.4)
-        webbrowser.open_new_tab(u)
 
 
 def link_nome(nome, r):
@@ -9161,7 +9664,7 @@ def txt(v):
 
 
 # ================================================================================================ ↕ ORDENAR
-MAX_LINHAS = 1000                       # V257: eram 400 (as linhas a mais perdiam-se)
+MAX_LINHAS = 5000                       # V454: eram 1000 (V257: 400): títulos em cada folha
 
 
 def _ord_min_de(v):
@@ -9174,6 +9677,57 @@ def _ord_min_de(v):
             json.dump({"v": x}, f)
     except Exception:
         pass
+
+
+def _plataforma(linhas, idx):
+    """V455: coluna Plataforma: TRD212 = está na Trading 212, IBKR = não está (as que tens ficam como estão)."""
+    try:
+        if not _t212_tem_chave():
+            return
+        sem_ = [d for d in linhas if not e_detido(d.get("det"))]
+        nd_ = _t212_nao_disp([{**d, "tipo": "ETF" if idx == 2 else "Ação"} for d in sem_]) if sem_ else set()
+        if nd_ is None:
+            return
+        for d in sem_:
+            d["corr"] = "IBKR" if txt(d.get("ticker")).upper() in nd_ else "TRD212"
+        print(f"   Plataforma: {len(nd_)} de {len(linhas)} não estão na Trading 212 (IBKR).")
+    except BaseException as e_:
+        if isinstance(e_, KeyboardInterrupt):
+            raise
+        print("   aviso: plataforma automática:", e_)
+
+
+TXT_OUTRAS_MOEDAS = "☑ MARCAR (x) OUTRAS MOEDAS (não € nem $)"
+TXT_FORA_T212 = "☑ MARCAR (x) NÃO ESTÃO NA TRADING 212"
+BOT_T212 = {3: "⬇ LISTA DA TRADING 212 (todas as ações em € e $ que não tens)",
+            4: "⬇ LISTA DA TRADING 212 (todos os ETFs em € e $ que não tens)"}
+
+
+def _botoes_novos(ex):
+    """V455: põe no livro aberto os botões desta versão, sem ser preciso um ▶ ATUALIZAR."""
+    try:
+        cs = ((1, "R3"), (2, "R3"), (1, "W3"), (2, "W3"), (FOLHA_PROC, "D7"), (FOLHA_PROC_ETF, "D7"))
+        r = ex.ops([{"op": "ler", "folha": f_, "rng": c_} for f_, c_ in cs])
+        if ex.modo != "pywin32":
+            return
+        ops = []
+        for (f_, c_), v_ in zip(cs, r):
+            t_ = txt(v_[0][0])
+            if c_ == "R3" and t_.startswith("✖ APAGAR OUTRAS"):
+                ops.append({"op": "botao", "folha": f_, "rng": "R3:T3", "texto": TXT_OUTRAS_MOEDAS, "cor": "7F7F7F",
+                            "tam": 9, "url": f"{PROTOCOLO}://outrasmoedas/{f_}"})
+            elif c_ == "W3" and not t_:
+                ops.append({"op": "botao", "folha": f_, "rng": "W3:Y3", "texto": TXT_FORA_T212, "cor": "7F7F7F",
+                            "tam": 9, "url": f"{PROTOCOLO}://foratrading/{f_}"})
+            elif c_ == "D7" and not t_:
+                ops.append({"op": "botao", "folha": f_, "rng": "D7:I7", "texto": BOT_T212[f_], "cor": "0070C0", "tam": 10,
+                            "url": f"{PROTOCOLO}://listat212/{'etfs' if f_ == FOLHA_PROC_ETF else 'acoes'}"})
+        if ops:
+            ex.ops(ops)
+    except BaseException as e_:
+        if isinstance(e_, KeyboardInterrupt):
+            raise
+        print("   aviso: botões novos:", e_)
 
 
 def ordenar(idx):
@@ -9211,6 +9765,8 @@ def ordenar(idx):
         rentab_calc(d)                                   # V280: Rentabilidade e «cumpre os mínimos» de novo
         d["vis"] = vis_calc(d, criterio)                 # V283: à vista pela ordenação escolhida
     guardar_crit(idx, criterio)
+    _plataforma(linhas, idx)                             # V455
+    _botoes_novos(ex)
     linhas.sort(key=chave_ordem(criterio))
     valores = com_links([[vazio_esp(d.get(k)) for k, *_ in COLS] for d in linhas], L0 + 1)
     valores += [[None] * len(COLS) for _ in range(n_ap)]       # V303: limpa as linhas dos apagados
@@ -9569,6 +10125,30 @@ def fonte2_diario(ticker, dias=15):
 
 
 # ================================================================================================ ↻ PREÇOS
+def _precos_lotes(tickers):
+    """V463: o preço de agora de muitos títulos com 1 pedido por cada 200 (antes: 2 pedidos por título). Usa o mais
+    recente de: sessão normal, pré-abertura e pós-fecho. -> como precos_agora; os que não vierem pedem-se da forma antiga."""
+    out, yq = {}, _yahoo_quotes(list(tickers))
+    for t in tickers:
+        q = yq.get(txt(t).upper()) or {}
+        n_ = lambda k: _num(q.get(k))
+        reg, ant = n_("regularMarketPrice"), n_("regularMarketPreviousClose")
+        if not reg or reg <= 0 or not n_("regularMarketTime"):
+            continue
+        ops = [(n_("regularMarketTime"), 2, reg, "sessão normal", ant)]
+        if n_("preMarketPrice") and n_("preMarketTime"):
+            ops.append((n_("preMarketTime"), 0, n_("preMarketPrice"), "pré-abertura", reg))
+        if n_("postMarketPrice") and n_("postMarketTime"):
+            ops.append((n_("postMarketTime"), 1, n_("postMarketPrice"), "pós-fecho", ant))
+        h_, _, p_, ses_, ref_ = max(ops, key=lambda x: x[:2])
+        quando = datetime.fromtimestamp(h_)            # hora deste PC (Lisboa)
+        if ses_ == "sessão normal" and (datetime.now() - quando).days >= 3:
+            out[t] = (p_, f"fecho {quando:%d/%m}", ref_)    # sem negócios há dias: o último fecho
+        else:
+            out[t] = (p_, f"{ses_} {quando:%d/%m %H:%M}", ref_)
+    return out
+
+
 def precos_agora(tickers, _repetir=False):
     """Preço mais recente de cada ticker (velas de 1 minuto com pré-abertura e pós-fecho, todos de uma vez) e o fecho do
     dia anterior. Devolve {ticker: (preço, "sessão dd/mm hh:mm", fecho de referência)}."""
@@ -9579,8 +10159,20 @@ def precos_agora(tickers, _repetir=False):
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)
     warnings.filterwarnings("ignore")
     if not _repetir:
-        print(f"A pedir ao Yahoo os preços de {len(tickers)} títulos...")
-    kw = dict(group_by="ticker", threads=True, progress=False, auto_adjust=False)
+        print(f"A pedir ao Yahoo os preços de {len(tickers)} títulos (em conjunto)...")
+        _travao_ja()
+    ja_ = {}
+    if not _repetir:                                   # V463: primeiro em lotes de 200
+        try:
+            ja_ = _precos_lotes(tickers)
+        except Exception as e:
+            print("   aviso: preços em lotes:", e)
+        tickers = [t for t in tickers if t not in ja_]
+        registo(f"preços: {len(ja_)} em lotes de 200; {len(tickers)} pedidos à parte")
+        if not tickers:
+            return ja_
+        print(f"   {len(ja_)} recebidos em lotes; a pedir os outros {len(tickers)}...")
+    kw = dict(group_by="ticker", threads=YF_DESC, progress=False, auto_adjust=False)
     minuto = yf.download(tickers, period="2d", interval="1m", prepost=True, **kw)
     diario = yf.download(tickers, period="10d", interval="1d", **kw)
 
@@ -9595,6 +10187,9 @@ def precos_agora(tickers, _repetir=False):
     for t in tickers:
         m = serie(minuto, t)
         if not len(m):
+            d = serie(diario, t) if _repetir else m    # V462: sem negócios nos últimos 2 dias: o último fecho
+            if len(d):
+                out[t] = (float(d.iloc[-1]), f"fecho {pd.Timestamp(d.index[-1]):%d/%m}", float(d.iloc[-2]) if len(d) > 1 else None)
             continue
         ts, preco = pd.Timestamp(m.index[-1]), float(m.iloc[-1])
         if ts.tzinfo is None:
@@ -9625,19 +10220,21 @@ def precos_agora(tickers, _repetir=False):
         ref = float(anteriores.iloc[-1]) if len(anteriores) else None
         out[t] = (preco, f"{sessao} {local:%d/%m}" if hora is None else f"{sessao} {hora:%d/%m %H:%M}", ref)
     faltam = [t for t in tickers if t not in out]
-    if faltam and not _repetir:                        # verificação: os que falharam no pedido em conjunto, um a um
-        print(f"Verificação: {len(faltam)} sem preço; a pedir outra vez um a um...")
-        for t in faltam:
-            time.sleep(1)
-            try:
-                out.update(precos_agora([t], _repetir=True))
-            except Exception:
-                pass
+    if faltam and not _repetir:                        # verificação: os que falharam, outra vez em conjunto (V462)
+        print(f"Verificação: {len(faltam)} sem preço de agora; a pedir outra vez...")
+        try:
+            out.update(precos_agora(faltam, _repetir=True))
+        except Exception as e:
+            print("   aviso: verificação dos preços:", e)
+        n_f = sum(1 for t in faltam if t in out)
+        if n_f:
+            print(f"   {n_f} encontrados (sem negócios nos últimos dias: fica o último fecho).")
         ainda = [t for t in faltam if t not in out]       # V400/V401: 2.ª fonte (FMP, Stooq) para o que o Yahoo não deu
         if ainda:
             n_s, quais = 0, []
+            f2_ = _fonte2_varios(ainda, 15)
             for t in ainda:
-                s_, nm_ = fonte2_diario(t)
+                s_, nm_ = f2_.get(t) or (None, None)
                 if s_ is not None and len(s_):
                     ref_ = float(s_.iloc[-2]) if len(s_) > 1 else None
                     out[t] = (float(s_.iloc[-1]), f"fecho {s_.index[-1]:%d/%m} ({nm_})", ref_)
@@ -9646,7 +10243,7 @@ def precos_agora(tickers, _repetir=False):
             print(f"   2.ª fonte: {n_s} de {len(ainda)} preço(s) em falta encontrados" + (": " + ", ".join(quais) if quais else
                   "" if (_ler_json(FICH_FMP, {}) or {}).get("apikey") else " (sem chave do FMP na pasta Auxiliar)"))
             registo(f"↻ preços: 2.ª fonte {n_s}/{len(ainda)}: " + ", ".join(quais))
-    return out
+    return {**ja_, **out}
 
 
 # Horário de negociação de cada bolsa (hora local) -> mostra-se em hora de Lisboa (com a hora de verão de cada sítio)
@@ -10828,6 +11425,20 @@ def _garantir_ramo(cfg, ramo):
 
 
 def _enviar_github(cfg, nome, conteudo, ramo="main"):
+    """V455: com nova tentativa (com milhares de títulos a página tem vários MB e a ligação às vezes cai a meio)."""
+    import urllib.error
+    for k_ in range(3):
+        try:
+            return _enviar_github_1(cfg, nome, conteudo, ramo)
+        except (OSError, urllib.error.URLError) as e:
+            cod = getattr(e, "code", None)
+            if k_ == 2 or cod in (401, 403, 404):
+                raise
+            registo(f"GitHub: {nome} ({len(conteudo) // 1000} kB): {cod or e}; tentativa {k_ + 2}")
+            time.sleep(5 + 10 * k_)
+
+
+def _enviar_github_1(cfg, nome, conteudo, ramo="main"):
     """Cria ou substitui um ficheiro no repositório (API de conteúdos), no ramo indicado."""
     import base64, urllib.request, urllib.error
     if ramo != "main":
@@ -10847,7 +11458,7 @@ def _enviar_github(cfg, nome, conteudo, ramo="main"):
     if sha:
         corpo["sha"] = sha
     req = urllib.request.Request(api, data=json.dumps(corpo).encode(), headers=cab, method="PUT")
-    with urllib.request.urlopen(req, timeout=90):
+    with urllib.request.urlopen(req, timeout=300):
         pass
 
 
@@ -11145,7 +11756,7 @@ NOME_PROC_ANT = {FOLHA_PROC: "Procurar ações", FOLHA_PROC_ETF: "Procurar ETFs"
 P_TXT, P_CRIT, P_REG, P_N = "C3", "C4", "C5", "C6"
 P_LISTA_COL, P_LISTA_L0, P_LISTA_N = "L", 4, 300    # V245: lista de tickers / nomes (um por linha) para ▶ PROCURAR
 P_LISTA = f"{P_LISTA_COL}{P_LISTA_L0}:{P_LISTA_COL}{P_LISTA_L0 + P_LISTA_N - 1}"
-MAXP = 3000           # nº máximo de resultados (V451: era 500; ~ todas as empresas > 1000 M$ dos EUA)
+MAXP = 10000          # nº máximo de resultados (V455: cabe a lista toda da Trading 212)
 CAB_P = ["x", "Empresa / ETF", "Tipo", "Código", "Ticker Yahoo", "Bolsa", "Capitalização (mil M USD)",
          "Moeda", "Já está em", "Pontuação / outras bolsas da mesma empresa ou fundo (não se copiam)"]
 NC_P = len(CAB_P)
@@ -11208,7 +11819,8 @@ ETFS_CANDIDATOS = {
     "Dividendos": ["VHYL.AS", "TDIV.AS", "ISPA.DE", "SPYW.DE", "VGWD.DE"],
     "Países": ["GRE.PA", "FLXK.DE", "LYXIB.MC", "IMIB.MI"],
 }
-CATEGORIAS_ETF = ["Todas"] + list(ETFS_CANDIDATOS)
+CAT_T212 = "Trading 212 (todos em € e $)"   # V453: a lista de ETFs da Trading 212
+CATEGORIAS_ETF = [CAT_T212, "Todas"] + list(ETFS_CANDIDATOS)
 # V245: 2.ª opção do critério: títulos recomendados que ainda não estão no painel
 REC = "Recomendadas pelos analistas (só as que ainda não estão no painel)"
 REC_ETF = "Recomendados: melhor valorização em 5 anos (só os que ainda não estão no painel)"
@@ -11217,7 +11829,9 @@ CRIT_LISTA_ETF = [CRITERIOS_ETF[0], REC_ETF] + CRITERIOS_ETF[1:]
 _EUROPA = ["gb", "de", "fr", "nl", "ch", "es", "it", "se", "dk", "no", "fi", "be", "pt", "ie", "at"]
 _ASIA = ["jp", "cn", "hk", "tw", "kr", "sg", "au", "nz", "in"]
 _EMERG = ["cn", "tw", "kr", "in", "br", "mx", "za", "sa", "ae", "tr", "pl", "gr", "cl", "id", "th", "my"]
+REG_T212 = "Trading 212 (todas em € e $)"   # V452: a lista de instrumentos da Trading 212 (não o filtro do Yahoo)
 REGIOES = {  # principais mercados primeiro
+    REG_T212: ["t212"],
     "EUA": ["us"], "Europa": _EUROPA, "EUA + Europa": ["us"] + _EUROPA, "Japão": ["jp"], "China": ["cn", "hk"],
     "Ásia-Pacífico": _ASIA, "Emergentes": _EMERG, "Mundo (principais)": ["us"] + _EUROPA + ["jp", "ca", "au", "hk"],
     # países
@@ -11336,6 +11950,9 @@ def folha_procurar(wb, pf):
         ws[f"{P_LISTA_COL}{i}"].fill = amarelo
         ws[f"{P_LISTA_COL}{i}"].border = borda
     botao(ws, "B8", "▶ PROCURAR", f"{PROTOCOLO}://procurar/{qual}", "2E75B6", "1F4E79")
+    ws.merge_cells("D7:I7")                       # V455
+    botao(ws, "D7", BOT_T212[pf], f"{PROTOCOLO}://listat212/{qual}", "0070C0", "1F4E79", 10)
+    ws.row_dimensions[7].height = 24
     ws.merge_cells("D8:F8")
     botao(ws, "D8", "★ MAIS SIGNIFICATIVOS" if etf else "★ MAIS SIGNIFICATIVAS", f"{PROTOCOLO}://top/{qual}",
           "7030A0", "4B2070")
@@ -11487,7 +12104,7 @@ def _agrupar(yf, quotes, ja, nomes):
     if simbolos:
         try:
             h = _por_ticker(yf.download(simbolos, period="5d", interval="1d", group_by="ticker", auto_adjust=False,
-                                        threads=True, progress=False), simbolos)
+                                        threads=YF_DESC, progress=False), simbolos)
             tx = taxas_eur({moeda_prevista(s) for s in simbolos} | {"USD"})
             for s in simbolos:
                 if s in h and len(h[s].dropna(subset=["Close"])):
@@ -11567,8 +12184,8 @@ def procurar_lista(ex, pf, itens):
     yf = _yf()
     ja, nomes = _ja_no_painel(ex)
     linhas, novos, falhou = [], 0, []
-    for i, it in enumerate(itens_, 1):
-        q = None
+
+    def achar(it):                                 # V463: vários de cada vez
         try:
             qs = [x for x in (yf.Search(it, max_results=10, news_count=0, lists_count=0, raise_errors=True).quotes or [])
                   if x.get("symbol") and x.get("quoteType") in ("EQUITY", "ETF")]
@@ -11583,6 +12200,9 @@ def procurar_lista(ex, pf, itens):
                          "longname": inf.get("longName") or inf.get("shortName"), "exchDisp": inf.get("exchange")}
             except Exception:
                 pass
+        return q, qs
+    for it, r_ in zip(itens_, _varios(achar, itens_, "procura")):
+        q, qs = r_ or (None, [])
         nota = None
         if q is None and qs:                       # um nome (ou ticker que não existe assim): o 1.º resultado
             q, nota = qs[0], f"1.º resultado do Yahoo para '{it}'"
@@ -11595,9 +12215,6 @@ def procurar_lista(ex, pf, itens):
         novos += not onde
         linhas.append(["x" if not onde else None, nome, "ETF" if q.get("quoteType") == "ETF" else "Ação",
                        t.split(".")[0], t, q.get("exchDisp") or q.get("exchange"), None, None, onde, nota])
-        if i % 10 == 0:
-            print(f"   {i}/{len(itens_)}")
-        time.sleep(0.1)
     estado = (f"{datetime.now():%d/%m/%Y %H:%M} · lista de {len(itens_)}: {len(linhas)} encontrado(s), {novos} ainda não "
               "estão no painel (marcados com x). Tira os x que não quiseres e carrega em ➕ ACRESCENTAR MARCADOS."
               + (f" Não encontrados: {', '.join(falhou)}." if falhou else ""))
@@ -11613,7 +12230,7 @@ def _taxas_usd(yf, moedas):
     tx = {"USD": 1.0}
     if pedir:
         try:
-            h = yf.download([f"{m}USD=X" for m in pedir], period="10d", progress=False, auto_adjust=True, threads=True)
+            h = yf.download([f"{m}USD=X" for m in pedir], period="10d", progress=False, auto_adjust=True, threads=YF_DESC)
             fecho = h["Close"] if "Close" in h else h
             for m in pedir:
                 col = f"{m}USD=X"
@@ -11655,11 +12272,9 @@ def _por_qualidade(yf, cand, n, so_potencial=False):
     pre = pre[:max(3 * n, 30)]
     print(f"   {len(pre)} pré-escolhidas; a ir buscar o preço-alvo dos analistas...")
     out = []
-    for _, cap_usd, x, g in pre:
-        try:
-            inf = yf.Ticker(x["symbol"]).info or {}
-        except Exception:
-            continue
+    infs = _varios(lambda c: yf.Ticker(c[2]["symbol"]).info, pre, "analistas")      # V463
+    for (_, cap_usd, x, g), inf in zip(pre, infs):
+        inf = inf or {}
         p, alvo = _num(inf.get("regularMarketPrice") or inf.get("currentPrice")), _num(inf.get("targetMeanPrice"))
         if not (p and alvo) or (inf.get("numberOfAnalystOpinions") or 0) < 3:
             continue
@@ -11669,7 +12284,6 @@ def _por_qualidade(yf, cand, n, so_potencial=False):
         pontuar(d, p)
         x["_nota"] = f"pontuação {d.get('pont')} · analistas {pot:+.0%}"
         out.append(((pot if so_potencial else (d.get("pont") or 0) * 10 + pot), cap_usd, x))
-        time.sleep(0.15)
     out.sort(key=lambda c: -c[0])
     return out
 
@@ -11690,11 +12304,9 @@ def _recomendadas(yf, cand, n, ja, nomes):
     pre = pre[:max(3 * n, 30)]
     print(f"   {len(pre)} recomendadas fora do painel; a ir buscar o preço-alvo dos analistas...")
     out = []
-    for rt, cap_usd, x in pre:
-        try:
-            inf = yf.Ticker(x["symbol"]).info or {}
-        except Exception:
-            continue
+    infs = _varios(lambda c: yf.Ticker(c[2]["symbol"]).info, pre, "analistas")      # V463
+    for (rt, cap_usd, x), inf in zip(pre, infs):
+        inf = inf or {}
         p, alvo = _num(inf.get("regularMarketPrice") or inf.get("currentPrice")), _num(inf.get("targetMeanPrice"))
         nop = inf.get("numberOfAnalystOpinions") or 0
         if not (p and alvo) or nop < 5 or alvo <= p:
@@ -11702,9 +12314,172 @@ def _recomendadas(yf, cand, n, ja, nomes):
         pot = alvo / p - 1
         x["_nota"] = (f"analistas {rt:.1f} (1 = compra forte) · potencial {pot:+.0%} · {nop} opiniões").replace(".", ",")
         out.append(((2.0 - rt) * 10 + pot, cap_usd, x))
-        time.sleep(0.15)
     out.sort(key=lambda c: -c[0])
     return out
+
+
+def _t212_universo(tipo="STOCK"):
+    """V452: as ações em euros e dólares que a Trading 212 tem, como «quotes» do Yahoo (symbol, longName, currency,
+    exchange). Ticker Yahoo: nos EUA o código (BRK.B -> BRK-B); na Europa o código + a bolsa, que se aprende com as
+    ações do painel já ligadas à Trading 212 (ex.: SAPd_EQ <-> SAP.DE: «d» = .DE)."""
+    import collections
+    insts = _t212_instrumentos()
+    if not insts:
+        raise SystemExit("Não consegui ler a lista da Trading 212 (vê a chave em Auxiliar/_Painel_acoes_trading212.json).")
+    por_curto = {}
+    for c in insts:
+        por_curto.setdefault(txt(c.get("shortName")).upper(), []).append(c)
+    por_tk = {txt(c.get("ticker")): c for c in insts}
+    conta = collections.defaultdict(collections.Counter)
+    try:
+        for idx in (1, 2):
+            for d in (ler_folha_atual(idx) or ([], ""))[0]:   # V461: devolve (linhas, texto)
+                yh = txt(d.get("ticker")).upper()
+                if "." not in yh:
+                    continue
+                t2 = _t212_ticker(d, insts, por_curto)
+                c = por_tk.get(t2 or "")
+                if not c or not t2.endswith("_EQ") or t2.endswith("_US_EQ"):
+                    continue
+                base, nucleo = txt(c.get("shortName")), t2[:-3]
+                if nucleo.startswith(base) and len(nucleo) > len(base):
+                    conta[nucleo[len(base):]]["." + yh.split(".")[-1]] += 1
+    except Exception as e:
+        print("   aviso: bolsas da Trading 212:", e)
+    sufixo = {k: v.most_common(1)[0][0] for k, v in conta.items() if not k.startswith("_")}
+    sufixo.update(T212_BOLSA)                      # V455: as bolsas conhecidas não dependem do painel
+    print(f"   bolsas reconhecidas: " + ", ".join(f"{k}={v}" for k, v in sorted(sufixo.items())))
+    out, sem = [], collections.Counter()
+    for c in insts:
+        if txt(c.get("type")).upper() != tipo:
+            continue
+        moe = txt(c.get("currencyCode")).upper()
+        if moe not in ("EUR", "USD"):
+            continue
+        t2, base = txt(c.get("ticker")), txt(c.get("shortName"))
+        if not t2 or not base:
+            continue
+        if t2.endswith("_US_EQ"):
+            yh = base.replace(".", "-")
+        else:
+            letra = _t212_letra(t2)
+            if not letra or letra not in sufixo:
+                sem[letra or "?"] += 1
+                continue
+            yh = base.replace(" ", "-") + sufixo[letra]
+        out.append({"symbol": yh, "longName": txt(c.get("name")) or base, "currency": moe,
+                    "exchange": "EUA" if t2.endswith("_US_EQ") else sufixo.get(letra, "")[1:],
+                    "_isin": txt(c.get("isin")).upper(),
+                    "quoteType": "EQUITY" if tipo == "STOCK" else "ETF", "marketCap": None, "_regiao": "t212"})
+    print(f"   Trading 212: {len(out)} {'ações' if tipo == 'STOCK' else 'ETFs'} em € e $" + (f" ({sum(sem.values())} de bolsas que não consegui ligar ao "
+                                                          f"Yahoo)" if sem else ""))
+    return out
+
+
+def _yahoo_quotes(simbolos):
+    """V455: {ticker: dados} do Yahoo em lotes de 200 (preço, capitalização, negócio): confirma que o ticker existe."""
+    from yfinance.data import YfData
+    out, d_ = {}, YfData()
+    lotes = [simbolos[i:i + 200] for i in range(0, len(simbolos), 200)]
+    _travao_ja()
+    for k, lote in enumerate(lotes, 1):
+        if k == 2 and not out:                         # V463: o 1.º lote não deu nada: este caminho não está a funcionar
+            break
+        for tent in range(3):
+            try:
+                r = d_.get_raw_json("https://query1.finance.yahoo.com/v7/finance/quote",
+                                    params={"symbols": ",".join(lote), "formatted": "false"}, timeout=30)
+                for q in ((r or {}).get("quoteResponse") or {}).get("result") or []:
+                    out[txt(q.get("symbol")).upper()] = q
+                break
+            except Exception as e:
+                if tent == 2:
+                    print(f"   aviso: Yahoo, lote {k}: {e}")
+                time.sleep(2 + 4 * tent)
+        if k % 10 == 0:
+            print(f"   {k} de {len(lotes)} lotes...")
+        time.sleep(0.3)
+    return out
+
+
+def lista_t212(pf):
+    """V455: ⬇ LISTA DA TRADING 212 (folhas Proc): todas as ações / ETFs em € e $ que a Trading 212 tem e que não estão no
+    painel nem em Apagados, uma linha por empresa (ISIN), das maiores para as mais pequenas, marcadas com x."""
+    ex = Excel(FICHEIRO)
+    _procurar_formato_ok(ex, pf)
+    _botoes_novos(ex)
+    etf = pf == FOLHA_PROC_ETF
+    univ = _t212_universo("ETF" if etf else "STOCK")
+    insts = _t212_instrumentos()
+    por_curto, isin_de = {}, {}
+    for c in insts:
+        por_curto.setdefault(txt(c.get("shortName")).upper(), []).append(c)
+        isin_de[txt(c.get("ticker"))] = txt(c.get("isin")).upper()
+    def isin(d):
+        return isin_de.get(_t212_ticker(d, insts, por_curto) or "") or None
+    ja, nomes = _ja_no_painel(ex)
+    tenho = {isin(d) for d in (ler_folha_atual(2 if etf else 1) or ([], ""))[0]} - {None}
+    tenho |= {isin({"nome": n, "ticker": t, "tipo": tp}) for n, _c, t, _b, tp in ler_acrescentados(ex)} - {None}
+    ap_ = apag_mao()
+    ap_t = {t.upper() for t in ap_}
+    ap_n = {nome_norm(v[0]) for v in ap_.values() if v and v[0]} - {"", None}
+    ap_i = {isin({"nome": v[0], "ticker": t, "tipo": "ETF" if etf else "Ação"}) for t, v in ap_.items() if v and v[0]} - {None}
+    grupos = {}
+    for q in univ:
+        grupos.setdefault(q["_isin"] or q["symbol"], []).append(q)
+    n_ja = n_ap = 0
+    fica = {}
+    for k, qs in grupos.items():
+        nn_ = {nome_norm(q["longName"]) for q in qs} - {"", None}
+        ts_ = {q["symbol"].upper() for q in qs}
+        if k in tenho or ts_ & set(ja) or nn_ & set(nomes):
+            n_ja += 1
+        elif k in ap_i or ts_ & ap_t or nn_ & ap_n:
+            n_ap += 1
+        else:
+            fica[k] = qs
+    simb = sorted({q["symbol"] for qs in fica.values() for q in qs})
+    print(f"   {len(grupos)} {'ETFs' if etf else 'empresas'}; {n_ja} já no painel, {n_ap} em Apagados. A confirmar "
+          f"{len(simb)} tickers no Yahoo...")
+    yq = _yahoo_quotes(simb)
+    ha_yahoo = len(yq) >= 0.3 * max(1, len(simb))    # se o Yahoo não respondeu, a lista sai na mesma (sem ordem)
+    if not ha_yahoo:
+        print("   aviso: o Yahoo quase não respondeu: lista sem confirmação dos tickers nem ordem por tamanho.")
+    tx = _taxas_usd(_yf(), {q.get("currency") for q in yq.values()} | {"EUR", "USD"}) if ha_yahoo else {}
+    usd = modo_atual() == "eua"                      # V461 (era «usd», que não existe)
+    linhas, n_sem, n_dif = [], 0, 0
+    for k, qs in fica.items():
+        op = []
+        for q in qs:
+            y = yq.get(q["symbol"].upper()) or {}
+            if ha_yahoo and not _num(y.get("regularMarketPrice")):
+                continue
+            f_cap, f_pr = tx.get(y.get("currency") or q["currency"], (None, None))
+            cap = _num(y.get("marketCap") or y.get("netAssets"))
+            neg = (_num(y.get("averageDailyVolume3Month")) or 0) * (_num(y.get("regularMarketPrice")) or 0) * (f_pr or 0)
+            bate = not ha_yahoo or _nomes_batem(q["longName"], [y.get("longName"), y.get("shortName")]) > 0   # V456
+            op.append(((bate, (q["currency"] == "USD") == usd), neg, cap * f_cap if cap and f_cap else None, q, bate,
+                       txt(y.get("longName") or y.get("shortName"))))
+        if not op:
+            n_sem += 1
+            continue
+        op.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        q = op[0][3]
+        cap = max((x[2] for x in op if x[2] and x[4] == op[0][4]), default=None)
+        n_dif += not op[0][4]
+        linhas.append((cap, ["x" if op[0][4] else None, q["longName"], "ETF" if etf else "Ação", q["symbol"].split(".")[0], q["symbol"],
+                             q["exchange"], round(cap / 1e9, 2) if cap else None, q["currency"], None,
+                             (", ".join(x[3]["symbol"] for x in op[1:]) or None) if op[0][4]
+                             else (f"CONFIRMAR: no Yahoo é «{op[0][5]}»" if op[0][5] else "CONFIRMAR: o Yahoo não dá o nome")]))
+    linhas.sort(key=lambda x: (x[0] is None, -(x[0] or 0), x[1][1]))
+    msg = (f"{datetime.now():%d/%m/%Y %H:%M} · Trading 212, € e $: {len(linhas)} {'ETFs' if etf else 'ações'} que não tens, "
+           f"das maiores para as mais pequenas, marcadas com x ({n_ja} já no painel, {n_ap} em Apagados"
+           + (f", {n_sem} sem cotação no Yahoo" if n_sem else "")
+           + (f"; {n_dif} sem x porque o nome no Yahoo é diferente ou falta" if n_dif else "") + "). Tira os x que não quiseres e carrega em "
+           "➕ ACRESCENTAR MARCADOS (muitas de uma vez demora horas).")
+    _escrever_resultados(ex, pf, [l for _, l in linhas], msg)
+    registo(f"lista da Trading 212 ({'ETFs' if etf else 'ações'}): {len(linhas)}; já {n_ja}; apagados {n_ap}; sem Yahoo {n_sem}")
+    time.sleep(2)
 
 
 def mais_significativas():
@@ -11738,14 +12513,19 @@ def mais_significativas():
     elif crit == CRITERIOS[4]:
         filtros, campo = [yf.EquityQuery("gt", ["intradaymarketcap", 1e9])], "fiftytwowkpercentchange"
     elif hv:                                          # valorização: as maiores da região, depois a reta de cada uma
-        filtros = [yf.EquityQuery("gt", ["intradaymarketcap", 1e9])]
+        filtros = [yf.EquityQuery("gt", ["intradaymarketcap", 0])]   # V454: também as pequenas (eram só > 1000 M)
     elif crit == CRITERIOS[5]:
         filtros = [yf.EquityQuery("gt", ["intradaymarketcap", 5e8]),
                    yf.EquityQuery("btwn", ["peratio.lasttwelvemonths", 0, 15]),
                    yf.EquityQuery("gt", ["epsgrowth.lasttwelvemonths", 10])]
     print(f"A pedir ao Yahoo: {crit} · {reg} · {n}...")
     quotes = []
-    for regiao in REGIOES[reg]:
+    if reg == REG_T212:                               # V452: a lista da Trading 212 (só critérios de valorização)
+        if not hv:
+            raise SystemExit(f"Com «{REG_T212}» só dá para os critérios de valorização (Maior valorização em ...): "
+                             "a lista da Trading 212 não tem a capitalização nem os analistas.")
+        quotes = _t212_universo()
+    for regiao in ([] if reg == REG_T212 else REGIOES[reg]):
         q = yf.EquityQuery("and", [yf.EquityQuery("eq", ["region", regiao])] + filtros)
         pedidos = min(MAXP, 500 if (qualidade or rec) else max(500, n) if hv else n * 2 if volume else n)   # V451: valorização: até n
         offset = 0
@@ -11810,8 +12590,15 @@ def mais_significativas():
     if rec:
         cand = _recomendadas(yf, cand, n, ja, nomes)
     linhas, novas, grupos = [], 0, {}
+    ap_ = apag_mao()                                     # V452: os da folha Apagados não aparecem
+    ap_t = {t.upper() for t in ap_}
+    ap_n = {nome_norm(v[0]) for v in ap_.values() if v and v[0]} - {"", None}
+    n_ap = 0
     for chave, cap_usd, x in cand:                       # a mesma empresa em várias bolsas: fica a primeira (a maior)
         k = nome_norm(x.get("longName") or x.get("shortName") or x["symbol"]) or x["symbol"]
+        if x["symbol"].upper() in ap_t or k in ap_n:
+            n_ap += 1
+            continue
         if k in grupos:
             grupos[k][-1].append(x["symbol"])
             continue
@@ -11828,7 +12615,8 @@ def mais_significativas():
                        t.split(".")[0], t, x.get("fullExchangeName") or x.get("exchange"),
                        round(cap_usd / 1e9, 1) if cap_usd else None, x.get("currency"), onde, ", ".join(outras) or None])
     _escrever_resultados(ex, FOLHA_PROC, linhas, f"{datetime.now():%d/%m/%Y %H:%M} · {crit} · {reg}: {len(linhas)} títulos, "
-                                     f"{novas} ainda não estão no painel (marcados com x). "
+                                     f"{novas} ainda não estão no painel (marcados com x)"
+                                     + (f"; {n_ap} da folha Apagados ficaram de fora" if n_ap else "") + ". "
                                      "Tira os x que não quiseres e carrega em ➕ ACRESCENTAR MARCADOS.")
     time.sleep(2)
 
@@ -11846,21 +12634,26 @@ def etfs_significativos():
         n = 30
     if cat not in CATEGORIAS_ETF:
         raise SystemExit(f"Categoria desconhecida: '{cat}'. Escolhe uma da lista em {P_REG}.")
-    cands = list(dict.fromkeys(t for c, ts in ETFS_CANDIDATOS.items() if cat in ("Todas", c) for t in ts))
     yf = _yf()
-    print(f"A pedir ao Yahoo os dados de {len(cands)} ETFs ({cat})...")
     dados = []
-    for t in cands:
-        try:
-            inf = yf.Ticker(t).info or {}
-        except Exception:
-            inf = {}
+    if cat == CAT_T212:                              # V453: os ETFs da Trading 212 (só critérios de valorização)
+        if not (_horiz_val(crit) or crit == REC_ETF):
+            raise SystemExit(f"Com «{CAT_T212}» só dá para os critérios de valorização (Maior valorização em ...): "
+                             "pedir os dados de cada um dos milhares de ETFs ao Yahoo demoraria horas.")
+        for q in _t212_universo("ETF"):
+            dados.append((q["symbol"], {"longName": q["longName"], "currency": q["currency"],
+                                        "exchange": q["exchange"]}, 1.0))
+        cands = []
+    else:
+        cands = list(dict.fromkeys(t for c, ts in ETFS_CANDIDATOS.items() if cat in ("Todas", c) for t in ts))
+        print(f"A pedir ao Yahoo os dados de {len(cands)} ETFs ({cat})...")
+    for t, inf in zip(cands, _varios(lambda t: yf.Ticker(t).info, cands, "ETFs")):   # V463
+        inf = inf or {}
         p = _num(inf.get("regularMarketPrice") or inf.get("navPrice") or inf.get("previousClose"))
         if not p:
             print(f"   {t}: sem dados no Yahoo")
             continue
         dados.append((t, inf, p))
-        time.sleep(0.2)
     tx = _taxas_usd(yf, {inf.get("currency") for _, inf, _ in dados})
     tend = {}
     hv = ("em 5 anos",) + HORIZ_VAL["em 5 anos"] if crit == REC_ETF else _horiz_val(crit)
@@ -11900,8 +12693,8 @@ def etfs_significativos():
             chave = (v["pont"] * 10 + v["m6"]) if v.get("pont") else None
             inf["_nota"] = (f"pontuação {v['pont']} · subida 6 meses {v['m6']:+.0%}" if v.get("pont") else None)
         elif crit == CRITERIOS_ETF[3]:
-            chave = v.get("m13")
-            inf["_nota"] = f"subida 12 meses {v['m12']:+.0%}" if v.get("m13") is not None else None
+            chave = v.get("m12")                      # V453: era «m13» (ficava sempre vazio)
+            inf["_nota"] = f"subida 12 meses {v['m12']:+.0%}" if v.get("m12") is not None else None
         elif hv:
             vv = val.get(t)
             chave = vv[0] if vv else None
@@ -11916,9 +12709,16 @@ def etfs_significativos():
         linhas_c = [x for x in linhas_c if moeda_ok({"moeda": x[3].get("currency")}, m_e)]
     ja, nomes = _ja_no_painel(ex)
     grupos = {}
+    ap_ = apag_mao()                                     # V453: os da folha Apagados não aparecem
+    ap_t = {t_.upper() for t_ in ap_}
+    ap_n = {nome_norm(v_[0]) for v_ in ap_.values() if v_ and v_[0]} - {"", None}
+    n_ap = 0
     for chave, aum_usd, t, inf in linhas_c:                # o mesmo fundo em várias bolsas: fica o primeiro (o maior)
         nome = inf.get("longName") or inf.get("shortName") or t
         k = nome_norm(nome) or t
+        if t.upper() in ap_t or k in ap_n:
+            n_ap += 1
+            continue
         if crit == REC_ETF and (chave is None or ja.get(t.upper()) or nomes.get(k)):   # V245: só os que faltam
             continue
         if k in grupos:
@@ -11937,7 +12737,8 @@ def etfs_significativos():
                        ", ".join(outras) or None])
     _escrever_resultados(ex, pf, linhas, f"{datetime.now():%d/%m/%Y %H:%M} · {crit} · {cat}: {len(linhas)} ETFs, "
                                          f"{novos} ainda não estão no painel (marcados com x; a coluna G é o património "
-                                         "em mil M USD). Tira os x que não quiseres e carrega em ➕ ACRESCENTAR MARCADOS.")
+                                         "em mil M USD)" + (f"; {n_ap} da folha Apagados ficaram de fora" if n_ap else "")
+                                         + ". Tira os x que não quiseres e carrega em ➕ ACRESCENTAR MARCADOS.")
     time.sleep(2)
 
 
@@ -11980,7 +12781,12 @@ def acrescentar_marcados(pf):
     res = ex.ops([{"op": "ler", "folha": pf, "rng": P_TAB}])[0]
     atuais = ler_acrescentados(ex)
     ja, nomes = _ja_no_painel(ex)
-    novos = 0
+    novos, nao_cabem = 0, 0
+    etf_ = pf == FOLHA_PROC_ETF
+    col_t = get_column_letter(COL["ticker"])
+    n_folha = sum(1 for l_ in ex.ops([{"op": "ler", "folha": 2 if etf_ else 1,
+                                       "rng": f"{col_t}{L0 + 1}:{col_t}{L0 + MAX_LINHAS}"}])[0] if l_ and txt(l_[0]))
+    livres = max(0, MAX_LINHAS - max(n_folha, len(atuais)))   # V454: nunca se perde nenhum sem aviso
     res = [(list(r) + [None] * NC_P)[:NC_P] for r in res]
     for r in res:
         if not txt(r[0]) or not txt(r[4]):
@@ -11988,6 +12794,9 @@ def acrescentar_marcados(pf):
         t = txt(r[4])
         outras = [o.strip().upper() for o in txt(r[9]).split(",") if o.strip()]
         ja_esta = t.upper() in ja or any(o in ja for o in outras) or nome_norm(r[1]) in nomes
+        if not ja_esta and novos >= livres:
+            nao_cabem += 1                             # fica com o x
+            continue
         if not ja_esta:
             atuais.append((txt(r[1]) or t, txt(r[3]) or t.split(".")[0], t, txt(r[5]),
                            "ETF" if txt(r[2]).upper() == "ETF" else "Ação"))
@@ -11995,12 +12804,14 @@ def acrescentar_marcados(pf):
             nomes[nome_norm(r[1])] = "Acrescentados"
             novos += 1
         r[0], r[8] = None, ja.get(t.upper()) or next((ja[o] for o in outras if o in ja), None) or nomes.get(nome_norm(r[1]))
+    if not novos and nao_cabem:
+        raise SystemExit(f"A folha está cheia ({MAX_LINHAS} títulos): apaga alguns antes de acrescentar mais.")
     if not novos:
         raise SystemExit(f"Nenhum título novo marcado com x na folha {NOME_PROC[pf]} (os marcados já estavam no painel).")
     linhas = [list(a) for a in atuais][:MAX_LINHAS]
     linhas += [[None] * 5] * (MAX_LINHAS - len(linhas))
     msg = (f"{datetime.now():%d/%m/%Y %H:%M} · {novos} título(s) acrescentado(s) à folha Acrescentados e às folhas "
-           "Ações / ETFs.")
+           "Ações / ETFs." + (f" {nao_cabem} não couberam (máximo {MAX_LINHAS}) e continuam com x." if nao_cabem else ""))
     res = [[None if v in ("", None) else v for v in r] for r in res]
     guardar_copia_acr(atuais)
     folha_a = FOLHA_ACR
@@ -12030,9 +12841,11 @@ LOG = os.path.join(PASTA_AUX, BASE + ".log")
 def registo(texto):
     """Acrescenta uma linha ao ficheiro de registo (_Painel_acoes.log), que guarda as últimas 300 linhas."""
     try:
-        linhas = open(LOG, encoding="utf-8").read().splitlines()[-299:] if os.path.exists(LOG) else []
-        linhas.append(f"{datetime.now():%d/%m/%Y %H:%M:%S}  {texto}")
-        open(LOG, "w", encoding="utf-8").write("\n".join(linhas) + "\n")
+        with _TR_LOG:
+            linhas = open(LOG, encoding="utf-8").read().splitlines()[-299:] if os.path.exists(LOG) else []
+            linhas.append(f"{datetime.now():%d/%m/%Y %H:%M:%S}  {texto}")
+            with open(LOG, "w", encoding="utf-8") as f_:
+                f_.write("\n".join(linhas) + "\n")
     except Exception:
         pass
 
@@ -12332,13 +13145,17 @@ def main():
     elif "://apagrec" in arg:                # V334: folha Apagados: ↩ RECUPERAR … MARCADOS
         recuperar_apagados("e" if arg.rstrip("/").endswith("e") else "a")
     elif "://outrasmoedas" in arg:           # V450: ✖ APAGAR OUTRAS MOEDAS (folhas Ações / ETFs)
-        apagar_outras_moedas(2 if arg.rstrip("/").endswith("2") else 1)
+        marcar_outras_moedas(2 if arg.rstrip("/").endswith("2") else 1)
+    elif "://foratrading" in arg:            # V457: ☑ MARCAR (x) NÃO ESTÃO NA TRADING 212 (folhas Ações / ETFs)
+        marcar_fora_t212(2 if arg.rstrip("/").endswith("2") else 1)
     elif "://apagar" in arg:                 # V302: ✖ APAGAR MARCADOS (folhas Ações / ETFs)
         apagar_marcados(2 if arg.rstrip("/").endswith("2") else 1)
     elif "ordenar" in arg:                   # ↕ ORDENAR (painelacoes://ordenar/1 ou /2)
         ordenar(2 if re.search(r"ordenar/+2", arg) else 1)
     elif "procurar" in arg:                  # folhas Procurar: ▶ PROCURAR (/acoes ou /etfs)
         procurar_nome(FOLHA_PROC_ETF if "etf" in arg else FOLHA_PROC)
+    elif "://listat212" in arg:              # V455: folhas Procurar: ⬇ LISTA DA TRADING 212
+        lista_t212(FOLHA_PROC_ETF if "etf" in arg else FOLHA_PROC)
     elif "://top" in arg:                    # folhas Procurar: ★ MAIS SIGNIFICATIVAS / SIGNIFICATIVOS
         if "etf" in arg:
             etfs_significativos()
@@ -12462,7 +13279,8 @@ def _ext_devidos(ls, dias, nome):
     devidos, outros, feitos_hoje = [], [], 0
     for d in ls:
         de, dr = _ler_dia(d.get("dt_ext")), _ler_dia(d.get("dt_res"))
-        if de is None or (hoje - de).days >= dias or (dr is not None and de < dr <= hoje):
+        sem_dados = not isinstance(d.get("preco"), (int, float)) or d.get("max0") in (None, "")   # V454: sem dados: sempre
+        if de is None or sem_dados or (hoje - de).days >= dias or (dr is not None and de < dr <= hoje):
             devidos.append(d)
         else:
             feitos_hoje += de == hoje
@@ -12996,12 +13814,7 @@ def calcular_evolucao():
         if m_ and m_.group(1).upper() != t:
             princ[t] = m_.group(1).upper()
     yf = _yf()
-    moedas_p = {}
-    for t, pt in princ.items():
-        try:
-            moedas_p[pt] = yf.Ticker(pt).fast_info.get("currency") or ""
-        except Exception:
-            moedas_p[pt] = ""
+    moedas_p = _moedas_yahoo(yf, princ.values())       # V463
     princ = {t: pt for t, pt in princ.items() if moedas_p.get(pt)}
     hoje = date_.today()
     ini = hoje - timedelta(days=int(12 * 365.25))
@@ -13080,6 +13893,8 @@ def calcular_evolucao():
         if r_ <= 0:
             return None
         tp_ = "e" if tipos[t] == "ETF" else "a"
+        if m_ and not isinstance(m_[ims_["val5"]], (int, float)):    # V457/V458: sem 5 anos
+            return None
         for k_, campo, _, _ in PAR_LINHAS:
             mn_ = PAR[tp_].get(k_)
             cp_ = PAR_CAMPO_E.get(k_, campo) if tp_ == "e" else campo       # V282
@@ -13426,7 +14241,7 @@ def _sm_baixar():
     import pandas as pd
     yf = _yf()
     tks = list(SM_IND) + ["^VIX"]
-    d_ = yf.download(tks, start="1999-01-01", progress=False, auto_adjust=False, threads=True)
+    d_ = yf.download(tks, start="1999-01-01", progress=False, auto_adjust=False, threads=YF_DESC)
     cl = d_["Close"] if isinstance(d_.columns, pd.MultiIndex) else d_[["Close"]].rename(columns={"Close": tks[0]})
     return cl.dropna(how="all")
 
@@ -14785,6 +15600,8 @@ def calcular_historico():
         if r_ <= 0:
             return False
         tp_ = "e" if tipos.get(t) == "ETF" else "a"
+        if m_ and not isinstance(m_[ims_h["val5"]], (int, float)):   # V457/V458: sem 5 anos
+            return False
         for k_, campo, _, _ in PAR_LINHAS:
             mn_ = PAR[tp_].get(k_)
             cp_ = PAR_CAMPO_E.get(k_, campo) if tp_ == "e" else campo
@@ -15854,10 +16671,11 @@ def _sec_preparar_eua(linhas_acoes, ini, fim):
     try:
         h = _por_ticker(yf.download(us, start=(ini - timedelta(days=4 * 366)).strftime("%Y-%m-%d"),
                                     end=(fim + timedelta(days=1)).strftime("%Y-%m-%d"), interval="1d",
-                                    group_by="ticker", auto_adjust=False, progress=False, threads=True), us)
+                                    group_by="ticker", auto_adjust=False, progress=False, threads=YF_DESC), us)
     except Exception:
         h = {}
     out = {}
+    sp_ = _splits_yahoo(yf, [c for _, c, _, _ in pares])                          # V463
     for t, c, cik, fin in pares:
         try:
             js = _sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json",
@@ -15870,12 +16688,7 @@ def _sec_preparar_eua(linhas_acoes, ini, fim):
             if getattr(p.index, "tz", None) is not None:
                 p.index = p.index.tz_localize(None)
             p.index = p.index.normalize()
-            try:
-                sp = yf.Ticker(c).splits
-                if getattr(sp.index, "tz", None) is not None:
-                    sp.index = sp.index.tz_localize(None)
-            except Exception:
-                sp = None
+            sp = sp_.get(c)
             try:
                 ttm = _sec_ttm_eps(js)
             except Exception:
@@ -16207,7 +17020,7 @@ def esef_preparar(linhas_acoes, ini, fim):
     try:
         h = _por_ticker(yf.download(pedir, start=(ini - timedelta(days=4 * 366)).strftime("%Y-%m-%d"),
                                     end=(fim + timedelta(days=1)).strftime("%Y-%m-%d"), interval="1d",
-                                    group_by="ticker", auto_adjust=False, progress=False, threads=True), pedir)
+                                    group_by="ticker", auto_adjust=False, progress=False, threads=YF_DESC), pedir)
     except Exception:
         h = {}
     fx_cache = {}
@@ -16237,6 +17050,7 @@ def esef_preparar(linhas_acoes, ini, fim):
                 fx_cache[k] = None
         return fx_cache[k]
     out, sem = {}, []
+    sp_ = _splits_yahoo(yf, [hist[t] for _, t, _ in pares if hist.get(t)])        # V463
     for d, t, lei in pares:
         try:
             an, moeda_r = _esef_anuais(lei, ents[lei])
@@ -16267,7 +17081,7 @@ def esef_preparar(linhas_acoes, ini, fim):
                 continue
             p = p * fat * (f_ if isinstance(f_, float) else f_.reindex(p.index.union(f_.index)).ffill().bfill().reindex(p.index))
             try:
-                sp = yf.Ticker(th).splits
+                sp = sp_[th] if sp_.get(th) is not None else yf.Ticker(th).splits
                 if getattr(sp.index, "tz", None) is not None:
                     sp.index = sp.index.tz_localize(None)
             except Exception:
@@ -16360,7 +17174,7 @@ def comparar_alvo_justo():
     print(f"Analistas vs valor justo: cotações de {len(pedir)} ações (bolsa principal) ...")
     try:
         h = _por_ticker(yf.download(pedir, start=ini.strftime("%Y-%m-%d"), end=(hoje + timedelta(days=1)).strftime("%Y-%m-%d"),
-                                    interval="1d", group_by="ticker", auto_adjust=False, progress=False, threads=True), pedir)
+                                    interval="1d", group_by="ticker", auto_adjust=False, progress=False, threads=YF_DESC), pedir)
     except Exception as e:
         print(f"   sem cotações: {e}")
         sys.exit(1)
@@ -16389,14 +17203,8 @@ def comparar_alvo_justo():
     except Exception as e:
         print(f"   SEC/ESEF: {e}")
     print(f"   valor justo: {len(sec)} ações com relatórios · a ler o histórico dos analistas ...")
-    analistas = {}
-    for i, t in enumerate(P):
-        try:
-            analistas[t] = _aj_historico(yf.Ticker(hist[t]))
-        except Exception:
-            analistas[t] = (None, None)
-        if (i + 1) % 25 == 0:
-            print(f"   {i + 1}/{len(P)} ...")
+    lp_ = list(P)
+    analistas = {t: r or (None, None) for t, r in zip(lp_, _varios(lambda t: _aj_historico(yf.Ticker(hist[t])), lp_, "analistas"))}   # V463
     casos = []
     for dia in datas:
         dia1 = dia + pd.DateOffset(years=1)
@@ -16985,17 +17793,13 @@ def calcular_comp_rent():
     hist = {}                                          # ticker da tabela -> ticker das cotações (bolsa principal)
     moedas = {}
     yf = _yf()
-    for d in [x[2] for x in esc] + ([d_ref] if d_ref else []):
+    ls_ = [x[2] for x in esc] + ([d_ref] if d_ref else [])
+    mo_p = _moedas_yahoo(yf, [_bolsa_principal(d) for d in ls_])                  # V463
+    for d in ls_:
         t = txt(d.get("ticker")).upper()
-        m_ = re.search(r"principal: .* (\S+)$", txt(d.get("bolsa")))
-        th = t
-        if m_ and m_.group(1).upper() != t:
-            try:
-                mo = yf.Ticker(m_.group(1).upper()).fast_info.get("currency")
-                if mo:
-                    th, moedas[m_.group(1).upper()] = m_.group(1).upper(), mo
-            except Exception:
-                pass
+        th, tp_ = t, _bolsa_principal(d)
+        if tp_ and mo_p.get(tp_):
+            th, moedas[tp_] = tp_, mo_p[tp_]
         hist[t] = th
         moedas.setdefault(t, txt(d.get("moeda")) or "EUR")
     hoje = date_.fromisoformat(p["fim"]) if p.get("fim") else date_.today()   # V394: a data de fim faz de «hoje»
@@ -17385,6 +18189,9 @@ def rentab_calc(d):
     if num(PAR_CAMPO_E.get("m1", "val1") if t == "e" else "val1") is None:   # V361: sem valorização a 1 ano: reprovado
         ok = False
         falhas.append("Sem valorização a 1 ano")
+    elif num("val5") is None:                    # V457 (V458: também ETFs): sem valorização a 5 anos: reprovadas (não se compram)
+        ok = False
+        falhas.append("Sem valorização a 5 anos")
     for i_, (k, campo, _, _) in enumerate(PAR_LINHAS):
         if t == "e":
             campo = PAR_CAMPO_E.get(k, campo)
@@ -17539,7 +18346,7 @@ def folha_parametros(wb):
     c.fill, c.alignment = amarelo_, Alignment(horizontal="center")
     ws.cell(21, 5, "Com x, a Rentabilidade (que ordena) é multiplicada pelo fator de tendência. Vazio = só a "
                    "rentabilidade.").font = Font(size=9, color="595959")
-    ws["B23"] = ("Vazio = sem mínimo (ou máximo). Um critério sem dados (p. ex. 10 anos num título com 6) não conta. Os títulos que "
+    ws["B23"] = ("Vazio = sem mínimo (ou máximo). Um critério sem dados (p. ex. 10 anos num título com 6) não conta, exceto: sem valorização a 1 ano ou a 5 anos, não cumpre. Os títulos que "
                  "não cumprem nunca se compram (nem nas simulações); nas folhas Ações / ETFs o que fica à vista depende da "
                  "ordenação (coluna «À vista»): os que tens ficam sempre à vista; os começados por «.» só em «Todos (ordenados "
                  "pela Rentabilidade)». A RENTABILIDADE é a média dos rendimentos mensais, cada mês com metade do peso do mês "
@@ -17974,18 +18781,13 @@ def g_calcular(acoes, todos_nm, p, etf_, pre=None, gravar=True):
     yf = _yf()
     hist, moedas = {}, {}
     d_ref = todos_nm.get((p.get("ref") or "").strip().lower())
+    mo_p = {} if pre else _moedas_yahoo(yf, [_bolsa_principal(d) for d in acoes + ([d_ref] if d_ref is not None else [])])   # V463
     for d in ([] if pre else acoes + ([d_ref] if d_ref is not None else [])):   # cotações da bolsa principal
         t = txt(d.get("ticker")).upper()
         moedas[t] = txt(d.get("moeda")) or "EUR"
-        m_ = re.search(r"principal: .* (\S+)$", txt(d.get("bolsa")))
-        hist[t] = t
-        if m_ and m_.group(1).upper() != t:
-            try:
-                mo = yf.Ticker(m_.group(1).upper()).fast_info.get("currency")
-                if mo:
-                    hist[t], moedas[m_.group(1).upper()] = m_.group(1).upper(), mo
-            except Exception:
-                pass
+        hist[t], tp_ = t, _bolsa_principal(d)
+        if tp_ and mo_p.get(tp_):
+            hist[t], moedas[tp_] = tp_, mo_p[tp_]
     hoje = date_.today()
     dref = None                                        # V173: data de cálculo (análise no passado)
     v_ = p.get("data")
@@ -18900,7 +19702,7 @@ def _cot_cache(tickers, ini, fim, modo):
                 h = _yf_ajustado(yf, tks, **kw)
             else:
                 h = _por_ticker(yf.download(tks, group_by="ticker", auto_adjust=(modo == "fx"), progress=False,
-                                            threads=True, **kw), tks)
+                                            threads=YF_DESC, **kw), tks)
         except Exception as e_:
             print("   aviso: cotações:", e_)
             return {}
@@ -21236,6 +22038,10 @@ def simular():
                     if ok_ and met_sim and not _SIM_TESTE.get("sem_s1") and not (isinstance(v1_, (int, float)) and v1_ == v1_):   # (nem a 6 meses) não compra
                         ok_ = False
                         mot_ = "s1"
+                    v5_ = m_[ims_["val5"]] if len(m_) > ims_["val5"] else None   # V457/V458: como no painel: sem 5 anos
+                    if ok_ and met_sim and not (isinstance(v5_, (int, float)) and v5_ == v5_):
+                        ok_ = False
+                        mot_ = "s5"
                     for k_, campo, _, _ in PAR_LINHAS:
                         mn_ = PAR[tp_].get(k_)
                         cp_ = PAR_CAMPO_E.get(k_, campo) if tp_ == "e" else campo   # V282
@@ -21819,7 +22625,7 @@ def acao_do_botao(arg):
     for chave, padrao, txt_ in (
             ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("ganhos", "://ganhos", "Recalcular notas dos ganhos"), ("moedas", "://moedas", "Moedas"), 
             ("ordenar", "ordenar", "Ordenar"),
-            ("procurar", "procurar", "Procurar"), ("top", "://top", "Mais significativas"),
+            ("procurar", "procurar", "Procurar"), ("top", "://listat212", "Lista da Trading 212"), ("top", "://top", "Mais significativas"),
             ("base", "://base", "Lista base"), ("acrescentar", "acrescentar", "Acrescentar marcados"),
             ("precos", "precos", "Atualizar preços"), ("modo", "://modo", "Mudar de bolsa e atualizar tudo"),
             ("tudo", "atualizar/forcar", "Atualizar tudo (forçar)"), ("acoes", "atualizar/acoes", "Atualizar ações"), ("acoes", "atualizar//acoes", "Atualizar ações"),
