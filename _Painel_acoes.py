@@ -12,6 +12,7 @@
 # O script atualiza o _Painel_acoes.xlsx (mesmo nome que o .py) na mesma pasta e abre-o. Se estiver aberto no Excel, fecha-o primeiro sozinho.
 import json
 import shutil
+from copy import copy as copy_
 import os
 import re
 import subprocess
@@ -811,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V463", "27/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V464", "27/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2966,6 +2967,8 @@ def centrar_vertical(wb):
     """V207: todas as células com dados e resultados centradas na vertical (os textos de ajuda longos ficam como
     estão, em cima)."""
     from openpyxl.cell.cell import MergedCell
+    from openpyxl.styles.cell_style import StyleArray
+    novo = {}                                        # V464: alinhamento -> o mesmo, centrado (feito 1 vez cada)
     for ws in wb.worksheets:                         # só as células que já existem (não cria novas) e visíveis
         esc_ = {k for k, d in ws.column_dimensions.items() if d.hidden}
         for c in list(ws._cells.values()):
@@ -2974,14 +2977,36 @@ def centrar_vertical(wb):
                 v = c.value
                 if isinstance(v, str) and len(v) > 100 and not v.startswith("="):
                     continue
+                if c._style is None:
+                    c._style = StyleArray()
+                i_ = c._style.alignmentId
+                if i_ in novo:
+                    if novo[i_] != i_:
+                        c._style.alignmentId = novo[i_]
+                    continue
                 a = c.alignment
                 if a.vertical == "center":
+                    novo[i_] = i_
                     continue
                 c.alignment = Alignment(horizontal=a.horizontal, vertical="center", wrap_text=a.wrap_text,
                                         shrink_to_fit=a.shrink_to_fit, indent=a.indent, text_rotation=a.text_rotation)
+                novo[i_] = c._style.alignmentId
+                novo[novo[i_]] = novo[i_]
 
 
 def _fmt_cel_base(c, k, fmt):
+    """V464: o formato de cada coluna faz-se na 1.ª linha e copia-se para as outras."""
+    if c.has_style:
+        return _fmt_cel_base_(c, k, fmt)
+    g = c.parent.parent.__dict__.setdefault("_fmt_feitos", {})
+    if (k, fmt) in g:
+        c._style = copy_(g[(k, fmt)])
+    else:
+        _fmt_cel_base_(c, k, fmt)
+        g[(k, fmt)] = copy_(c._style)
+
+
+def _fmt_cel_base_(c, k, fmt):
     """Formato de uma célula da tabela das folhas Ações / ETFs."""
     if k == "nome":
         c.font = Font(color="000000")
@@ -3819,6 +3844,7 @@ def guardar_e_abrir(wb):
     filtros = ler_filtros()                         # os teus filtros (todas as folhas), para repor no livro novo
     tmp = os.path.join(PASTA_AUX, BASE + "_novo.tmp")      # .tmp: o OneDrive não sincroniza (V222: na Auxiliar)
     wb.save(tmp)                                    # primeiro numa cópia (o painel aberto não é tocado)
+    _crono("gravar")
     manter = _folhas_a_manter() if os.name == "nt" else []
     import tempfile
     antigo = os.path.join(tempfile.gettempdir(), BASE + "_antigo.xlsx")   # fora do OneDrive; .xlsx para o Excel o abrir
@@ -3848,15 +3874,18 @@ def guardar_e_abrir(wb):
             pass
         input("Carrega em Enter para sair...")
         sys.exit(1)
+    _crono("fechar o livro antigo")
     if os.name == "nt":
         if manter:
             _repor_folhas_antigas(antigo, manter)
+            _crono("folhas mantidas")
             try:
                 os.remove(antigo)
             except Exception:
                 pass
         os.startfile(FICHEIRO)
-        repor_filtros(filtros)          # a janela da posição fica preparada mas só abre com ▣ VER POSIÇÃO
+        repor_filtros(filtros)
+        _crono("abrir e filtros")       # a janela da posição fica preparada mas só abre com ▣ VER POSIÇÃO
 
 
 def migrar_auxiliar():
@@ -4844,16 +4873,24 @@ def nome_bolsa(t):
     return "EUA" if nos_eua(t) else SUF_EUR.get(sufixo(t), sufixo(t))
 
 
+_MODO_LIDO = [None, 0.0]
+
+
 def modo_atual():
+    if _MODO_LIDO[0] and time.time() - _MODO_LIDO[1] < 3:    # V464: lia o ficheiro (no Google Drive) uma vez por linha
+        return _MODO_LIDO[0]
     try:
         with open(FICH_MODO, encoding="utf-8") as f:
             m = json.load(f).get("modo")
-        return m if m in MODOS else "eur"
+        m = m if m in MODOS else "eur"
     except Exception:
-        return "eur"
+        m = "eur"
+    _MODO_LIDO[0], _MODO_LIDO[1] = m, time.time()
+    return m
 
 
 def guardar_modo(m):
+    _MODO_LIDO[0] = None
     try:
         with open(FICH_MODO, "w", encoding="utf-8") as f:
             json.dump({"modo": m, "data": f"{datetime.now():%d/%m/%Y %H:%M}"}, f)
@@ -8289,7 +8326,7 @@ def apagados_foto(linhas, etfs):
         print("   aviso: lista dos títulos apagados:", e)
 
 
-YF_PARALELO = 3                                     # V456: títulos pedidos ao Yahoo ao mesmo tempo (no início)
+YF_PARALELO = 6                                     # V456: títulos pedidos ao Yahoo ao mesmo tempo (no início)
 YF_PAR_MAX = 20                                     # V462: sobe até aqui, 1 de cada vez, enquanto o Yahoo não recusar
 YF_PAR_PASSO = 10                                   # V462: títulos seguidos sem recusas para subir mais 1
 
@@ -10342,7 +10379,7 @@ def _g_pre_disco(etf_, acoes, todos_nm, p, dias_max=None):
     senão None (descarrega-se tudo)."""
     try:
         import pickle
-        with open(FICH_G_COT[etf_], "rb") as f_:
+        with open(_mais_recente(FICH_G_COT[etf_], FICH_G_COT_ANT[etf_]) or FICH_G_COT[etf_], "rb") as f_:
             c = pickle.load(f_)
     except Exception:
         return None
@@ -10431,7 +10468,9 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True):
     except Exception as e:
         print("   aviso: exportação da Trading 212:", e)
     tickers = sorted({txt(d["ticker"]) for _, ls in folhas.values() for d in ls})
+    _crono("ler o livro")
     precos = {} if reclassificar else precos_agora(tickers)
+    _crono("preços")
     ops, n_ok = [], 0
     if ganhos:                                  # V248: notas dos ganhos com os dados e os parâmetros das folhas
         todos_nm = {}
@@ -11440,7 +11479,7 @@ def _enviar_github(cfg, nome, conteudo, ramo="main"):
 
 def _enviar_github_1(cfg, nome, conteudo, ramo="main"):
     """Cria ou substitui um ficheiro no repositório (API de conteúdos), no ramo indicado."""
-    import base64, urllib.request, urllib.error
+    import base64, hashlib, urllib.request, urllib.error
     if ramo != "main":
         _garantir_ramo(cfg, ramo)
     api = f"https://api.github.com/repos/{cfg.get('user', GH_USER)}/{cfg.get('repo', GH_REPO)}/contents/{nome}"
@@ -11453,8 +11492,11 @@ def _enviar_github_1(cfg, nome, conteudo, ramo="main"):
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
+    dados_ = conteudo.encode("utf-8")
+    if sha and sha == hashlib.sha1(b"blob %d\0" % len(dados_) + dados_).hexdigest():
+        return                                         # V464: já lá está igual (p. ex. o script): não se envia outra vez
     corpo = {"message": f"{nome} {datetime.now():%d/%m/%Y %H:%M}", "branch": ramo,
-             "content": base64.b64encode(conteudo.encode("utf-8")).decode()}
+             "content": base64.b64encode(dados_).decode()}
     if sha:
         corpo["sha"] = sha
     req = urllib.request.Request(api, data=json.dumps(corpo).encode(), headers=cab, method="PUT")
@@ -11548,26 +11590,47 @@ def publicar_github(html, versao="", dados=None):
         return
     try:
         pag = pagina_cifrada(html, cfg["senha"])
-        _enviar_github(cfg, "index.html", pag, GH_RAMO_PAGINA)       # gh-pages (o das atualizações automáticas)
-        _enviar_github(cfg, "versao.txt", versao, GH_RAMO_PAGINA)
-        _enviar_github(cfg, "index.html", pag)                       # também no main (se o Pages publicar o main)
-        _enviar_github(cfg, "versao.txt", versao)
-        _enviar_github(cfg, "ocultos.enc", _cifrar(json.dumps(sorted(OCULTOS)), cfg["senha"]))
+        dd_ = defs_ = None
         if dados:                                # os dados do PC passam a ser a base das atualizações de preços no
             try:                                 # GitHub (senão elas usavam a última completa do servidor)
                 dd = {"a": dados[0], "e": dados[1], "quando": f"{datetime.now():%d/%m/%Y %H:%M}",
                       "pc": time.time()}            # V344: dados do PC (o servidor não os substitui pelos dele)
-                _enviar_github(cfg, "dados.enc", _cifrar(json.dumps(
+                dd_ = _cifrar(json.dumps(
                     dd, ensure_ascii=False, default=lambda o: _json_num(o) if isinstance(o, (int, float)) or
-                    type(o).__module__ == "numpy" else str(o)), cfg["senha"]), GH_RAMO_PAGINA)
+                    type(o).__module__ == "numpy" else str(o)), cfg["senha"])
             except Exception as e:
                 print("   aviso: dados para as atualizações automáticas não enviados:", e)
+        ocul_ = _cifrar(json.dumps(sorted(OCULTOS)), cfg["senha"])
         with open(os.path.abspath(__file__), encoding="utf-8") as f:   # script sempre (o GitHub corre esta versão)
-            _enviar_github(cfg, "_Painel_acoes.py", f.read())
+            eu_ = f.read()
         if SYNC:
             defs = dict(SYNC, token_botao=cfg.get("token_botao"), enviado=f"{datetime.now():%d/%m/%Y %H:%M}",
                         compra=_compra_sync())       # escolhas da folha Compra (o separador Compra da app usa-as)
-            _enviar_github(cfg, "config.enc", _cifrar(json.dumps(defs, ensure_ascii=False, default=_json_num), cfg["senha"]))
+            defs_ = _cifrar(json.dumps(defs, ensure_ascii=False, default=_json_num), cfg["senha"])
+
+        def ramo_pagina():                           # gh-pages (o das atualizações automáticas)
+            _enviar_github(cfg, "index.html", pag, GH_RAMO_PAGINA)
+            _enviar_github(cfg, "versao.txt", versao, GH_RAMO_PAGINA)
+            if dd_:
+                try:
+                    _enviar_github(cfg, "dados.enc", dd_, GH_RAMO_PAGINA)
+                except Exception as e:
+                    print("   aviso: dados para as atualizações automáticas não enviados:", e)
+
+        def ramo_main():                             # também no main (se o Pages publicar o main)
+            _enviar_github(cfg, "index.html", pag)
+            _enviar_github(cfg, "versao.txt", versao)
+            _enviar_github(cfg, "ocultos.enc", ocul_)
+            _enviar_github(cfg, "_Painel_acoes.py", eu_)
+            if defs_:
+                _enviar_github(cfg, "config.enc", defs_)
+        _garantir_ramo(cfg, GH_RAMO_PAGINA)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(2) as ex_:           # V464: os dois ramos ao mesmo tempo
+            fs_ = [ex_.submit(ramo_pagina), ex_.submit(ramo_main)]
+        for f_ in fs_:
+            f_.result()
+        if SYNC:
             try:                                     # cópia local (o ↻ PREÇOS atualiza nela os detidos e volta a enviá-la)
                 with open(FICH_SYNC, "w", encoding="utf-8") as f:
                     json.dump(SYNC, f, ensure_ascii=False, default=_json_num)
@@ -11737,7 +11800,9 @@ def gerar_html(linhas, etfs, texto):
         with open(FICH_HTML, "w", encoding="utf-8") as f:
             f.write(html)
         print(f"Página para o telemóvel: {os.path.basename(FICH_HTML)}")
+        _crono("página da app")
         publicar_github(html, versao, (linhas, etfs))
+        _crono("enviar para o GitHub")
     except Exception as e:
         print("   aviso: página para o telemóvel não gravada:", e)
         registo(f"telemóvel: {e}")
@@ -11994,10 +12059,13 @@ def folha_procurar(wb, pf):
     ws.row_dimensions[L_TAB].height = 30
     from openpyxl.formatting.rule import FormulaRule
     fim = L_TAB + MAXP
-    for i in range(L_TAB + 1, fim + 1):
-        ws.cell(i, 1).alignment = Alignment(horizontal="center")
-        ws.cell(i, 1).font = Font(bold=True, color="C00000")
-        ws.cell(i, 7).number_format = "#,##0.0"
+    c1, c7 = ws.cell(L_TAB + 1, 1), ws.cell(L_TAB + 1, 7)
+    c1.alignment = Alignment(horizontal="center")
+    c1.font = Font(bold=True, color="C00000")
+    c7.number_format = "#,##0.0"
+    for i in range(L_TAB + 2, fim + 1):                # V464: copia o formato (era feito 10 000 vezes)
+        ws.cell(i, 1)._style = copy_(c1._style)
+        ws.cell(i, 7)._style = copy_(c7._style)
     ws.conditional_formatting.add(f"A{L_TAB + 1}:A{fim}", FormulaRule(
         formula=[f'AND($E{L_TAB + 1}<>"",$I{L_TAB + 1}="")'], fill=PatternFill("solid", bgColor="FFF2CC"),
         border=borda))
@@ -12838,8 +12906,23 @@ def tirar_marca_internet():
 LOG = os.path.join(PASTA_AUX, BASE + ".log")
 
 
+_CRONO = {"t": time.time(), "f": []}
+
+
+def _crono(fase):
+    """V464: quanto demorou cada fase (vai para o registo no fim)."""
+    ag = time.time()
+    if ag - _CRONO["t"] >= 1:
+        _CRONO["f"].append(f"{fase} {ag - _CRONO['t']:.0f} s")
+    _CRONO["t"] = ag
+
+
 def registo(texto):
     """Acrescenta uma linha ao ficheiro de registo (_Painel_acoes.log), que guarda as últimas 300 linhas."""
+    if texto.startswith("fim") and _CRONO["f"]:
+        _crono("resto")
+        texto += " · tempos: " + ", ".join(_CRONO["f"])
+        _CRONO["f"] = []
     try:
         with _TR_LOG:
             linhas = open(LOG, encoding="utf-8").read().splitlines()[-299:] if os.path.exists(LOG) else []
@@ -13457,6 +13540,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             pontuar_etfs(etfs)
         elif so == "etfs":
             linhas, txt_a = outra
+        _crono("dados dos títulos")
         def juntar(novas, idx, esc):
             marcas = {txt(d0.get("ticker")).upper() for d0 in ant.get(idx, []) if txt(d0.get("sel"))}
             nao_c = {txt(d0.get("ticker")).upper() for d0 in ant.get(idx, []) if txt(d0.get("ncomp"))}   # V262
@@ -13508,6 +13592,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             etfs = juntar(etfs, 2, esc_e)
             if esc_e is not None or per.get(2):
                 pontuar_etfs(etfs)
+        _crono("preços dos outros")
         comp = _ler_json(FICH_COMP, {})
         if so != "acoes":                       # composições novas; ações que faltam na folha Ações -> acrescentam-se
             comp.update(COMPOSICAO)
@@ -13558,8 +13643,11 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                     t212=_ler_json(FICH_T212, {}) if e_dono() else {},                 # V308: para a app (cifrada)
                     ncomp=sorted({txt(d.get("ticker")).upper() for ls in estado.get("linhas_ant", {}).values()
                                   for d in ls if txt(d.get("ncomp"))}))
+        _crono("composições e posição")
         g_no_atualizar(linhas, etfs, estado, so, dias_ext if any(per.values()) else 0)   # V190: nota pelos ganhos (descarrega 10 anos de cotações)
+        _crono("notas dos ganhos")
         wb = construir(linhas, texto, etfs, criterios, acrescentados, estado)
+        _crono("construir o livro")
         if servidor is None:
             apagados_foto(linhas, etfs)            # V251
         OCULTOS.clear()
@@ -18696,8 +18784,28 @@ def g_vals_params(blocos):
     return pl(blocos)
 
 
-FICH_G_COT = {False: os.path.join(PASTA_AUX, BASE + "_ganhos_cotacoes_acoes.pkl"),
-              True: os.path.join(PASTA_AUX, BASE + "_ganhos_cotacoes_etfs.pkl")}   # V248: para recalcular sem descarregar
+PASTA_LOCAL = os.path.join(os.environ["LOCALAPPDATA"], "PainelAcoes") if os.name == "nt" and os.environ.get("LOCALAPPDATA") \
+    else PASTA_AUX                                  # V464: caches de cotações no disco do PC (no Google Drive são lentas)
+
+
+def _mais_recente(*fichs):
+    """V464: dos ficheiros que existem, o gravado por último (None se nenhum)."""
+    ex_ = []
+    for f in fichs:
+        try:
+            ex_.append((os.path.getmtime(f), f))
+        except OSError:
+            pass
+    return max(ex_)[1] if ex_ else None
+
+
+FICH_G_COT_ANT = {False: os.path.join(PASTA_AUX, BASE + "_ganhos_cotacoes_acoes.pkl"),
+              True: os.path.join(PASTA_AUX, BASE + "_ganhos_cotacoes_etfs.pkl")}
+FICH_G_COT = {k_: os.path.join(PASTA_LOCAL, os.path.basename(v_)) for k_, v_ in FICH_G_COT_ANT.items()}   # V464
+try:
+    os.makedirs(PASTA_LOCAL, exist_ok=True)
+except OSError:
+    pass
 G_PRE = {}                       # V206: cotações já descarregadas (para calcular a nota pelos ganhos em várias datas)
 
 
@@ -19676,7 +19784,8 @@ def _cot_cache(tickers, ini, fim, modo):
     import pickle
     import hashlib
     from datetime import timedelta
-    pasta = os.path.join(PASTA_AUX, "_cache_cotacoes")
+    antiga = os.path.join(PASTA_AUX, "_cache_cotacoes")
+    pasta = os.path.join(PASTA_LOCAL, "_cache_cotacoes")     # V464: no disco do PC; a antiga (Drive) só se lê
     os.makedirs(pasta, exist_ok=True)
     hoje = datetime.now().date()
     ini_d, fim_d = pd.Timestamp(ini).date(), min(pd.Timestamp(fim).date(), hoje)
@@ -19708,13 +19817,25 @@ def _cot_cache(tickers, ini, fim, modo):
             return {}
         return {t: serie(h.get(t)) for t in tks}
     guard, cheio, cauda = {}, [], []
-    for t in sorted(set(tickers)):
-        g = None
-        try:
-            with open(fich(t), "rb") as f:
-                g = pickle.load(f)
-        except Exception:
-            g = None
+
+    def ler_(t):                                       # V464: 16 de cada vez; o que só estiver na antiga copia-se
+        for f_ in (fich(t),) + ((os.path.join(antiga, os.path.basename(fich(t))),) if antiga != pasta else ()):
+            try:
+                with open(f_, "rb") as f:
+                    b_ = f.read()
+                g_ = pickle.loads(b_)
+                if f_ != fich(t):
+                    with open(fich(t), "wb") as f:
+                        f.write(b_)
+                return g_
+            except Exception:
+                continue
+        return None
+    tks_ = sorted(set(tickers))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(16) as ex_:
+        lidos = list(ex_.map(ler_, tks_))
+    for t, g in zip(tks_, lidos):
         if not g or g.get("s") is None or not len(g["s"]) or ini_d < g["ini"] - timedelta(days=3):
             cheio.append(t)
             continue
