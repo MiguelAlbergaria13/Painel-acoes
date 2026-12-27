@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V465", "27/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V467", "27/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -8423,14 +8423,30 @@ def _bolsa_principal(d):
 
 
 def _splits_yahoo(yf, tickers):
-    ts = sorted(set(tickers))
+    """{ticker: divisões de ações}. V467: guardadas no PC durante o dia (eram pedidas em cada simulação)."""
+    import pandas as pd
+    ts, hoje_ = sorted(set(tickers)), datetime.now().strftime("%Y-%m-%d")
+    fich = os.path.join(PASTA_LOCAL, BASE + "_divisoes.json")
+    g = _ler_json(fich, {}) or {}
 
     def um(t):
         sp = yf.Ticker(t).splits
         if getattr(sp.index, "tz", None) is not None:
             sp.index = sp.index.tz_localize(None)
-        return sp
-    return dict(zip(ts, _varios(um, ts, "divisões de ações")))
+        return {str(k): float(v) for k, v in sp.items()}
+    pedir = [t for t in ts if (g.get(t) or {}).get("dia") != hoje_]
+    for t, r in zip(pedir, _varios(um, pedir, "divisões de ações")):
+        if r is not None:
+            g[t] = {"dia": hoje_, "s": r}
+    if pedir:
+        _gravar_json(fich, g)
+    out = {}
+    for t in ts:
+        r = (g.get(t) or {}).get("s")
+        out[t] = None if r is None else pd.Series(list(r.values()), index=pd.DatetimeIndex(list(r)), dtype=float)
+    return out
+
+
 _TRAVAO = {"ate": 0.0, "n": 0, "ultimo": 0.0, "espaco": 0.0, "vez": 0.0, "lock": threading.Lock()}
 
 
@@ -16798,9 +16814,7 @@ def _sec_preparar_eua(linhas_acoes, ini, fim):
     yf = _yf()
     us = sorted({c for _, c, _, _ in pares})
     try:
-        h = _por_ticker(yf.download(us, start=(ini - timedelta(days=4 * 366)).strftime("%Y-%m-%d"),
-                                    end=(fim + timedelta(days=1)).strftime("%Y-%m-%d"), interval="1d",
-                                    group_by="ticker", auto_adjust=False, progress=False, threads=YF_DESC), us)
+        h = _hist_guardada(us, ini - timedelta(days=4 * 366), fim)      # V467: do PC; só vai buscar os dias novos
     except Exception:
         h = {}
     out = {}
@@ -16870,6 +16884,21 @@ ESEF_INSTANTE = {
 _ESEF_DIM_OK = {"concept", "entity", "period", "unit", "language", "noteId"}
 
 
+ESEF_TEMPO = 90          # V467: segundos de internet, no máximo, para os relatórios europeus em cada cálculo
+ESEF_SEM = {"US", "JP", "KR", "TW", "CN", "HK", "CA", "AU", "IN", "BR", "SG", "IL", "NG", "LR", "CW", "MX", "ZA", "TR", "TH",
+            "ID", "MY", "PH", "NZ", "PA", "PR", "AE", "SA", "CL", "AR", "CO", "PE"}   # países sem relatórios ESEF
+_ESEF_REDE = {"fim": None, "maus": 0, "lock": threading.Lock(), "gleif": 0.0}
+
+
+class _SemTempo(Exception):
+    pass
+
+
+def _esef_resta():
+    """Segundos de internet que ainda se podem gastar (sem limite fora do esef_preparar)."""
+    return 90.0 if _ESEF_REDE["fim"] is None else _ESEF_REDE["fim"] - time.time()
+
+
 def _esef_get(url, destino=None, dias=7, binario=False):
     """GET com cópia local (válida «dias» dias; sem net usa a cópia velha). Devolve o JSON (ou bytes)."""
     import urllib.request
@@ -16879,19 +16908,40 @@ def _esef_get(url, destino=None, dias=7, binario=False):
             dados = f.read()
         return dados if binario else json.loads(dados.decode("utf-8"))
     try:
+        if "api.gleif.org" in url:                     # a GLEIF aceita 60 pedidos por minuto
+            with _ESEF_REDE["lock"]:
+                vez = max(time.time(), _ESEF_REDE["gleif"] + 1.05)
+                if vez - time.time() > _esef_resta():
+                    raise _SemTempo()
+                _ESEF_REDE["gleif"] = vez
+            time.sleep(max(0.0, vez - time.time()))
+        resta = _esef_resta()
+        if resta <= 1 or _ESEF_REDE["maus"] >= 8:      # V467: acabou o tempo, ou o site não está a responder
+            raise _SemTempo()
         rq = urllib.request.Request(url, headers={"User-Agent": _sec_ua(), "Accept-Encoding": "gzip",
                                                   "Accept": "application/vnd.api+json, application/json"})
-        with urllib.request.urlopen(rq, timeout=90) as r:
-            dados = r.read()
+        with urllib.request.urlopen(rq, timeout=max(3, min(25 if _ESEF_REDE["fim"] else 90, resta))) as r:
+            partes = []
+            while True:                                # aos bocados: um site lento não passa do tempo
+                b_ = r.read(262144)
+                if not b_:
+                    break
+                partes.append(b_)
+                if _esef_resta() <= 0:
+                    raise _SemTempo()
+            dados = b"".join(partes)
             if r.headers.get("Content-Encoding") == "gzip":
                 dados = gzip.decompress(dados)
+        _ESEF_REDE["maus"] = 0
         if destino:
             os.makedirs(os.path.dirname(destino), exist_ok=True)
             with open(destino, "wb") as f:
                 f.write(dados)
         time.sleep(0.2)
         return dados if binario else json.loads(dados.decode("utf-8"))
-    except Exception:
+    except Exception as e:
+        if not isinstance(e, _SemTempo) and getattr(e, "code", None) != 404:
+            _ESEF_REDE["maus"] += 1
         if destino and os.path.exists(destino):
             with open(destino, "rb") as f:
                 dados = f.read()
@@ -16907,7 +16957,9 @@ def _esef_filings(lei):
            + urllib.parse.quote(filtro))
     destino = os.path.join(PASTA_ESEF, "filings", f"{lei}.json")
     try:
-        js = _esef_get(url, destino, dias=7)
+        js = _esef_get(url, destino, dias=30)
+    except _SemTempo:
+        raise
     except Exception:                                  # outra forma do filtro (a simples)
         js = _esef_get(f"{ESEF_URL}/api/filings?include=entity&page%5Bsize%5D=200&filter%5Bentity.identifier%5D={lei}",
                        destino, dias=7)
@@ -17042,11 +17094,21 @@ def _esef_anuais(lei, ent):
     for fim, r in sorted(por_fim.items()):
         k = f"{fim}|{r['json']}"
         if k not in guard:
+            fl_ = guard.setdefault("_falhas", {})
+            if time.time() - fl_.get(k, 0) < 7 * 86400:      # V467: falhou há menos de uma semana
+                continue
             try:
                 js = _esef_get(ESEF_URL + r["json"])
                 ex_, m_ = _esef_extrair(js, fim)
                 guard[k] = {"anos": [[f, ant, v] for (f, ant), v in ex_.items()], "moeda": m_}
-            except Exception:                          # sem net / ficheiro com erro: tenta da próxima vez
+                fl_.pop(k, None)
+            except _SemTempo:                          # fica para a próxima vez
+                _ESEF_REDE["falta"] = _ESEF_REDE.get("falta", 0) + 1
+                continue
+            except Exception as e:                     # ficheiro com erro / o site não o deu
+                if getattr(e, "code", None) or isinstance(e, (ValueError, KeyError, TypeError)):
+                    fl_[k] = time.time()
+                    mudou = True
                 continue
             mudou = True
         g = guard[k]
@@ -17098,39 +17160,76 @@ def esef_preparar(linhas_acoes, ini, fim):
     from datetime import timedelta
     if not linhas_acoes:
         return {}
+    from concurrent.futures import ThreadPoolExecutor
     mapa = _ler_json(FICH_ESEF_LEI, {})                # ticker -> LEI ou "" (procurado e não encontrado)
-    mudou, pares, ents, falhas = False, [], {}, 0
-    for d in linhas_acoes:
-        t = txt(d.get("ticker")).upper()
-        if not t or falhas >= 3:                       # sem net / repositório em baixo: não insiste
-            continue
-        lei = mapa.get(t)
-        if lei is None:                                # 1.ª vez: ISIN -> LEI (GLEIF); senão pelo nome exato
-            isin = _esef_isin(t)
-            if isin and isin[:2] in ("US", "JP", "KR", "TW", "CN", "HK", "CA", "AU", "IN", "BR"):
-                lei = ""                               # fora da Europa: não há ESEF
-            else:
-                try:
-                    lei = (_esef_lei_de_isin(isin) if isin else None) or _esef_lei_de_nome(d.get("nome")) or ""
-                except Exception:                      # sem net: tenta outra vez da próxima
-                    falhas += 1
-                    continue
-            mapa[t] = lei
-            mudou = True
-        if lei:
+    _ESEF_REDE.update(fim=time.time() + ESEF_TEMPO, maus=0, falta=0)
+    try:
+        por_t = {txt(d.get("ticker")).upper(): d for d in linhas_acoes if txt(d.get("ticker"))}
+        novos = [t for t in por_t if mapa.get(t) is None]
+        isin_t, n0 = {}, len(mapa)
+        if novos:                                      # V467: o ISIN vem da lista da Trading 212 guardada no PC
+            l_ins = (_ler_json(os.path.join(PASTA_AUX, BASE + "_t212_instrumentos.json"), {}) or {}).get("l") or []
+            pc_, isin_ = {}, {}
+            for c in l_ins:
+                pc_.setdefault(txt(c.get("shortName")).upper(), []).append(c)
+                isin_[txt(c.get("ticker"))] = txt(c.get("isin")).upper()
+            for t in novos:
+                i_ = isin_.get(_t212_ticker(por_t[t], l_ins, pc_) or "") if l_ins else None
+                if i_:
+                    isin_t[t] = i_
+                    if i_[:2] in ESEF_SEM:             # fora da Europa: não há ESEF
+                        mapa[t] = ""
+
+        def lei_(t):
+            """O LEI; "" se não houver; None se não se conseguiu saber agora."""
             try:
-                e = _esef_filings(lei)
+                isin = isin_t.get(t)
+                if not isin and _esef_resta() > 1:
+                    isin = _esef_isin(t)
+                    if isin and isin[:2] in ESEF_SEM:
+                        return ""
+                return (_esef_lei_de_isin(isin) if isin else None) or _esef_lei_de_nome(por_t[t].get("nome")) or ""
+            except Exception:                          # sem net / sem tempo: da próxima vez
+                return None
+
+        def rel_(lei):
+            try:
+                return _esef_filings(lei)
             except Exception:
-                falhas += 1
-                continue
-            if e["rel"]:
-                ents[lei] = e
-                pares.append((d, t, lei))
-    if mudou:
-        os.makedirs(PASTA_ESEF, exist_ok=True)
-        _gravar_json(FICH_ESEF_LEI, mapa)
-    if falhas >= 3:
-        print("   ESEF: o repositório filings.xbrl.org não respondeu (sem net?): sem fundamentos europeus desta vez.")
+                return None
+
+        def anuais_(lei):
+            try:
+                return _esef_anuais(lei, ents[lei])
+            except Exception:
+                return [], None
+        ents, prontos = {}, {}
+        with ThreadPoolExecutor(6) as ex_:
+            def juntar(leis):                          # a lista de relatórios e os relatórios das empresas dadas
+                leis = [x for x in dict.fromkeys(leis) if x and x not in ents]
+                for x, e in zip(leis, ex_.map(rel_, leis)):
+                    if e and e["rel"]:
+                        ents[x] = e
+                leis = [x for x in leis if x in ents]
+                prontos.update(zip(leis, ex_.map(anuais_, leis)))
+            juntar(mapa.get(t) for t in por_t)         # primeiro as que já se conhecem
+            falta_ = [t for t in novos if mapa.get(t) is None]
+            if falta_ and _esef_resta() > 1:
+                print(f"   ESEF: a identificar {len(falta_)} empresas europeias novas (no máximo {ESEF_TEMPO} s de internet) ...")
+                for t, x in zip(falta_, ex_.map(lei_, falta_)):
+                    if x is not None:
+                        mapa[t] = x
+                juntar(mapa.get(t) for t in falta_)
+        n_f = sum(1 for t in por_t if mapa.get(t) is None)
+        if n_f or _ESEF_REDE.get("falta"):
+            print(f"   ESEF: por falta de tempo ou de resposta do site ficam para a próxima {n_f} empresas por identificar"
+                  f" e {_ESEF_REDE.get('falta', 0)} relatórios; até lá usam os dados de hoje, como as que não os têm.")
+        if len(mapa) != n0:
+            os.makedirs(PASTA_ESEF, exist_ok=True)
+            _gravar_json(FICH_ESEF_LEI, mapa)
+    finally:
+        _ESEF_REDE["fim"] = None
+    pares = [(d, t, mapa[t]) for t, d in por_t.items() if mapa.get(t) in ents]
     if not pares:
         return {}
     print(f"   ESEF: relatórios anuais de {len(pares)} empresas europeias (a 1.ª vez demora) ...")
@@ -17141,9 +17240,7 @@ def esef_preparar(linhas_acoes, ini, fim):
         hist[t] = m_.group(1).upper() if m_ else t
     pedir = sorted(set(hist.values()))
     try:
-        h = _por_ticker(yf.download(pedir, start=(ini - timedelta(days=4 * 366)).strftime("%Y-%m-%d"),
-                                    end=(fim + timedelta(days=1)).strftime("%Y-%m-%d"), interval="1d",
-                                    group_by="ticker", auto_adjust=False, progress=False, threads=YF_DESC), pedir)
+        h = _hist_guardada(pedir, ini - timedelta(days=4 * 366), fim)   # V467
     except Exception:
         h = {}
     fx_cache = {}
@@ -17176,7 +17273,7 @@ def esef_preparar(linhas_acoes, ini, fim):
     sp_ = _splits_yahoo(yf, [hist[t] for _, t, _ in pares if hist.get(t)])        # V463
     for d, t, lei in pares:
         try:
-            an, moeda_r = _esef_anuais(lei, ents[lei])
+            an, moeda_r = prontos.get(lei) or ([], None)
             th = hist[t]
             df = h.get(th) if hasattr(h, "get") else None
             if (not an or df is None or "Close" not in df) and th != t:
@@ -20005,6 +20102,14 @@ def _sim_notas_painel(P, tipos, dias, sec=None, niveis=None, decisoes=None, etf_
     return out
 
 
+def _hist_guardada(tickers, ini, fim):
+    """V467: {ticker: DataFrame só com o Close sem ajuste de dividendos}, pelas cotações guardadas no PC."""
+    import pandas as pd
+    a, b = pd.Timestamp(ini), pd.Timestamp(fim)
+    return {t: s.loc[(s.index >= a) & (s.index <= b)].to_frame("Close")
+            for t, s in _cot_cache(tickers, ini, fim, "sa").items() if s is not None and len(s)}
+
+
 def _cot_cache(tickers, ini, fim, modo):
     """V330: fechos diários guardados no PC (Auxiliar/_cache_cotacoes), por título: só vai à internet buscar o que falta
     (datas antes do que está guardado ou os dias novos desde a última vez). modo: "aj" (com dividendos reinvestidos),
@@ -20072,7 +20177,7 @@ def _cot_cache(tickers, ini, fim, modo):
         ult = g["s"].index[-1].date()
         # dias novos: se o fim pedido passa do último dia guardado (mais de 4 dias, fins de semana e feriados) ou se é
         # até hoje / ontem e ainda não foi visto hoje
-        if fim_d > ult and g.get("visto") != hoje and ((fim_d - ult).days > 4 or fim_d >= hoje - timedelta(days=1)):
+        if fim_d > ult and (g.get("visto") != hoje or (g.get("ate") and fim_d > g["ate"])) and ((fim_d - ult).days > 4 or fim_d >= hoje - timedelta(days=1)):
             cauda.append(t)
     novos = baixar(cheio, ini_d, fim_d)
     if cauda:
@@ -20080,15 +20185,19 @@ def _cot_cache(tickers, ini, fim, modo):
         for t, sn in baixar(cauda, d0, fim_d).items():
             sv = guard[t]["s"]
             if sn is None or not len(sn):
-                guard[t]["visto"] = hoje
+                guard[t]["visto"], guard[t]["ate"] = hoje, fim_d
                 continue
             com = sv.index.intersection(sn.index)
             if modo == "aj" and len(com) and sv[com[-1]]:
                 sv = sv * (float(sn[com[-1]]) / float(sv[com[-1]]))   # os ajustes de dividendos mudam o passado
-            guard[t] = dict(guard[t], s=pd.concat([sv[sv.index < sn.index[0]], sn]), visto=hoje)
+            elif modo == "sa" and len(com) and sv[com[-1]]:           # V467: houve uma divisão de ações: o Yahoo muda
+                f_ = float(sn[com[-1]]) / float(sv[com[-1]])          # também o passado das cotações sem dividendos
+                if f_ > 0 and not 0.8 < f_ < 1.25:
+                    sv = sv * f_
+            guard[t] = dict(guard[t], s=pd.concat([sv[sv.index < sn.index[0]], sn]), visto=hoje, ate=fim_d)
     for t, sn in novos.items():
         if sn is not None and len(sn):
-            guard[t] = {"s": sn, "ini": ini_d, "visto": hoje, "mau": t in _AJ_MAUS}
+            guard[t] = {"s": sn, "ini": ini_d, "visto": hoje, "ate": fim_d, "mau": t in _AJ_MAUS}
     for t in set(cheio) | set(cauda):
         if t in guard:
             try:
@@ -22992,6 +23101,46 @@ def acao_do_botao(arg):
     return "tudo", "Atualizar tudo"
 
 
+FICH_ANDAMENTO = os.path.join(PASTA_AUX, BASE + "_andamento.txt")
+
+
+def _vigiar(id_, ultimo, titulo, fim):
+    """V466: nas ações com mais de 1 minuto, escreve de meio em meio minuto em que linha do script se gasta o tempo
+    (ficheiro _Painel_acoes_andamento.txt): serve para ver, com ele a correr, onde está a demora."""
+    import collections
+    eu, t0, geral, agora_, prox = os.path.basename(__file__), time.time(), collections.Counter(), collections.Counter(), 60
+    fases, ant, t_f = [], "", time.time()
+    while not fim():
+        time.sleep(0.25)
+        f, pilha = sys._current_frames().get(id_), []
+        while f is not None:
+            if os.path.basename(f.f_code.co_filename) == eu:
+                pilha.append(f"{f.f_code.co_name}:{f.f_lineno}")
+            f = f.f_back
+        k = " < ".join(pilha[:3])
+        geral[k] += 1
+        agora_[k] += 1
+        d = time.time() - t0
+        u = ultimo[0]
+        if u != ant:
+            if time.time() - t_f >= 5:
+                fases.append(f"{time.time() - t_f:6.0f} s  {ant[:120]}")
+            ant, t_f = u, time.time()
+        if d >= prox:
+            prox = d + 30
+            try:
+                n1, n2 = sum(geral.values()), sum(agora_.values())
+                with open(FICH_ANDAMENTO, "w", encoding="utf-8") as fh:
+                    fh.write(f"{titulo} · {VERSAO} · {datetime.now():%d/%m/%Y %H:%M:%S} · decorridos {d:.0f} s\n"
+                             f"última mensagem ({time.time() - t_f:.0f} s): {ant[:200]}\n\nmensagens anteriores (5 s ou mais):\n"
+                             + "\n".join(fases[-60:]) + "\n\nnos últimos 30 s:\n"
+                             + "\n".join(f"{c / n2:4.0%}  {x}" for x, c in agora_.most_common(12))
+                             + "\n\ndesde o início:\n" + "\n".join(f"{c / n1:4.0%}  {x}" for x, c in geral.most_common(20)) + "\n")
+            except Exception:
+                pass
+            agora_.clear()
+
+
 def com_janela_progresso(funcao):
     """Corre funcao() numa janela do Windows (em vez da consola): mostra as mensagens, o tempo decorrido e o tempo
     estimado (pelas últimas execuções da mesma ação) e fecha-se sozinha no fim. Se houver erro, fica aberta."""
@@ -23014,9 +23163,13 @@ def com_janela_progresso(funcao):
 
     dec2 = re.compile(r"(?<![\w.])(-?\d+\.\d{3,})(?![\w.])")    # só na janela: números com 2 casas
 
+    ultimo_ = [""]
+
     class Escritor:
         def write(self, txt_):
             if txt_:
+                if txt_.strip():
+                    ultimo_[0] = txt_.strip().split("\n")[-1]
                 fila.put(dec2.sub(lambda m: f"{float(m.group(1)):.2f}", txt_.replace("\r", "")))
 
         def flush(self):
@@ -23030,6 +23183,8 @@ def com_janela_progresso(funcao):
             pythoncom.CoInitialize()
         except Exception:
             pass
+        threading.Thread(target=_vigiar, args=(threading.get_ident(), ultimo_, titulo, lambda: estado["fim"] is not None),
+                         daemon=True).start()
         try:
             funcao()
             registo("fim: ok")
@@ -23093,6 +23248,10 @@ def com_janela_progresso(funcao):
         CANCELAR["pedido"] = True
         if CANCELAR["critico"] == 0:
             registo("cancelado pelo utilizador")
+            try:                                        # V466: as contas já feitas no simulador não se perdem
+                _sim_cache_fim()
+            except BaseException:
+                pass
             os._exit(2)
         bc.configure(state="disabled", text="A cancelar...")
         print("\nA cancelar: espero só que acabe a escrita no Excel que está a decorrer...")
