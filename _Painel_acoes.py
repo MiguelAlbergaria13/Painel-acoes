@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V472", "28/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V475", "28/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -939,7 +939,7 @@ def completar_betas(linhas, etfs):
                     return round(b, 2) if b is not None and -3 < b < 6 else None
                 except Exception:
                     return None
-            with ThreadPoolExecutor(8) as ex:
+            with ThreadPoolExecutor(YF_DESC) as ex:
                 for (d, etf, t), b in zip(falta, ex.map(um, falta, timeout=30)):
                     if b is not None:
                         d["beta"] = cache[t] = b
@@ -2111,7 +2111,7 @@ def _setores_completar(linhas):
                     return t, [txt(inf.get("sector")) or None, txt(inf.get("industry")) or None]
                 except Exception:
                     return t, None
-            ex_ = ThreadPoolExecutor(8)
+            ex_ = ThreadPoolExecutor(YF_DESC)
             try:
                 fs = [ex_.submit(um, t) for t in falta]
                 feitos, _ = wait(fs, timeout=150)
@@ -4978,15 +4978,18 @@ def fonte_analistas(yf, nome, ticker, preco, moeda):
     cp = cache.setdefault("principal2", {})             # V397: «principal2» = com o nome confirmado (revê tudo 1 vez)
     v = cp.get(ticker)
     if v and (datetime.now() - datetime.strptime(v.get("data", "01/01/2000"), "%d/%m/%Y")).days <= \
-            (DIAS_REVER_EUR if v.get("alt") else 3):      # V397: sem resultado, tenta outra vez ao fim de 3 dias
+            (DIAS_REVER_EUR if v.get("alt") else 14):     # V475: sem resultado, tenta outra vez ao fim de 14 dias (eram 3)
         return v.get("alt")
     escolha = None
     try:
         ref = preco * (taxas_eur({moeda}).get(moeda, (None, None))[1] or 0)
         quotes = yf.Search(nome, max_results=15, news_count=0, lists_count=0).quotes or []
         cand = [q["symbol"] for q in quotes if q.get("quoteType") == "EQUITY" and q.get("symbol")
-                and q["symbol"].upper() != ticker.upper()][:6]
-        for c in cand:
+                and q["symbol"].upper() != ticker.upper()
+                and (not (q.get("longname") or q.get("shortname"))      # V475: outra empresa: nem se pede a ficha
+                     or mesmo_nome(nome, q.get("longname") or q.get("shortname")))][:6]
+        cand.sort(key=lambda c: "." in c and c.split(".")[-1].upper() in _HL_SECUND)     # as bolsas principais primeiro
+        for c in cand[:4]:
             inf = yf.Ticker(c).info or {}
             p = _num(inf.get("regularMarketPrice") or inf.get("currentPrice"))
             if not (p and inf.get("targetMeanPrice") and ref):
@@ -6946,7 +6949,8 @@ def dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, eur, tx_orig):
             except Exception:
                 time.sleep(2 * (tent + 1))
         return {}
-    info = ler_info(ticker)
+    q_ = _QUOTES.get(ticker.upper()) if ticker != ticker_orig else None      # V475: da bolsa em euros só se usa a cotação
+    info = dict(q_[1]) if q_ and time.time() - q_[0] < 900 and _num(q_[1].get("regularMarketPrice")) else ler_info(ticker)
     preco, d["preco_hora"], ref_dia = preco_mais_recente(info, ultimo)
     if REF is not None and ultimo:                      # situação numa data passada: o preço é o fecho dessa data
         agora = preco
@@ -7227,7 +7231,10 @@ def incluir_novos(novos):
     except Exception:
         hist = {}
     tx_orig = taxas_eur({moeda_prevista(t) for t in eur} | {"USD"})
-    LONGO.update(longo_prazo(yf, [t for _, _, t, _, _ in novos]))
+    if REF is None:                                       # V474: fica guardada durante o dia
+        LONGO.update({t_: v_["lp"] for t_, v_ in _longo_do_dia(yf, [t for _, _, t, _, _ in novos]).items() if v_.get("lp")})
+    else:
+        LONGO.update(longo_prazo(yf, [t for _, _, t, _, _ in novos]))
     vistos_ = _dados_varios(yf, [(n, c, t, b, tipo == "ETF", hist, eur, tx_orig) for n, c, t, b, tipo in novos],
                             lambda k_, d_: print(f"   {k_:3}/{len(novos)} {txt(novos[k_ - 1][1]):8} preço {d_.get('preco')} | "
                                                  f"alvo {d_.get('alvo')}"))
@@ -7261,6 +7268,7 @@ def incluir_novos(novos):
     wb = construir(folhas[1], texto, folhas[2], criterios, acrescentados, estado)
     apagados_foto(folhas[1], folhas[2])                   # V251
     guardar_e_abrir(wb)
+    _retoma_fim()                                         # V474
     registo(f"acrescentados ao painel: {', '.join(t for _, _, t, _, _ in novos)}")
 
 
@@ -8414,8 +8422,8 @@ def apagados_foto(linhas, etfs):
         print("   aviso: lista dos títulos apagados:", e)
 
 
-YF_PARALELO = 6                                     # V456: títulos pedidos ao Yahoo ao mesmo tempo (no início)
-YF_PAR_MAX = 20                                     # V462: sobe até aqui, 1 de cada vez, enquanto o Yahoo não recusar
+YF_PARALELO = 6 if "--servidor" in sys.argv else 10   # V456: títulos pedidos ao Yahoo ao mesmo tempo (no início)
+YF_PAR_MAX = 20     # V462: sobe até aqui, 1 de cada vez (V473: 7; V475: 20 outra vez: o Yahoo conta o total de pedidos, não quantos vão juntos)
 YF_PAR_PASSO = 10                                   # V462: títulos seguidos sem recusas para subir mais 1
 
 
@@ -8443,25 +8451,71 @@ class _Ritmo:
             self.c.notify_all()
 
     def recusado(self):
+        """V475: recomeça com metade e volta a subir (a recusa vem do total de pedidos: trata dela a pausa e a _QUOTA)."""
         with self.c:
-            self.max = max(2, self.n - 1)
-            self.n, self.bons = max(2, self.n // 2), 0
-            try:                                        # V468: durante 1 dia começa-se já com cautela
-                _gravar_json(os.path.join(PASTA_LOCAL, BASE + "_ritmo.json"), {"t": time.time(), "max": max(6, self.n)})
-            except Exception:
-                pass
+            self.n, self.bons, self.recusas = max(4, self.n // 2), 0, getattr(self, "recusas", 0) + 1
             return self.n
 
 
-def _ritmo_max():
-    """V468: o máximo de pedidos ao mesmo tempo: YF_PAR_MAX ou, se o Yahoo recusou nas últimas 24 h, metade de então."""
+# V475: o Yahoo recusa ao fim de um certo TOTAL de pedidos em poucos minutos. A 27 e 28/12 recusou sempre perto do mesmo
+# número de títulos (260-280), a 20 ou a 7 de cada vez. Contam-se os pedidos dos últimos 10 minutos (sem as cotações em conjunto) e
+# cada ▶ ATUALIZAR faz a atualização extensiva só dos títulos que cabem no limite, os mais antigos primeiro; os outros vão no
+# seguinte. O limite aprende-se: desce para 75% do que havia quando o Yahoo recusa e sobe devagar quando não recusa.
+QUOTA_JANELA, QUOTA_INICIAL, QUOTA_POR_TITULO = 600, 2400, 7.0
+_QUOTA = {"lim": None, "pt": None, "min": {}, "graf": {}, "lk": threading.Lock()}
+
+
+def _quota_fich():
+    return os.path.join(PASTA_LOCAL, BASE + "_quota.json")
+
+
+def _quota():
+    q = _QUOTA
+    if q["lim"] is None:
+        g = _ler_json(_quota_fich(), {}) or {}
+        q["lim"], q["pt"] = float(g.get("lim") or QUOTA_INICIAL), float(g.get("pt") or QUOTA_POR_TITULO)
+        for k, v in (g.get("min") or {}).items():
+            q["min"][int(k)] = q["min"].get(int(k), 0) + v
+    return q
+
+
+def _quota_mais(url):
+    """Conta um pedido (por minuto); as cotações (chart) contam-se à parte, só para o registo."""
+    q = _quota()
+    m = int(time.time() // 60)
+    with q["lk"]:
+        d = q["graf"] if "/finance/chart/" in str(url) else q["min"]
+        d[m] = d.get(m, 0) + 1
+
+
+def _quota_usados(graf=False):
+    q, m = _quota(), int(time.time() // 60)
+    with q["lk"]:
+        return sum(v for k, v in q["graf" if graf else "min"].items() if m - k < QUOTA_JANELA // 60)
+
+
+def _quota_gravar():
+    q, m = _quota(), int(time.time() // 60)
     try:
-        g = _ler_json(os.path.join(PASTA_LOCAL, BASE + "_ritmo.json"), {}) or {}
-        if time.time() - g.get("t", 0) < 86400:
-            return max(6, min(YF_PAR_MAX, int(g.get("max") or YF_PAR_MAX)))
+        with q["lk"]:
+            _gravar_json(_quota_fich(), {"lim": round(q["lim"]), "pt": round(q["pt"], 2),
+                                         "min": {str(k): v for k, v in q["min"].items() if m - k < 30}})
     except Exception:
         pass
-    return YF_PAR_MAX
+
+
+def _quota_recusa():
+    q, u = _quota(), _quota_usados()
+    if u > 300:                                        # poucos pedidos e recusou: é ainda da recusa anterior
+        q["lim"] = max(700.0, min(q["lim"], 0.75 * u))
+    _quota_gravar()
+    registo(f"pedidos nos últimos 10 min quando o Yahoo recusou: {u} (+ {_quota_usados(True)} de cotações); limite agora {q['lim']:.0f}")
+
+
+def _quota_titulos():
+    """Quantos títulos cabem agora numa atualização extensiva sem o Yahoo recusar."""
+    q = _quota()
+    return max(40, int((q["lim"] - _quota_usados()) / max(3.0, q["pt"])))
 
 
 _RITMO = {"r": None}
@@ -8471,7 +8525,7 @@ YF_DESC = 8 if "--servidor" in sys.argv else 20     # V463: cotações descarreg
 def _novo_ritmo():
     """V463: a fase seguinte continua no ritmo a que a anterior ficou."""
     a = _RITMO["r"]
-    _RITMO["r"] = _Ritmo(a.n if a else YF_PARALELO, a.max if a else YF_PARALELO if "--servidor" in sys.argv else _ritmo_max())
+    _RITMO["r"] = _Ritmo(a.n if a else YF_PARALELO, a.max if a else YF_PARALELO if "--servidor" in sys.argv else YF_PAR_MAX)
     return _RITMO["r"]
 
 
@@ -8818,6 +8872,10 @@ def _travao_yahoo():
                 time.sleep(min(falta, 5))
             comeco = time.time()
             try:
+                _quota_mais(k.get("url") or (a[0] if a else ""))     # V475
+            except Exception:
+                pass
+            try:
                 return orig(self, *a, **k)
             except YFRateLimitError:
                 if t == tentativas - 1:
@@ -8825,18 +8883,58 @@ def _travao_yahoo():
                 with T["lock"]:
                     ag = time.time()
                     if comeco >= T["ultimo"]:         # os que já iam a caminho não contam outra vez
-                        T["n"] = T["n"] + 1 if ag - T["ultimo"] < 1800 else 1
-                        pausa = min(600, 60 * 2 ** (T["n"] - 1))
+                        T["n"] = T["n"] + 1 if ag - T["ate"] < 180 else 1      # V475: 3 min de cada vez (mais se insistir)
+                        pausa = min(600, 180 * T["n"])
                         T["ate"], T["ultimo"] = ag + pausa, ag
-                        T["espaco"] = min(1.5, T["espaco"] + 0.3)
+                        if T["n"] > 1:
+                            T["espaco"] = min(1.0, T["espaco"] + 0.2)
+                        try:
+                            _quota_recusa()
+                        except Exception:
+                            pass
                         if _RITMO["r"] is not None:   # V462
                             _RITMO["r"].recusado()
                         m_ = (f"o Yahoo recusou pedidos (muitos seguidos): pausa de {pausa // 60:.0f} min e continua "
-                              "sozinho, mais devagar")
+                              "sozinho")
                         print(f"   {datetime.now():%H:%M} · {m_}...")
                         registo(m_)
     pedido._travao = True
     YfData._make_request = pedido
+    try:
+        _menos_pedidos()
+    except Exception as e:
+        registo(f"menos pedidos: {type(e).__name__}: {e}")
+
+
+_QUOTES = {}            # V475: TICKER -> (hora, dados do Yahoo pedidos em lotes de 200)
+
+
+def _menos_pedidos():
+    """V475: a ficha de um título (.info) custava 3 pedidos: a ficha, a cotação e o «PEG» (que não se usa). A cotação passa a vir
+    dos lotes de 200 já pedidos e o PEG não se pede: fica 1."""
+    from yfinance.scrapers.quote import Quote
+    o_ = Quote._fetch_additional_info
+
+    def adicional(self, *a, **k):
+        q = _QUOTES.get(str(getattr(self, "_symbol", "")).upper())
+        if q and time.time() - q[0] < 900:
+            return {"quoteResponse": {"result": [dict(q[1])], "error": None}}
+        return o_(self, *a, **k)
+
+    def complementar(self, *a, **k):
+        if not getattr(self, "_already_fetched_complementary", False):
+            self._already_fetched_complementary = True
+            self._fetch_info()
+    if hasattr(Quote, "_fetch_info") and hasattr(Quote, "_fetch_complementary"):
+        Quote._fetch_additional_info, Quote._fetch_complementary = adicional, complementar
+
+
+def _quotes_lotes(tickers):
+    """V475: pede em lotes de 200 as cotações que ainda não há (ou com mais de 10 min) para _QUOTES."""
+    ts = sorted({t for t in tickers if t and time.time() - (_QUOTES.get(t.upper()) or (0,))[0] > 600})
+    if len(ts) >= 5:
+        for t, q in _yahoo_quotes(ts).items():
+            _QUOTES[t] = (time.time(), q)
 
 
 def _fonte2_varios(tickers, dias, minimo=1):
@@ -8890,6 +8988,75 @@ def _travao_ja():
         print("   aviso: travão do Yahoo:", e)
 
 
+RETOMA_HORAS = 8
+_RETOMA = {"ant": None, "f": None, "lk": threading.Lock()}
+
+
+def _retoma_fich():
+    return os.path.join(PASTA_LOCAL, BASE + "_retoma.pkl")
+
+
+def _retoma_ligada():
+    return REF is None and "--servidor" not in sys.argv and not os.environ.get("PAINEL_SERVIDOR")
+
+
+def _retoma_chave(t, alt, etf):
+    return f"{modo_atual()}|{t.upper()}|{(alt or '').upper()}|{int(bool(etf))}"
+
+
+def _retoma_ler():
+    """V474: {chave: (hora, linha)} dos títulos pedidos numa atualização que foi interrompida há menos de RETOMA_HORAS (cada
+    um é guardado mal chega). O ficheiro só existe enquanto a atualização não acaba."""
+    import pickle
+    if _RETOMA["ant"] is None:
+        out = {}
+        try:
+            with open(_retoma_fich(), "rb") as f:
+                while True:
+                    v, k, h, d = pickle.load(f)
+                    if v in (VERSAO, "V474") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                        out[k] = (h, d)
+        except FileNotFoundError:
+            pass
+        except Exception:                              # fim do ficheiro, ou o último título ficou a meio
+            pass
+        _RETOMA["ant"] = out if _retoma_ligada() else {}
+        if _RETOMA["ant"]:
+            print(f"A última atualização foi interrompida: aproveitam-se os dados de {len(_RETOMA['ant'])} título(s) já pedidos.")
+            registo(f"retoma: {len(_RETOMA['ant'])} títulos já pedidos")
+    return _RETOMA["ant"]
+
+
+def _retoma_guardar(k, h, d):
+    import pickle
+    try:
+        with _RETOMA["lk"]:
+            if _RETOMA["f"] is None:                   # recomeça o ficheiro só com o que ainda serve
+                tmp = _retoma_fich() + ".tmp"
+                with open(tmp, "wb") as f:
+                    for k_, (h_, d_) in _retoma_ler().items():
+                        pickle.dump((VERSAO, k_, h_, d_), f, 4)
+                os.replace(tmp, _retoma_fich())
+                _RETOMA["f"] = open(_retoma_fich(), "ab")
+            pickle.dump((VERSAO, k, h, d), _RETOMA["f"], 4)
+            _RETOMA["f"].flush()
+    except Exception:
+        pass
+
+
+def _retoma_fim():
+    """V474: a atualização chegou ao fim e o livro está gravado: já não há nada a retomar."""
+    try:
+        with _RETOMA["lk"]:
+            if _RETOMA["f"] is not None:
+                _RETOMA["f"].close()
+            _RETOMA["f"], _RETOMA["ant"] = None, {}
+            if os.path.exists(_retoma_fich()):
+                os.remove(_retoma_fich())
+    except Exception as e:
+        registo(f"retoma: {e}")
+
+
 def _dados_varios(yf, pedidos, linha):
     """V456: dados_titulo de vários títulos, alguns de cada vez (V462: ver _Ritmo), pela ordem dos pedidos. linha(k, d) escreve o
     andamento. Um que falhe fica vazio (é pedido outra vez na verificação) e não estraga os outros."""
@@ -8900,8 +9067,34 @@ def _dados_varios(yf, pedidos, linha):
         print("   aviso: travão do Yahoo:", e)
 
     ritmo = _novo_ritmo()
+    pedidos, ant, reusar = list(pedidos), _retoma_ler() if _retoma_ligada() else {}, {}
+    for i_, p in enumerate(pedidos):                   # V474: os que já tinham chegado antes de uma interrupção
+        v_ = ant.get(_retoma_chave(p[2], (p[6] or {}).get(p[2]), p[4]))
+        if v_:
+            reusar[i_] = dict(v_[1])
+    if reusar:
+        try:                                           # com os preços de agora
+            pr_ = precos_agora(sorted({txt(d["ticker"]) for d in reusar.values()}))
+            for d in reusar.values():
+                if pr_.get(txt(d["ticker"])):
+                    recalcular(d, *pr_[txt(d["ticker"])])
+        except Exception as e:
+            print("   aviso: preços dos títulos já pedidos:", e)
+        for i_ in reusar:                              # se faltar algo, a verificação pede-os de novo
+            p = pedidos[i_]
+            ant.pop(_retoma_chave(p[2], (p[6] or {}).get(p[2]), p[4]), None)
 
-    def um(p):
+    novos_p = [p for i_, p in enumerate(pedidos) if i_ not in reusar]
+    try:                                               # V475: cotações em lotes, em vez de uma a uma
+        _quotes_lotes([p[2] for p in novos_p] + [(p[6] or {}).get(p[2]) for p in novos_p])
+    except Exception as e:
+        print("   aviso: cotações em lotes:", e)
+    u0_ = sum(_quota()["min"].values())
+
+    def um(x):
+        i_, p = x
+        if i_ in reusar:
+            return reusar[i_]
         ritmo.entrar()
         try:
             return um_(p)
@@ -8916,22 +9109,32 @@ def _dados_varios(yf, pedidos, linha):
             d = {k: None for k, *_ in COLS}
             d.update(nome=p[0], codigo=p[1], ticker=(p[6] or {}).get(p[2]) or p[2], bolsa=p[3],
                      tipo="ETF" if p[4] else "Ação", moeda="", notas="sem dados no Yahoo", _info_vazia=True)
+        if _retoma_ligada() and d.get("dt_ext"):        # completo: fica guardado já
+            _retoma_guardar(_retoma_chave(p[2], (p[6] or {}).get(p[2]), p[4]), time.time(), d)
         time.sleep(0.3)
         return d
     out, t0 = [], time.time()
     ex_ = ThreadPoolExecutor(ritmo.max)
     try:
-        for k, d in enumerate(ex_.map(um, pedidos), 1):
+        for k, d in enumerate(ex_.map(um, enumerate(pedidos)), 1):
             out.append(d)
             linha(k, d)
             if k % 25 == 0 and k < len(pedidos):
                 print(f"   ... {k} de {len(pedidos)}; faltam cerca de {(time.time() - t0) / k * (len(pedidos) - k) / 60:.0f} min"
                       f" ({ritmo.n} de cada vez)")
+                _quota_gravar()
     finally:
         ex_.shutdown(wait=False, cancel_futures=True)
+    q_, u_ = _quota(), sum(_quota()["min"].values()) - u0_       # V475: aprende o gasto por título e o limite
+    if len(novos_p) >= 20:
+        q_["pt"] = 0.5 * q_["pt"] + 0.5 * u_ / len(novos_p)
+        if not getattr(ritmo, "recusas", 0) and _quota_usados() > 0.8 * q_["lim"]:
+            q_["lim"] = min(6000.0, 1.1 * q_["lim"])
+        registo(f"pedidos: {u_} para {len(novos_p)} títulos ({u_ / len(novos_p):.1f} por título); limite {q_['lim']:.0f} em 10 min")
+    _quota_gravar()
     if pedidos:
-        registo(f"dados de {len(pedidos)} título(s) em {(time.time() - t0) / 60:.1f} min (até {ritmo.pico} de cada vez"
-                + (f"; o Yahoo recusou, acabou a {ritmo.n}" if ritmo.max < ritmo.max0 and "--servidor" not in sys.argv else "") + ")")
+        registo(f"dados de {len(pedidos) - len(reusar)} título(s)" + (f" (+ {len(reusar)} já pedidos antes)" if reusar else "") + f" em {(time.time() - t0) / 60:.1f} min (até {ritmo.pico} de cada vez"
+                + (f"; o Yahoo recusou, acabou a {ritmo.n}" if getattr(ritmo, "recusas", 0) else "") + ")")
     return out
 
 
@@ -9006,11 +9209,18 @@ def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
         print("Nenhum título para descarregar por inteiro.")
         return [], []
     _travao_ja()                                # V462: o travão também nas descargas em conjunto
-    LONGO.update(longo_prazo(yf, [a[2] for a in todos]))
+    ja_ = _retoma_ler() if _retoma_ligada() else {}    # V474: os que já tinham chegado não precisam de história
+    pedir_ = [k_ for k_ in range(len(todos)) if _retoma_chave(todos[k_][2], alt_de[k_], k_ >= len(lista_a)) not in ja_]
+    tickers = sorted({todos[k_][2] for k_ in pedir_} | {alt_de[k_] for k_ in pedir_ if alt_de[k_]})
+    if REF is None:                                    # fica guardada durante o dia
+        LONGO.update({t_: v_["lp"] for t_, v_ in _longo_do_dia(yf, [todos[k_][2] for k_ in pedir_], None, "história mensal").items()
+                      if v_.get("lp")})
+    else:
+        LONGO.update(longo_prazo(yf, [a[2] for a in todos]))
     print("A descarregar cotações diárias dos últimos 3 anos (em conjunto)...")
     inicio = ((REF or datetime.now()) - timedelta(days=max(d for _, d in PERIODOS) + 10)).strftime("%Y-%m-%d")
     hist = _cortar(_por_ticker(yf.download(tickers, start=inicio, interval="1d", group_by="ticker",
-                                           auto_adjust=False, threads=YF_DESC, progress=False), tickers))
+                                           auto_adjust=False, threads=YF_DESC, progress=False), tickers)) if tickers else {}
     tx_orig = taxas_eur({moeda_prevista(todos[k][2]) for k in range(len(todos)) if alt_de[k]} | {"USD"})
     linhas = _dados_varios(yf, [(n_, c_, t_, b_, k_ >= len(lista_a), hist, alt_dic(k_), tx_orig)
                                 for k_, (n_, c_, t_, b_) in enumerate(todos)],
@@ -13953,6 +14163,19 @@ def _ext_devidos(ls, dias, nome):
     outros.sort(key=lambda x: x[0])
     extra = [d for _, d in outros[:max(0, quota)]]
     esc = devidos + extra
+    cabem = _quota_titulos()
+    if len(esc) > cabem:                               # V475: só os que cabem no limite do Yahoo; os outros no próximo ▶ ATUALIZAR
+        ja_p = {x for k in _retoma_ler() for x in k.split("|")[1:3] if x} if _retoma_ligada() else set()
+        tem = [d for d in esc if txt(d.get("ticker")).upper() in ja_p]           # já pedidos antes de uma interrupção
+        resto = [d for d in esc if txt(d.get("ticker")).upper() not in ja_p]
+        ant_ = lambda d: (_ler_dia(d.get("dt_ext")) or date_(2000, 1, 1))
+        resto.sort(key=ant_)
+        n_t = len(esc)
+        esc = tem + resto[:cabem]
+        print(f"{nome}: {n_t} títulos por renovar; nesta atualização vão {len(esc)} (os mais antigos), para o Yahoo não recusar. "
+              f"Os outros {n_t - len(esc)} ficam para os próximos ▶ ATUALIZAR (os preços e as valorizações são de todos).")
+        registo(f"extensiva: {len(esc)} de {n_t} por renovar (limite {_quota()['lim']:.0f}, {_quota()['pt']:.1f} por título)")
+        return {txt(d.get("nome")) for d in esc} | {txt(d.get("ticker")).upper() for d in esc}
     print(f"{nome}: atualização extensiva de {len(esc)} de {len(ls)} títulos ({EXT_NOME.get(int(dias), str(dias))}: "
           f"{len(devidos)} com o prazo cumprido ou resultados" + (f", {len(extra)} adiantados" if extra else "")
           + "); nos outros só os preços.")
@@ -14240,6 +14463,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             apagados_foto(linhas, etfs)            # V251
         OCULTOS.clear()
         guardar_e_abrir(wb)                     # abre o livro e repõe os filtros (OCULTOS = as linhas que escondem)
+        _retoma_fim()                           # V474
         if servidor is None:                    # V447: de que data é a situação de cada folha
             try:
                 sit_ = _ler_json(FICH_SIT, {}) or {}
