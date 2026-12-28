@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V479", "28/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V480", "28/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -7655,7 +7655,7 @@ def _figi(isins, max_pedidos=20):
                     continue
                 if suf == ".HK":
                     t = t.zfill(4)
-                y.append(t.replace("/", "-").replace(" ", "-") + suf)
+                y.append(t.rstrip("/").replace("/", "-").replace(" ", "-") + suf)
             g[x] = {"q": hoje, "t": sorted({txt(q.get("ticker")).upper() for q in ls if q.get("ticker")}),
                     "n": sorted({txt(q.get("name")) for q in ls if q.get("name")})[:6], "y": list(dict.fromkeys(y))[:12]}
             novos += 1
@@ -7664,17 +7664,53 @@ def _figi(isins, max_pedidos=20):
     return {x: g[x] for x in isins if x in g}
 
 
+def _quotes_seguras(simbolos, max_graf=400):
+    """V480: cotações do Yahoo em lotes; o que não vier (o lote falhou ou foi recusado) pede-se por outro caminho, o dos
+    gráficos, um a um. simbolos: pela ordem de importância. -> {TICKER: dados}"""
+    simbolos = list(dict.fromkeys(t for t in simbolos if t))
+    yq = {}
+    for i in range(0, len(simbolos), 200):
+        try:
+            yq.update(_yahoo_quotes(simbolos[i:i + 200]))
+        except Exception as e:
+            registo(f"confirmação: cotações em lote: {type(e).__name__}: {e}")
+    com = {t for t, q in yq.items() if _num(q.get("regularMarketPrice"))}
+    if len(com) >= 0.5 * len(simbolos):                # é normal alguns códigos não existirem no Yahoo
+        return yq
+    registo(f"confirmação: só {len(com)} de {len(simbolos)} cotações em lote; as outras pelo caminho dos gráficos")
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.parse import quote
+    from yfinance.data import YfData
+    _travao_ja()
+    d_ = YfData()
+
+    def um(t):
+        try:
+            r = d_.get_raw_json(f"https://query2.finance.yahoo.com/v8/finance/chart/{quote(t)}",
+                                params={"range": "1mo", "interval": "1d"}, timeout=20)
+            c = r["chart"]["result"][0]
+            m = dict(c["meta"])
+            vol = [v for v in ((c.get("indicators") or {}).get("quote") or [{}])[0].get("volume") or [] if v is not None]
+            m["averageDailyVolume3Month"] = sum(vol) / len(vol) if vol else 0
+            return t, m
+        except Exception:
+            return t, None
+    with ThreadPoolExecutor(8) as ex_:
+        for t, m in ex_.map(um, [t for t in simbolos if t not in com][:max_graf]):
+            if m:
+                yq[t] = m
+    return yq
+
+
 def _identidade(pares, max_pedidos=20):
     """V478: pares = [(linha do painel, ISIN)] -> {TICKER: {...}}. Confirma a empresa no OpenFIGI (o código do painel tem de
     estar entre os códigos desse ISIN, ou o nome bater) e compara o preço do painel, em euros, com o da bolsa principal.
     "fig": 2 código confirmado · 1 só o nome · 0 é outra empresa · None sem resposta;  "ok": True até 10% de diferença ·
     False acima, ou outra empresa · None não deu para confirmar."""
     fg = _figi([x for _, x in pares], max_pedidos)
-    pedir = {txt(d.get("ticker")).upper() for d, x in pares if x in fg}
-    for _, x in pares:
-        pedir |= set((fg.get(x) or {}).get("y") or [])
+    pedir = [t for d, x in pares if x in fg for t in [txt(d.get("ticker")).upper()] + list(fg[x].get("y") or [])]
     try:
-        yq = _yahoo_quotes(sorted(pedir)) if pedir else {}
+        yq = _quotes_seguras(pedir) if pedir else {}
     except Exception as e:
         print("   aviso: Yahoo:", e)
         yq = {}
@@ -7756,7 +7792,8 @@ def confirmar_titulos(linhas, etfs, max_pedidos=20):
         conhecidos = _ler_json(_figi_fich(), {}) or {}
         pares, novos = [], 0
         for d in todos:
-            if (g.get(txt(d["ticker"]).upper()) or {}).get("dia") == hoje:
+            v_ = g.get(txt(d["ticker"]).upper()) or {}
+            if v_.get("dia") == hoje and (v_.get("pp") or v_.get("ok") is not None):     # V480: sem preço, tenta outra vez
                 continue
             c = por_t.get(_t212_ticker(d, insts, por_curto) or "")
             x = txt((c or {}).get("isin")).upper()
@@ -7771,7 +7808,7 @@ def confirmar_titulos(linhas, etfs, max_pedidos=20):
             print(f"A confirmar {len(pares)} títulos no OpenFIGI e na bolsa principal...")
             for t, v in _identidade(pares, max_pedidos).items():
                 if v.get("ok") is not None or t not in g:
-                    g[t] = {**v, "dia": hoje if v.get("fig") is not None else None}
+                    g[t] = {**v, "dia": hoje if v.get("ok") is not None or (v.get("fig") is not None and v.get("pp")) else None}
         vivos = {txt(d["ticker"]).upper(): d for d in todos}
         for t in [t for t in g if t not in vivos]:
             del g[t]
@@ -9293,7 +9330,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -11648,7 +11685,7 @@ if(D.gh&&D.gh.t){
           if(v&&v!==D.v){clearInterval(t);location.replace(location.pathname+'?v='+v);}}catch(e){}
         if(Date.now()-ini>30*60000){clearInterval(t);av.textContent='Ainda sem dados novos ao fim de 30 min: recarrega mais tarde.';}
       },30000);
-    }catch(e){av.textContent='Não foi possível pedir a atualização ('+e.message+').';}
+    }catch(e){av.textContent=(qual==='pie'?'As pies NÃO foram pedidas (':'Não foi possível pedir a atualização (')+e.message+').';if(qual==='pie')alert(av.textContent);}
   }
 }
 // puxar para baixo no topo da lista: pede uma atualização dos preços (sem o token: só vai ver se há dados novos)
