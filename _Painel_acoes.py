@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V470", "27/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V472", "28/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2868,7 +2868,7 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         folha_procurar(wb, pf)
         p = wb[NOME_PROC[pf]]
         for cel, v in estado.get("proc", {}).get(pf, {}).items():
-            if v not in (None, ""):
+            if v not in (None, "") or cel in (P_MINM, P_MINP):       # um mínimo apagado fica apagado
                 p[cel] = v
         tab_, est_, lst_ = (estado.get("proc_tab") or {}).get(pf, ([], None, []))   # V433
         for i_, l_ in enumerate(tab_[:MAXP]):
@@ -3061,6 +3061,25 @@ def _fmt_cel_base_(c, k, fmt):
         c.alignment = Alignment(horizontal="left")
 
 
+def botao_junto(ws, rng, texto, link, cor, borda_cor, tamanho=12):
+    """V471: botão em células juntas, com o bordo a toda a volta (juntar só depois de pôr o bordo)."""
+    botao(ws, rng.split(":")[0], texto, link, cor, borda_cor, tamanho)
+    ws.merge_cells(rng)
+
+
+def campo_minimo(ws, rng, texto, cel, valor):
+    """V471: «texto <» [valor] do ☑ MARCAR SEM INTERESSE (vazio = não conta)."""
+    bd_ = Border(*(Side(style="thin", color="7F7F7F"),) * 4)
+    a = ws[rng.split(":")[0]]
+    a.value, a.font, a.border = texto, Font(size=9, bold=True), bd_
+    a.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
+    ws.merge_cells(rng)
+    c = ws[cel]
+    c.value, c.number_format, c.font, c.border = valor, "0.0%", Font(size=11, bold=True), bd_
+    c.fill = PatternFill("solid", fgColor="FFF2CC")
+    c.alignment = Alignment(horizontal="center", vertical="center")
+
+
 def botao(ws, cel, texto, link, cor, borda_cor, tamanho=12):
     ws[cel] = texto
     ws[cel].hyperlink = link
@@ -3152,8 +3171,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws.merge_cells("A2:D2")
     botao(ws, "A2", "▶ ATUALIZAR TUDO", f"{PROTOCOLO}://atualizar/tudo", "1F3B57", "0F2236", 11)
     ws.row_dimensions[2].height = 24
-    ws.merge_cells("R2:T2")                       # V302/V303: longe do ↕ ORDENAR (V325: + uma coluna)
-    botao(ws, "R2", "✖ APAGAR MARCADOS (x col. A)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
+    botao_junto(ws, "R2:T2", "✖ APAGAR MARCADOS (x col. A)", f"{PROTOCOLO}://apagar/{idx}", "C00000", "800000", 9)
     try:                                           # V433: dinheiro na conta (Trading 212, pela folha Cart-Dados)
         k_cx = conta_resumo(mov_guardados() or [])
         if k_cx and "saldo" in k_cx:
@@ -3170,26 +3188,17 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
             ws.merge_cells("T6:U6")
     except Exception:
         pass
-    ws.merge_cells("R3:T3")                       # V450: entre o ✖ APAGAR MARCADOS e o ☑ MARCAR SEM INTERESSE
-    botao(ws, "R3", TXT_OUTRAS_MOEDAS, f"{PROTOCOLO}://outrasmoedas/{idx}", "7F7F7F", "404040", 9)
-    ws.merge_cells("W3:Y3")                       # V457 (a coluna V está escondida)
-    botao(ws, "W3", TXT_FORA_T212, f"{PROTOCOLO}://foratrading/{idx}", "7F7F7F", "404040", 9)
+    botao_junto(ws, "R3:T3", TXT_OUTRAS_MOEDAS, f"{PROTOCOLO}://outrasmoedas/{idx}", "7F7F7F", "404040", 9)
+    botao_junto(ws, "W3:Y3", TXT_FORA_T212, f"{PROTOCOLO}://foratrading/{idx}", "7F7F7F", "404040", 9)
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
           "BF8F00", "7F6000", 9)                   # V334
     ws.merge_cells("R4:T4")
-    ws["R5"] = f"Média rentabilidades (col. {get_column_letter(COL['mom6'])} a {get_column_letter(COL['val10'])}) <"
-    ws["R5"].font = Font(size=9, bold=True)
-    ws["R5"].alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
+    botao_junto(ws, "W4:Y4", "↻ CALCULAR VALORIZAÇÕES", f"{PROTOCOLO}://valores/{idx}", "2E75B6", "1F4E79", 9)   # V471
     ws.row_dimensions[5].height = 26
-    ws.merge_cells("R5:S5")
-    ws[C_SEMINT] = 0.05
-    ws[C_SEMINT].number_format = "0.0%"
-    ws[C_SEMINT].font = Font(size=11, bold=True)
-    ws[C_SEMINT].fill = PatternFill("solid", fgColor="FFF2CC")
-    ws[C_SEMINT].alignment = Alignment(horizontal="center", vertical="center")
-    bd_ = Border(*(Side(style="thin", color="7F7F7F"),) * 4)   # V336: bordos
-    for c_ in ("R5", "S5", "T5"):
-        ws[c_].border = bd_
+    m5_, p5_ = ((estado or {}).get("semint") or {}).get(idx, (0.05, None))      # V471: ficam os que lá estavam
+    campo_minimo(ws, "R5:S5", f"Média rentabilidades (col. {get_column_letter(COL['mom6'])} a {get_column_letter(COL['val10'])}) <",
+                 C_SEMINT, m5_)
+    campo_minimo(ws, "W5:X5", f"{TXT_MINP} (col. {get_column_letter(COL['rentab'])}) <", C_SEMINTP, p5_)
     if not ranking:                               # V304: folha ETFs
         ws.merge_cells("W2:Y2")
         botao(ws, "W2", "➕ AÇÕES DOS ETFs QUE FALTAM", f"{PROTOCOLO}://acoesetf", "548235", "375623", 9)
@@ -3753,6 +3762,13 @@ def _folhas_a_manter():
                 out.append(f)
         except Exception:
             pass
+    if "Critérios" in out:                         # V472: ainda com o nome antigo do critério da Rentabilidade: refaz-se
+        try:
+            r3 = _tentar(Excel(FICHEIRO), [{"op": "ler", "folha": "Critérios", "rng": f"B5:B{4 + len(PAR_LINHAS)}"}])
+            if r3 and PAR_MR_ANT in [txt(x[0]) for x in r3[0]]:
+                out.remove("Critérios")
+        except Exception:
+            pass
     if "Critérios" not in out:                     # V332: Critérios ainda sem marca, mas com a disposição de agora
         try:
             n_ = 4 + len(PAR_LINHAS)
@@ -4126,6 +4142,7 @@ def ler_lp_min(v):
         return x / 100 if abs(x) >= 1 else x
     except (TypeError, ValueError):
         return 0.03
+LP_MR = {}            # V471: ticker -> subidas mensais (log), na moeda do título
 LP_FALHOU = set()     # V469: títulos cuja história mensal o Yahoo não deu (≠ história curta)
 LONGO = {}            # ticker -> (subida média por ano, ano do início dos dados)
 
@@ -4156,6 +4173,7 @@ def longo_prazo(yf, tickers):
             c = c[c > 0]
             if len(c):
                 LP_FALHOU.discard(t)
+                LP_MR[t] = np.diff(np.log(c.to_numpy(dtype=float)))[-240:].astype("float32")
             m6 = seis(c) if len(c) >= 8 else None
             if len(c) < 13:                       # menos de 1 ano: só os 6 meses
                 if m6 is not None:
@@ -7247,6 +7265,8 @@ def incluir_novos(novos):
 
 
 FICH_APAG = os.path.join(PASTA_AUX, BASE + "_titulos_apagados.json")   # V251
+TXT_MINP = "Média ponderada"
+C_SEMINTP = "Y5"        # V471: mínimo da média ponderada (Rentabilidade, col. T); vazio = não conta
 C_SEMINT = "T5"         # V334: média mínima para ☑ MARCAR … SEM INTERESSE
 FOLHA_APAG = "Apagados"                                # V302: os apagados com ✖ APAGAR MARCADOS
 _APAG_MAO = {}
@@ -8070,19 +8090,35 @@ def _acoes_ligadas_etfs(linhas, etfs):
     return out - {""}
 
 
+def _limite_pct(v):
+    """V471: 5%, 0,05 ou 5 -> 0.05; vazio -> None (não conta)."""
+    v = _num_ou(v)
+    return v / 100 if v is not None and abs(v) > 1.5 else v
+
+
+def _abaixo(med, lim, pond, limp):
+    """V471: abaixo de um dos mínimos escritos. O que está vazio (no título ou no limite) não conta: nunca vale 0."""
+    return ((med is not None and lim is not None and med < lim - 1e-12)
+            or (pond is not None and limp is not None and pond < limp - 1e-12))
+
+
+def _limites_txt(lim, limp):
+    return " ou ".join(([f"média (6 meses, 1, 5 e 10 anos) abaixo de {lim:.1%}"] if lim is not None else [])
+                       + ([f"média ponderada abaixo de {limp:.1%}"] if limp is not None else [])).replace(".", ",")
+
+
 def marcar_sem_interesse(idx):
     """V334: ☑ MARCAR (x) … SEM INTERESSE (folhas Ações / ETFs): x na coluna A dos títulos cuja média das colunas
-    Subida 6 meses e Valorização em 1, 5 e 10 anos (as que existam) fica abaixo do valor ao lado. Mostra todas as
+    Subida 6 meses e Valorização em 1, 5 e 10 anos (as que existam) fica abaixo de T5, ou cuja Rentabilidade (média
+    ponderada, col. T) fica abaixo de Y5 (V471); vazio não conta. Mostra todas as
     linhas (também as «.»), mas não marca as «.» nem os títulos que tens. Depois: ✖ APAGAR MARCADOS."""
     ex = Excel(FICHEIRO)
     ultima = get_column_letter(len(COLS))
     r = ex.ops([{"op": "ler", "folha": idx, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"},
-                {"op": "ler", "folha": idx, "rng": C_SEMINT}])
-    lim = _num_ou(r[1][0][0])
-    if lim is None:
-        raise SystemExit(f"Escreve em {C_SEMINT} o valor mínimo da média (por exemplo 5%).")
-    if abs(lim) > 1.5:
-        lim /= 100
+                {"op": "ler", "folha": idx, "rng": C_SEMINT}, {"op": "ler", "folha": idx, "rng": C_SEMINTP}])
+    lim, limp = _limite_pct(r[1][0][0]), _limite_pct(r[2][0][0])
+    if lim is None and limp is None:
+        raise SystemExit(f"Escreve em {C_SEMINT} o valor mínimo da média, ou em {C_SEMINTP} o da média ponderada (por exemplo 5%).")
     cab = [txt(v) for v in r[0][0]]
     chaves = {h: k for k, h, *_ in COLS}
     chaves.update({h: k for k, h in CAB_ETF.items()})
@@ -8103,6 +8139,8 @@ def marcar_sem_interesse(idx):
         d = {"ticker": tk, "bolsa": lin[ik["bolsa"]]} if "bolsa" in ik else {"ticker": tk}
         vs = [x for x in (_num_ou(lin[ik[k]]) for k in ("mom6", "val1", "val5", "val10")) if x is not None]
         med = sum(vs) / len(vs) if vs else None
+        pond = _num_ou(lin[ik["rentab"]])
+        baixo = _abaixo(med, lim, pond, limp)
         if tk.upper() in ligadas and txt(a0).lower() == "x":
             a0 = None                               # V457: nenhum x em ações dos ETFs
         if e_ponto(d):
@@ -8111,24 +8149,25 @@ def marcar_sem_interesse(idx):
         elif e_detido(lin[ik["det"]]) if "det" in ik else False:
             col_a.append([a0])
         elif tk.upper() in ligadas:                 # V448: está num ETF: fica (conta para as notas dos ETFs)
-            if med is not None and med < lim - 1e-12:
+            if baixo:
                 n_etf += 1
             col_a.append([None if txt(a0).lower() == "x" else a0])
-        elif med is not None and med < lim - 1e-12 and _num_ou(lin[ik["val5"]]) is None:
+        elif baixo and _num_ou(lin[ik["val5"]]) is None:
             n_nov += 1                              # V455: menos de 5 anos de bolsa: não se marca (e sai o x de antes)
             col_a.append([None])
-        elif med is not None and med < lim - 1e-12:
+        elif baixo:
             col_a.append(["x"])
             nm_ = txt(lin[ik["nome"]])
             mm_ = re.search(r',\s*"(.*)"\s*\)\s*$', nm_)          # =HYPERLINK(…;"Nome")
-            marc.append(f"{mm_.group(1) if mm_ else nm_} ({tk}: {med:+.1%})")
+            marc.append(f"{mm_.group(1) if mm_ else nm_} ({tk}: " + "; ".join(
+                f"{n_} {v_:+.1%}" for n_, v_ in (("média", med), ("ponderada", pond)) if v_ is not None) + ")")
         else:
             col_a.append([a0])
     ops = [{"op": "mostrar_tudo", "folha": idx},
            {"op": "escrever", "folha": idx, "rng": f"A{L0 + 1}:A{L0 + len(col_a)}", "valores": col_a}]
     _botoes_novos(ex)
     ex.ops(ops, guardar=True)
-    print(f"{len(marc)} título(s) com a média (6 meses, 1, 5 e 10 anos) abaixo de {lim:.1%} marcados com x na coluna A"
+    print(f"{len(marc)} título(s) com {_limites_txt(lim, limp)} marcados com x na coluna A"
           + (f" ({ponto} «.» não marcados)" if ponto else "")
           + (f" ({n_etf} ações dos ETFs abaixo do limite não marcadas: contam para as notas dos ETFs)" if n_etf else "")
           + (f" ({n_nov} com menos de 5 anos de bolsa não marcados)" if n_nov else "")
@@ -8589,13 +8628,17 @@ def historia_principal(yf, pedidos):
 def _longo_do_dia(yf, ts, g=None, texto=None):
     """V470: {ticker: {"dia", "lp"}} do longo prazo dos títulos pedidos, guardado no PC durante o dia (o que as folhas Proc
     calculam serve ao acrescentar). Em lotes de 200. Os que o Yahoo não deu ficam de fora (e pedem-se da próxima vez)."""
-    fich, hoje = os.path.join(PASTA_LOCAL, BASE + "_longo.json"), datetime.now().strftime("%Y-%m-%d")
+    import pickle
+    fich, hoje = os.path.join(PASTA_LOCAL, BASE + "_longo.pkl"), datetime.now().strftime("%Y-%m-%d")
     if g is None:
         g = {}
         if REF is None:
-            g = {t: v for t, v in (_ler_json(fich, {}) or {}).items()
-                 if v.get("dia") == hoje and (v.get("lp") is None or len(v["lp"]) >= 9)}
-        g.update({t: {"dia": hoje, "lp": list(v)} for t, v in LONGO.items()})     # as pedidas agora mesmo
+            try:
+                with open(fich, "rb") as f:
+                    g = {t: v for t, v in pickle.load(f).items() if v.get("dia") == hoje}
+            except Exception:
+                g = {}
+        g.update({t: {"dia": hoje, "lp": tuple(v), "mr": LP_MR.get(t)} for t, v in LONGO.items()})     # as pedidas agora mesmo
     ts = [t for t in dict.fromkeys(ts) if t and t not in g]
     if ts:
         _travao_ja()
@@ -8603,29 +8646,84 @@ def _longo_do_dia(yf, ts, g=None, texto=None):
             for i in range(0, len(ts), 200):
                 lote = ts[i:i + 200]
                 r = longo_prazo(yf, lote)
-                g.update({t: {"dia": hoje, "lp": r.get(t)} for t in lote if t not in LP_FALHOU})
+                g.update({t: {"dia": hoje, "lp": r.get(t), "mr": LP_MR.get(t)} for t in lote if t not in LP_FALHOU})
                 if texto and len(ts) > 200:
                     print(f"   {texto}: {min(i + 200, len(ts))} de {len(ts)}")
             ts = [t for t in ts if t in LP_FALHOU]
             if not ts:
                 break
         if REF is None:
-            _gravar_json(fich, g)
+            try:
+                with open(fich + ".tmp", "wb") as f:
+                    pickle.dump(g, f, 4)
+                os.replace(fich + ".tmp", fich)
+            except Exception as e:
+                registo(f"valorizações do dia não guardadas: {e}")
     return g
 
 
-def completar_longo(linhas, procurar=True):
+def _cambios_mensais(moedas):
+    """V471: {moeda: subidas mensais (log) da moeda em euros, últimos 20 anos}; EUR = None (nada a somar)."""
+    import numpy as np
+    partes = {"GBX": "GBP", "GBp": "GBP", "ZAc": "ZAR", "ILA": "ILS"}
+    quer = {m: partes.get(m, m.upper()) for m in moedas if m}
+    ts = sorted({f"{b}EUR=X" for b in quer.values() if b != "EUR"})
+    out = {m: None for m, b in quer.items() if b == "EUR"}
+    if ts:
+        h = _por_ticker(_yf().download(ts, period="max", interval="1mo", group_by="ticker", auto_adjust=False,
+                                       threads=YF_DESC, progress=False), ts)
+        for m, b in quer.items():
+            try:
+                c = h[f"{b}EUR=X"]["Close"].dropna()
+                c = c[c > 0].resample("MS").last().ffill()
+                out[m] = np.diff(np.log(c.to_numpy(dtype=float)))[-240:]
+            except Exception:
+                continue                               # sem câmbio: fica vazio, não se inventa
+    return out
+
+
+def _rentab_mensal(lp, mr, fx, p, etf):
+    """V471: a mesma Rentabilidade da coluna T das folhas Ações / ETFs (média dos rendimentos mensais em euros, com mais peso
+    aos recentes pela meia-vida), a partir da história mensal. Com menos anos do que o mínimo: estimada pelas retas, como lá."""
+    import calendar
+    import numpy as np
+    if lp is None or mr is None:
+        return None
+    anos = p.get("anos") or 10
+    if len(mr) >= 12 * min(p.get("hmin") or 0, anos - 0.05) and len(mr) >= 3:
+        n = min(len(mr), int(round(anos * 12)))
+        r = np.asarray(mr[-n:], dtype=float)
+        if fx is not None:
+            n = min(n, len(fx))
+            r = r[-n:] + np.asarray(fx[-n:], dtype=float)
+        hj = datetime.now()
+        idade = np.arange(n - 1, -1, -1) / 12.0 - (calendar.monthrange(hj.year, hj.month)[1] - hj.day) / 365.25
+        w = 0.5 ** (idade / (p.get("meia") or 1e6))
+        v = float(np.exp(12 * float((w * r).sum() / w.sum())) - 1)
+    else:
+        e_ = _g_estimada({"val1": lp[4], "val3": lp[6], "val5": lp[3], "val10": lp[5]}, p, etf)
+        v = e_[1] if e_ else None
+    if v is not None and PAR.get("x_tend"):            # folha Critérios: Rentabilidade × fator de tendência
+        try:
+            f = fator_tend({"mom6": lp[8], "val1": lp[4], "val5": lp[3], "val10": lp[5], "val_sempre": lp[2]})
+            v = (v * f[0] if v >= 0 else v / f[0]) if f and f[0] > 0 else v
+        except Exception:
+            pass
+    return v
+
+
+def completar_longo(linhas, procurar=True, forcar=False):
     """V469: as valorizações (1, 3, 5, 10 anos e desde sempre) de TODAS as linhas, novas e antigas (antes só mudavam na
     atualização extensiva de cada título), com a história mensal pedida em conjunto, uma vez por dia. Com menos de 3 anos
     mostra-se a de 1 ano; as listadas há pouco nesta bolsa usam a história da bolsa principal."""
     num = lambda v: isinstance(v, (int, float))
     faz = [d for d in linhas if txt(d.get("ticker")) and num(d.get("preco"))
-           and ((REF is None and not num(d.get("val5"))) or not d.get("desat"))]
+           and (forcar or (REF is None and not num(d.get("val5"))) or not d.get("desat"))]
     if not faz:
         return
     try:
         yf = _yf()
-        g = _longo_do_dia(yf, [])
+        g = {} if forcar else _longo_do_dia(yf, [])   # V471: forcar = pede tudo outra vez
         antes = sum(num(d.get("val1")) for d in faz), sum(num(d.get("val5")) for d in faz)
 
         def buscar(ts):
@@ -10237,16 +10335,30 @@ def ler_estado():
                 if criterios[idx] == "Pontuação (5 → 1)" and not txt(r[1][0][0]).startswith(("Nota geral", "Nota pelo Negócio/Preço")):
                     criterios[idx] = ORD_PADRAO[idx]
         if recente:
+            for idx in (1, 2):                      # V471: os mínimos do ☑ MARCAR SEM INTERESSE
+                r = tentar([{"op": "ler", "folha": idx, "rng": f"R5:{C_SEMINTP}"}])
+                if r and txt(r[0][0][0]).startswith("Média rentabilidades"):
+                    l_ = list(r[0][0])
+                    estado.setdefault("semint", {})[idx] = (_num_ou(l_[2]), _num_ou(l_[7]) if txt(l_[5]).startswith(TXT_MINP) else None)
             for pf in (FOLHA_PROC, FOLHA_PROC_ETF):
                 cels = (P_TXT, P_CRIT, P_REG, P_N)
-                r = tentar([{"op": "ler", "folha": pf, "rng": f"J{L_TAB}:P{L_TAB}"}] +
-                           [{"op": "ler", "folha": pf, "rng": c} for c in cels + (P_MINM,)])
+                r = tentar([{"op": "ler", "folha": pf, "rng": f"J{L_TAB}:Q{L_TAB}"}] +
+                           [{"op": "ler", "folha": pf, "rng": c} for c in cels + (P_MINM, P_MINP, "P5")])
                 if r and txt(r[0][0][0]) == CAB_P[NC_P0 - 1]:
-                    novo_f = txt(r[0][0][-1]) == CAB_P[-1]      # V470: antes a tabela acabava em J e a lista estava em L
-                    estado["proc"][pf] = {c: r[k + 1][0][0] for k, c in enumerate(cels + ((P_MINM,) if novo_f else ()))}
-                    r2 = tentar([{"op": "ler", "folha": pf, "rng": P_TAB if novo_f else P_TAB.replace(":P", ":J")},
+                    # V471: tabela até Q, lista em S; V470: até P, lista em R; antes: até J, lista em L
+                    fmt_ = 471 if txt(r[0][0][-1]) == CAB_P[-1] else 470 if txt(r[0][0][-2]) == CAB_P[-1] else 0
+                    ult_, lst_c = {471: ("Q", "S"), 470: ("P", "R"), 0: ("J", "L")}[fmt_]
+                    estado["proc"][pf] = {c: r[k + 1][0][0] for k, c in enumerate(cels)}
+                    k_ = len(cels) + 1
+                    if fmt_:
+                        estado["proc"][pf][P_MINM] = r[k_ if fmt_ == 471 else k_ + 2][0][0]
+                    if fmt_ == 471:
+                        estado["proc"][pf][P_MINP] = r[k_ + 1][0][0]
+                    r2 = tentar([{"op": "ler", "folha": pf, "rng": f"A{L_TAB + 1}:{ult_}{L_TAB + MAXP}"},
                                  {"op": "ler", "folha": pf, "rng": C_ESTADO},
-                                 {"op": "ler", "folha": pf, "rng": P_LISTA if novo_f else P_LISTA.replace("R", "L")}])   # V433: os resultados e a lista ficam
+                                 {"op": "ler", "folha": pf, "rng": P_LISTA.replace(P_LISTA_COL, lst_c)}])   # V433: os resultados e a lista ficam
+                    if r2 and fmt_ == 470:                     # falta a coluna nova (K)
+                        r2 = [[list(l)[:NC_P0] + [None] + list(l)[NC_P0:] for l in (r2[0] or []) if l]] + list(r2[1:])
                     if r2:
                         estado.setdefault("proc_tab", {})[pf] = (
                             [list(l) for l in (r2[0] or []) if l and any(v not in (None, "") for v in l)],
@@ -10700,7 +10812,7 @@ def _g_pre_disco(etf_, acoes, todos_nm, p, dias_max=None):
     return {"hist": dict(c["hist"]), "eur": c["eur"]}
 
 
-def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True):
+def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True, longo=None):
     """reclassificar=True (botão da folha Ponderações): só volta a calcular notas e decisões com as percentagens novas
     e reordena, sem descarregar nada.
     ↻ PREÇOS: preços de agora (com pré-abertura e pós-fecho) e as contas que dependem deles, nas folhas Ações e ETFs,
@@ -10715,6 +10827,8 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True):
         LP_MIN = ler_lp_min(rr[1][0][0])
     carregar_pesos(ex)
     passada = {idx: (txt(rr[k][0][0]) not in ("", "Atual") and (txt(rr[k][0][0]) in REFS or txt(rr[k][0][0]).startswith("Data ("))) for idx, k in ((1, 0), (2, 2))}
+    if longo and passada[longo]:
+        raise SystemExit(f"Esta folha está na situação de uma data passada: escolhe 'Atual' em {C_REF} e carrega em ▶ ATUALIZAR.")
     if all(passada.values()):
         raise SystemExit(f"As duas folhas estão na situação de uma data passada. Para preços de agora escolhe 'Atual' "
                          f"em {C_REF} e carrega em ▶ ATUALIZAR.")
@@ -10754,6 +10868,9 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True):
         print("   aviso: exportação da Trading 212:", e)
     tickers = sorted({txt(d["ticker"]) for _, ls in folhas.values() for d in ls})
     _crono("ler o livro")
+    if longo:                                   # V471: ↻ CALCULAR VALORIZAÇÕES (folhas Ações / ETFs)
+        completar_longo(folhas[longo][1], forcar=True)
+        _crono("valorizações")
     precos = {} if reclassificar else precos_agora(tickers)
     _crono("preços")
     ops, n_ok = [], 0
@@ -10767,10 +10884,12 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True):
             if passada[idx]:
                 print(f"{'ETFs' if etf_ else 'Ações'}: a folha está numa data passada; notas dos ganhos não recalculadas.")
                 continue
+            if longo and idx != longo:
+                continue
             rp = ex.ops(g_ops_params(idx))
             p_ = g_ler_params(g_vals_params(rp)) or g_params(etf_)
             ls = folhas[idx][1]
-            pre_ = _g_pre_disco(etf_, ls, todos_nm, p_)
+            pre_ = _g_pre_disco(etf_, ls, todos_nm, p_, 2) if longo else _g_pre_disco(etf_, ls, todos_nm, p_)
             print(f"\n{FOLHA_E2 if etf_ else FOLHA_A2}: a recalcular a nota pelos ganhos"
                   + (" (cotações do último ▶ ATUALIZAR)..." if pre_ else "..."))
             res, gerado = g_calcular(ls, todos_nm, p_, etf_, pre=pre_)
@@ -10805,7 +10924,9 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True):
             ops.append({"op": "escrever", "folha": idx, "rng": f"A{L0 + 1}:{ultima}{L0 + len(linhas)}",
                         "valores": com_links([[vazio_esp(d.get(k)) for k in chaves] for d in linhas], L0 + 1)})
     sem = len(tickers) - len(precos)
-    msg = (f"Reclassificado e reordenado em {datetime.now():%d/%m/%Y %H:%M} com as percentagens da folha Ponderações "
+    num_ = lambda v: isinstance(v, (int, float))
+    msg = (f"Valorizações e Rentabilidade {'das ações' if longo == 1 else 'dos ETFs'} calculadas em {datetime.now():%d/%m/%Y %H:%M}: "
+           f"{sum(num_(d.get('val5')) for d in folhas[longo][1])} de {len(folhas[longo][1])} com 5 anos." if longo else None) or (f"Reclassificado e reordenado em {datetime.now():%d/%m/%Y %H:%M} com as percentagens da folha Ponderações "
            f"(ações: {texto_pesos(True).split(' (')[0]}). Preços e dados do último ▶ ATUALIZAR / ↻ PREÇOS."
            .replace("Reclassificado", "Notas dos ganhos recalculadas, reclassificado" if ganhos else "Reclassificado")
            if reclassificar else None) or (f"Preços atualizados em {datetime.now():%d/%m/%Y %H:%M} ({len(precos)} títulos"
@@ -10834,6 +10955,11 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True):
             if fmt_ in ("preco", "alt") or k_ in ("preco_hora", "p_alvo", "pe_v", "pe_rel"):
                 ops.append({"op": "largura", "folha": idx, "rng": f"{get_column_letter(j)}{L0}",
                             "w": 9 if k_ in ("preco", "preco_alt") else 6 if k_ in ("p_alvo", "pe_v", "pe_rel") else 12.71})
+    try:                                          # V471: a bola do sinal de mercado (folha Compra) também
+        if not reclassificar:
+            ops += _sm_ops(sinal_mercado())
+    except Exception as e:
+        registo(f"sinal de mercado: {e}")
     try:                                          # V339: a folha Carteira também com os preços de agora
         ops += _carteira_ops(folhas[1][1], folhas[2][1], ex)
     except Exception as e:
@@ -11144,7 +11270,7 @@ function compra(){                                // V302: como a folha Compra (
 }
 function smBola(){                                 // V419: sinal de mercado (como na folha Compra do Excel)
   const S=D.sm;if(!S)return '';
-  return `<div style="display:flex;align-items:center;gap:12px;margin:0 0 10px;padding:8px 12px;border-radius:12px;background:#f4f6f9"><span style="font-size:54px;line-height:1;color:#${S.c}">●</span><div style="min-width:0"><div style="font-size:11.5px;color:var(--mu)">Sinal de mercado (S&amp;P 500 + STOXX 600 + VIX) · só informação</div><div style="font-size:19px;font-weight:800;color:#${S.c}">${esc(S.n)}</div><div style="font-size:11.5px;color:var(--mu)">${S.p>0?'+':''}${num(S.p,1)} pontos (−8 a +8) · fecho de ${esc(S.d)}</div><div style="font-size:11px;color:var(--mu);margin-top:2px">${esc(S.q||'')}</div></div></div>`;
+  return `<div style="display:flex;align-items:center;gap:12px;margin:0 0 10px;padding:8px 12px;border-radius:12px;background:#f4f6f9"><span style="font-size:54px;line-height:1;color:#${S.c}">●</span><div style="min-width:0"><div style="font-size:11.5px;color:var(--mu)">Sinal de mercado (S&amp;P 500 + STOXX 600 + VIX) · só informação</div><div style="font-size:19px;font-weight:800;color:#${S.c}">${esc(S.n)}</div><div style="font-size:11.5px;color:var(--mu)">${S.p>0?'+':''}${num(S.p,1)} pontos (−8 a +8) · ${String(S.d).includes(':')?'preços de':'fecho de'} ${esc(S.d)}</div><div style="font-size:11px;color:var(--mu);margin-top:2px">${esc(S.q||'')}</div></div></div>`;
 }
 let PIE={a:[],e:[]};                                // V308: o resultado da compra, para a pie
 function enviarPie(modo){                          // V320: 'u' = pie única; 's' = ações e ETFs
@@ -12111,18 +12237,18 @@ NOME_IDX = {1: "Ações(2)", 2: "ETFs(2)"}          # livros da V179-V189: as fo
                                                   # usa 1 e 2 e o Excel.ops traduz enquanto o livro não for refeito
 NOME_PROC_ANT = {FOLHA_PROC: "Procurar ações", FOLHA_PROC_ETF: "Procurar ETFs"}     # nomes até à V122
 P_TXT, P_CRIT, P_REG, P_N = "C3", "C4", "C5", "C6"
-P_LISTA_COL, P_LISTA_L0, P_LISTA_N = "R", 4, 300    # V245: lista de tickers / nomes (um por linha) para ▶ PROCURAR
+P_LISTA_COL, P_LISTA_L0, P_LISTA_N = "S", 4, 300    # V245: lista de tickers / nomes (um por linha) para ▶ PROCURAR
 P_LISTA = f"{P_LISTA_COL}{P_LISTA_L0}:{P_LISTA_COL}{P_LISTA_L0 + P_LISTA_N - 1}"
 MAXP = 10000          # nº máximo de resultados (V455: cabe a lista toda da Trading 212)
 CAB_P = ["x", "Empresa / ETF", "Tipo", "Código", "Ticker Yahoo", "Bolsa", "Capitalização (mil M USD)",
          "Moeda", "Já está em", "Pontuação / outras bolsas da mesma empresa ou fundo (não se copiam)"]
-CAB_PV = ["Média: 6 meses, 1, 5 e 10 anos (%)", "Subida 6 meses (%)", "Valorização em 1 ano (%)",
+CAB_PV = ["Rentabilidade (%/ano: média mensal ponderada, como a col. T)", "Média: 6 meses, 1, 5 e 10 anos (%)", "Subida 6 meses (%)", "Valorização em 1 ano (%)",
           "Valorização média por ano em 5 anos (%)", "Valorização média por ano em 10 anos (%)",
-          "Valorização média por ano desde sempre (%)"]         # V470: calculadas logo a seguir à procura (K a P)
+          "Valorização média por ano desde sempre (%)"]         # V470/V471: calculadas logo a seguir à procura (K a Q)
 NC_P0 = len(CAB_P)                                    # A a J: o que a procura escreve
 CAB_P = CAB_P + CAB_PV
 NC_P = len(CAB_P)
-P_MINM = "P5"                                         # média mínima do ☐ TIRAR x
+P_MINP, P_MINM = "M5", "Q5"                           # mínimos do ☐ TIRAR x: média ponderada (col. K) e média (col. L)
 P_TAB = f"A{L_TAB + 1}:{get_column_letter(NC_P)}{L_TAB + MAXP}"
 CRITERIOS = ["Maior capitalização", "Mais transacionadas (valor médio/dia 3 meses)",
              "Melhor pontuação (tendência + analistas)", "Maior potencial dos analistas", "Mais subiram em 12 meses",
@@ -12313,14 +12439,11 @@ def folha_procurar(wb, pf):
         ws[f"{P_LISTA_COL}{i}"].fill = amarelo
         ws[f"{P_LISTA_COL}{i}"].border = borda
     botao(ws, "B8", "▶ PROCURAR", f"{PROTOCOLO}://procurar/{qual}", "2E75B6", "1F4E79")
-    ws.merge_cells("D7:I7")                       # V455
-    botao(ws, "D7", BOT_T212[pf], f"{PROTOCOLO}://listat212/{qual}", "0070C0", "1F4E79", 10)
+    botao_junto(ws, "D7:I7", BOT_T212[pf], f"{PROTOCOLO}://listat212/{qual}", "0070C0", "1F4E79", 10)
     ws.row_dimensions[7].height = 24
-    ws.merge_cells("D8:F8")
-    botao(ws, "D8", "★ MAIS SIGNIFICATIVOS" if etf else "★ MAIS SIGNIFICATIVAS", f"{PROTOCOLO}://top/{qual}",
+    botao_junto(ws, "D8:F8", "★ MAIS SIGNIFICATIVOS" if etf else "★ MAIS SIGNIFICATIVAS", f"{PROTOCOLO}://top/{qual}",
           "7030A0", "4B2070")
-    ws.merge_cells("G8:I8")
-    botao(ws, "G8", "➕ ACRESCENTAR MARCADOS", f"{PROTOCOLO}://acrescentar/{qual}", "00A050", "006E37")
+    botao_junto(ws, "G8:I8", "➕ ACRESCENTAR MARCADOS", f"{PROTOCOLO}://acrescentar/{qual}", "00A050", "006E37")
     botao(ws, "J8", "↺ ADICIONAR TÍTULOS DA LISTA BASE (exceto se já estão nessa ou noutra moeda)",
           f"{PROTOCOLO}://base/{qual}", "BF8F00", "7F6000", 9)
     ws["J8"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
@@ -12369,35 +12492,30 @@ def folha_procurar(wb, pf):
     ws.conditional_formatting.add(f"A{L_TAB + 1}:A{fim}", FormulaRule(
         formula=[f'AND($E{L_TAB + 1}<>"",$I{L_TAB + 1}="")'], fill=PatternFill("solid", bgColor="FFF2CC"),
         border=borda))
-    ws.conditional_formatting.add(f"B{L_TAB + 1}:P{fim}", FormulaRule(
+    ws.conditional_formatting.add(f"B{L_TAB + 1}:Q{fim}", FormulaRule(
         formula=[f'AND($E{L_TAB + 1}<>"",$I{L_TAB + 1}<>"")'], font=Font(color="A6A6A6")))
-    ws.conditional_formatting.add(f"B{L_TAB + 1}:P{fim}", FormulaRule(
+    ws.conditional_formatting.add(f"B{L_TAB + 1}:Q{fim}", FormulaRule(
         formula=[f'AND($E{L_TAB + 1}<>"",MOD(ROW(),2)=0)'], fill=PatternFill("solid", bgColor="D9D9D9")))
-    for col, w in zip("ABCDEFGHIJKLMNOPQ", (4, 36, 8, 10, 16, 20, 14, 8, 14, 30, 12, 10, 11, 12, 12, 12, 3)):
+    for col, w in zip("ABCDEFGHIJKLMNOPQR", (4, 36, 8, 10, 16, 20, 14, 8, 14, 30, 14, 12, 10, 11, 12, 12, 12, 3)):
         ws.column_dimensions[col].width = w
-    # V470: valorizações (K a P) e os botões que tiram o x
-    for col in "KLMNOP":
+    # V470/V471: valorizações (K a Q) e os botões que tiram o x, com as cores e os bordos dos das folhas Ações / ETFs
+    for col in "KLMNOPQ":
         ws.column_dimensions[col].number_format = "0.0%"
-    from openpyxl.formatting.rule import CellIsRule
-    ws.conditional_formatting.add(f"K{L_TAB + 1}:P{fim}", CellIsRule(operator="lessThan", formula=["0"], font=Font(color="C00000")))
-    ws.merge_cells("K4:P4")
-    ws["K4"] = "Tirar o x aos que não interessam (só tira o x: não apaga a linha):"
-    ws["K4"].font = Font(bold=True, size=9, color="1F4E79")
-    for cs_, txt_, q_ in (("K5:O5", TXT_TIRAR["semint"], "semint"), ("K6:P6", TXT_TIRAR["moedas"], "moedas"),
-                          ("K7:P7", TXT_TIRAR["fora"], "fora")):
-        ws.merge_cells(cs_)
-        botao(ws, cs_.split(":")[0], txt_, f"{PROTOCOLO}://proctirar/{q_}/{qual}", "7F7F7F", "404040", 9)
-    ws[P_MINM] = 0.05
-    ws[P_MINM].number_format = "0.0%"
-    ws[P_MINM].font = Font(size=11, bold=True)
-    ws[P_MINM].fill, ws[P_MINM].border = amarelo, borda
-    ws[P_MINM].alignment = Alignment(horizontal="center", vertical="center")
-    for l_ in (5, 6):
-        ws.row_dimensions[l_].height = 20
-    ws.merge_cells("K8:P8")
-    botao(ws, "K8", "↻ CALCULAR VALORIZAÇÕES DESTA LISTA", f"{PROTOCOLO}://procvalores/{qual}", "2E75B6", "1F4E79", 9)
-    ws.freeze_panes = f"A{L_TAB + 1}"
-    ws.auto_filter.ref = f"A{L_TAB}:P{fim}"
+    ws.conditional_formatting.add(f"K{L_TAB + 1}:Q{fim}", FormulaRule(
+        formula=[f"AND(ISNUMBER(K{L_TAB + 1}),K{L_TAB + 1}<0)"], font=Font(color="C00000")))
+    ws["K3"] = "Tirar o x aos que não interessam (só tira o x: não apaga a linha):"
+    ws["K3"].font = Font(bold=True, size=9, color="1F4E79")
+    ws.merge_cells("K3:Q3")
+    botao_junto(ws, "K4:Q4", TXT_TIRAR["semint"], f"{PROTOCOLO}://proctirar/semint/{qual}", "BF8F00", "7F6000", 9)
+    botao_junto(ws, "K6:Q6", TXT_TIRAR["moedas"], f"{PROTOCOLO}://proctirar/moedas/{qual}", "7F7F7F", "404040", 9)
+    botao_junto(ws, "K7:Q7", TXT_TIRAR["fora"], f"{PROTOCOLO}://proctirar/fora/{qual}", "7F7F7F", "404040", 9)
+    botao_junto(ws, "K8:Q8", "↻ CALCULAR VALORIZAÇÕES DESTA LISTA", f"{PROTOCOLO}://procvalores/{qual}", "2E75B6", "1F4E79", 9)
+    campo_minimo(ws, "K5:L5", f"{TXT_MINP} (col. K) <", P_MINP, None)
+    campo_minimo(ws, "N5:P5", "Média rentabilidades (col. M a P) <", P_MINM, 0.05)
+    for l_, h_ in ((4, 20), (5, 30), (6, 24)):
+        ws.row_dimensions[l_].height = h_
+    ws.freeze_panes = None                         # V471: painéis libertados (pedido)
+    ws.auto_filter.ref = f"A{L_TAB}:Q{fim}"
 
 
 def _yf():
@@ -12510,20 +12628,20 @@ def _agrupar(yf, quotes, ja, nomes):
     return out
 
 
-TXT_TIRAR = {"semint": "☐ TIRAR x: MÉDIA ABAIXO DE  →", "moedas": "☐ TIRAR x: OUTRAS MOEDAS (nem € nem $)",
+TXT_TIRAR = {"semint": "☐ TIRAR x: SEM INTERESSE (abaixo dos valores aqui por baixo)", "moedas": "☐ TIRAR x: OUTRAS MOEDAS (nem € nem $)",
              "fora": "☐ TIRAR x: NÃO ESTÃO NA TRADING 212"}
 
 
 def _valores_proc(itens):
-    """V470: [(ticker, nome, tipo)] -> {TICKER: [média, 6 meses, 1, 5, 10 anos, desde sempre]}: as mesmas contas das folhas
+    """V470: [(ticker, nome, tipo, moeda)] -> {TICKER: [ponderada, média, 6 meses, 1, 5, 10 anos, desde sempre]}: as mesmas contas das folhas
     Ações / ETFs (história mensal pedida em conjunto). Ações listadas há pouco numa bolsa secundária: a história da
     principal, se se provar que é a mesma (historia_principal)."""
     yf = _yf()
     t0 = time.time()
     print(f"\nValorizações de {len(itens)} título(s): a pedir a história em conjunto...")
-    g = _longo_do_dia(yf, [t for t, _, _ in itens], None, "valorizações")
+    g = _longo_do_dia(yf, [t for t, *_ in itens], None, "valorizações")
     lp_de = lambda t: (g.get(t) or {}).get("lp")
-    curtas = [(t, n) for t, n, tp in itens if tp != "ETF" and "." in t and t in g and not (lp_de(t) or [None] * 9)[3]]
+    curtas = [(t, n) for t, n, tp, _ in itens if tp != "ETF" and "." in t and t in g and not (lp_de(t) or [None] * 9)[3]]
     alt = {}
     if curtas:
         try:
@@ -12532,34 +12650,45 @@ def _valores_proc(itens):
             print("   aviso: bolsa principal:", e)
         alt = {t: _hist_princ()[t.upper()] for t, _ in curtas if _hist_princ().get(t.upper())}
         _longo_do_dia(yf, list(alt.values()), g)
+    mo_a = _moedas_yahoo(yf, list(alt.values())) if alt else {}
+    moeda = {t: txt(m) or txt(moeda_prevista(t)) or "USD" for t, _, _, m in itens}
+    fx = _cambios_mensais(set(moeda.values()) | set(mo_a.values()))
+    par = {e: g_params(e) for e in (False, True)}
     out = {}
-    for t, _, _ in itens:
+    for t, _, tp, _ in itens:
         lp, la = lp_de(t), lp_de(alt[t]) if t in alt else None
+        mr, mo = (g.get(t) or {}).get("mr"), moeda[t]
         if la and sum(v is not None for v in la) > sum(v is not None for v in (lp or [])):
-            lp = la[:8] + [lp[8] if lp and lp[8] is not None else la[8]]
+            lp = tuple(la[:8]) + (lp[8] if lp and lp[8] is not None else la[8],)
+            mr, mo = g[alt[t]].get("mr"), mo_a.get(alt[t])
         if lp:
             v = [lp[8], lp[4], lp[3], lp[5]]
             com = [x for x in v if x is not None]
             out[t.upper()] = [round(x, 5) if x is not None else None
-                              for x in [sum(com) / len(com) if com else None] + v + [lp[2]]]
+                              for x in [_rentab_mensal(lp, mr, fx[mo], par[tp == "ETF"], tp == "ETF") if mo in fx else None,
+                                        sum(com) / len(com) if com else None] + v + [lp[2]]]
     registo(f"valorizações na folha Proc: {len(out)} de {len(itens)} em {(time.time() - t0) / 60:.1f} min; "
             f"{len(alt)} pela bolsa principal")
     return out
 
 
 def _proc_por_valores(ex, pf, linhas, estado):
-    """V470: calcula e escreve as colunas K a P das linhas que estão na folha Proc."""
+    """V470: calcula e escreve as colunas K a Q das linhas que estão na folha Proc."""
     if not linhas:
         return
     try:
-        v = _valores_proc([(txt(l[4]), txt(l[1]), txt(l[2])) for l in linhas if txt(l[4])])
+        try:
+            carregar_par(ex)                               # Rentabilidade × fator de tendência (folha Critérios)
+        except BaseException as e_:
+            print("   aviso: folha Critérios:", e_)
+        v = _valores_proc([(txt(l[4]), txt(l[1]), txt(l[2]), txt(l[7])) for l in linhas if txt(l[4])])
         vals = [v.get(txt(l[4]).upper()) or [None] * len(CAB_PV) for l in linhas]
-        n5 = sum(x[3] is not None for x in vals)
-        n = sum(x[0] is not None for x in vals)
+        n5 = sum(x[4] is not None for x in vals)
+        n = sum(x[1] is not None for x in vals)
         estado = re.sub(r" · Valorizações: .*$", "", estado) + (
             f" · Valorizações: {n} de {len(linhas)} títulos ({n5} com 5 anos).")
-        com_filtros(ex, [{"op": "escrever", "folha": pf, "rng": f"K{L_TAB + 1}:P{L_TAB + len(vals)}", "valores": vals},
-                         {"op": "formato", "folha": pf, "rng": f"K{L_TAB + 1}:P{L_TAB + len(vals)}", "fmt": "0.0%"},
+        com_filtros(ex, [{"op": "escrever", "folha": pf, "rng": f"K{L_TAB + 1}:Q{L_TAB + len(vals)}", "valores": vals},
+                         {"op": "formato", "folha": pf, "rng": f"K{L_TAB + 1}:Q{L_TAB + len(vals)}", "fmt": "0.0%"},
                          {"op": "escrever", "folha": pf, "rng": C_ESTADO, "valores": [[estado]]}], [pf])
         print(f"Valorizações: {n} de {len(linhas)} títulos ({n5} com 5 anos).")
     except Exception as e:
@@ -12582,27 +12711,26 @@ def proc_valores(pf):
 
 
 def proc_tirar(pf, que):
-    """V470: ☐ TIRAR x (folhas Proc): tira o x (= não acrescentar) aos que têm a média abaixo do valor em P5, aos que não são
+    """V470: ☐ TIRAR x (folhas Proc): tira o x (= não acrescentar) aos que têm a média ponderada abaixo de M5 ou a média abaixo de Q5, aos que não são
     em euros nem dólares, ou aos que não estão na Trading 212. Não apaga linhas. Como nas folhas Ações / ETFs, não mexe nos
     que não têm valorização a 5 anos."""
     ex = Excel(FICHEIRO)
     _procurar_formato_ok(ex, pf)
-    r = ex.ops([{"op": "ler", "folha": pf, "rng": P_TAB}, {"op": "ler", "folha": pf, "rng": P_MINM}])
+    r = ex.ops([{"op": "ler", "folha": pf, "rng": c_} for c_ in (P_TAB, P_MINM, P_MINP)])
     linhas = [(list(l) + [None] * NC_P)[:NC_P] for l in r[0]]
     while linhas and not txt(linhas[-1][4]):
         linhas.pop()
     com_x = [l for l in linhas if txt(l[0]).lower() == "x" and txt(l[4])]
     if not com_x:
         raise SystemExit(f"Nenhum título com x na folha {NOME_PROC[pf]}.")
-    if not any(_num_ou(l[NC_P0]) is not None for l in linhas):
+    if not any(_num_ou(l[NC_P0 + 1]) is not None for l in linhas):
         raise SystemExit("Esta lista ainda não tem as valorizações: carrega primeiro em ↻ CALCULAR VALORIZAÇÕES DESTA LISTA.")
     if que == "semint":
-        lim = _num_ou(r[1][0][0])
-        if lim is None:
-            raise SystemExit(f"Escreve em {P_MINM} o valor mínimo da média (por exemplo 5%).")
-        lim = lim / 100 if abs(lim) > 1.5 else lim
-        alvo = {txt(l[4]).upper() for l in com_x if _num_ou(l[NC_P0]) is not None and _num_ou(l[NC_P0]) < lim - 1e-12}
-        o_que = f"com média abaixo de {lim:.1%}".replace(".", ",")
+        lim, limp = _limite_pct(r[1][0][0]), _limite_pct(r[2][0][0])
+        if lim is None and limp is None:
+            raise SystemExit(f"Escreve em {P_MINP} o mínimo da média ponderada, ou em {P_MINM} o da média (por exemplo 5%).")
+        alvo = {txt(l[4]).upper() for l in com_x if _abaixo(_num_ou(l[NC_P0 + 1]), lim, _num_ou(l[NC_P0]), limp)}
+        o_que = "com " + _limites_txt(lim, limp)
     elif que == "moedas":
         alvo = {txt(l[4]).upper() for l in com_x
                 if (txt(l[7]) or txt(moeda_prevista(txt(l[4])))).upper() not in ("", "EUR", "USD")}
@@ -12616,7 +12744,7 @@ def proc_tirar(pf, que):
     n = novos = 0
     for l in com_x:
         if txt(l[4]).upper() in alvo:
-            if _num_ou(l[NC_P0 + 3]) is None:
+            if _num_ou(l[NC_P0 + 4]) is None:
                 novos += 1
             else:
                 l[0], n = None, n + 1
@@ -12640,7 +12768,7 @@ def _escrever_resultados(ex, pf, linhas, estado):
 
 
 def _procurar_formato_ok(ex, pf):
-    if txt(ex.ops([{"op": "ler", "folha": pf, "rng": f"P{L_TAB}"}])[0][0][0]) != CAB_P[-1]:
+    if txt(ex.ops([{"op": "ler", "folha": pf, "rng": f"Q{L_TAB}"}])[0][0][0]) != CAB_P[-1]:
         raise SystemExit("As folhas Proc são da versão anterior: carrega primeiro em ▶ ATUALIZAR TUDO (passam a ter as "
                          "colunas das valorizações; os resultados que lá estão ficam).")
 
@@ -13666,6 +13794,9 @@ def main():
     elif "reclassificar" in arg:             # folha Ponderações: ↻ RECLASSIFICAR E REORDENAR
         atualizar_precos(reclassificar=True, ganhos=True)      # V248: com as notas dos ganhos recalculadas
         reordenar_folhas()
+    elif "://valores" in arg:                # V471: ↻ CALCULAR VALORIZAÇÕES (folhas Ações / ETFs)
+        atualizar_precos(reclassificar=True, ganhos=True, longo=2 if arg.rstrip("/").endswith("2") else 1)
+        reordenar_folhas()
     elif "://semint" in arg:                 # V334: ☑ MARCAR (x) … SEM INTERESSE
         marcar_sem_interesse(2 if arg.rstrip("/").endswith("2") else 1)
     elif "://apaginex" in arg:               # V334/V335: folha Apagados: ☑ MARCAR (x) … NÃO DISPONÍVEIS NOS PAINÉIS
@@ -14668,6 +14799,7 @@ def _nota_txt_formula(cel, lims=None):
 
 # ---------------------------------------------------------------- V414: sinal de mercado (folha Compra, L12:N18)
 FICH_SINAL_M = os.path.join(PASTA_AUX, BASE + "_sinal_mercado.json")
+SM_MINUTOS = 30          # V471
 SM_IND = {"^GSPC": "S&P 500", "^STOXX": "STOXX 600"}
 SM_NIVEIS = [(-3.5, "Compra fortemente desaconselhada", "C00000"),          # V439: 5 patamares outra vez
              (-1.5, "Compra mediamente desaconselhada", "ED7D31"),
@@ -14738,11 +14870,13 @@ def _sm_calcular(cl):
 
 
 def sinal_mercado(forcar=False):
-    """V414: sinal de mercado do dia (guardado em _sinal_mercado.json; recalculado 1 vez por dia ou com forcar)."""
+    """V414: sinal de mercado (guardado em _sinal_mercado.json). V471: recalculado se tiver mais de SM_MINUTOS, com os
+    preços do momento (durante o dia, a cotação de hoje conta como se fosse o fecho)."""
     import pandas as pd
     hoje = datetime.now().strftime("%Y-%m-%d")
     c_ = _ler_json(FICH_SINAL_M, {})
-    if c_.get("dia") == hoje and not forcar and c_.get("nivel") and c_.get("v") == 439:   # V439: 5 níveis
+    if (c_.get("dia") == hoje and not forcar and c_.get("nivel") and c_.get("v") == 439   # V439: 5 níveis
+            and 0 <= time.time() - (c_.get("ts") or 0) < SM_MINUTOS * 60):                  # V471: era 1 vez por dia
         return c_
     try:
         cl = _sm_baixar()
@@ -14770,7 +14904,8 @@ def sinal_mercado(forcar=False):
                 porq.append(f"{nm} {k['r10']:+.1%} em 10 dias, {k['d200']:+.0%} da média de 200 d, RSI {k['rsi']:.0f}")
         if "vix" in comp:
             porq.append(f"VIX {comp['vix']:.0f}")
-        c_ = {"v": 439, "dia": hoje, "data": s_.index[-1].strftime("%d/%m/%Y"), "pontos": sc, "nivel": nome, "cor": cor,
+        c_ = {"v": 439, "dia": hoje, "ts": int(time.time()),
+              "data": s_.index[-1].strftime("%d/%m/%Y") + (f" {datetime.now():%H:%M}" if s_.index[-1].strftime("%Y-%m-%d") == hoje else ""), "pontos": sc, "nivel": nome, "cor": cor,
               "porque": " · ".join(porq), "hist": hist}
         _gravar_json(FICH_SINAL_M, c_)
         registo(f"sinal de mercado: {nome} ({sc:+.1f})")
@@ -15001,7 +15136,7 @@ def _sm_celulas(sm):
     return [("L12", "Sinal de mercado (S&P 500 + STOXX 600 + VIX)", 10, True, "1F4E79"),
             ("L13", "●", 44, False, sm["cor"]),
             ("M13", sm["nivel"], 11, True, sm["cor"]),
-            ("M14", f"{sm['pontos']:+.1f} pontos (−8 a +8) · fecho de {sm['data']}", 9, False, "595959"),
+            ("M14", f"{sm['pontos']:+.1f} pontos (−8 a +8) · {'preços de' if ':' in sm['data'] else 'fecho de'} {sm['data']}", 9, False, "595959"),
             ("L16", sm.get("porque", ""), 9, False, "595959"),
             ("L17", "S&P 500 3 meses depois (sextas desde 2003): " + lin([n for _, n, _ in SM_NIVEIS[::-1][:2]]), 9, False, "595959"),
             ("L18", lin([n for _, n, _ in SM_NIVEIS[::-1][2:]])
@@ -18763,10 +18898,11 @@ PAR_LINHAS = [("m6", "mom6", "Subida em 6 meses: mínimo (%)", True),           
               ("mn", "qual", "Qualidade do negócio: mínimo (0-5)", False),                 # V285
               ("mq", "saude_n", "Saúde financeira: mínimo (0-5)", False),                  # V283
               ("mg", "nota_glob", "Nota Global: mínimo (0-5)", False),                     # V283
-              ("mr", "rentab", "Rentabilidade: mínimo (%/ano)", True),                   # V279
+              ("mr", "rentab", "Rentabilidade (col. T, ponderada pela meia-vida): mínimo (%/ano)", True),   # V279
               ("vx", "vol1a", "Volatilidade do último ano: MÁXIMO (%)", True),          # V279: máximo
               ("bx", "beta", "Beta: MÁXIMO (1 = oscila como o mercado)", False)]       # V280: máximo
 PAR_MAX = {"vx", "bx", "pj"}
+PAR_MR_ANT = "Rentabilidade: mínimo (%/ano)"          # V472: nome até à V471 (ao encontrá-lo, passa ao nome e aos mínimos novos)
 PAR_CURTO = {"m6": "Sub 6 meses", "m1": "Sub 1 ano", "m5": "Sub méd 5 anos", "m10": "Sub méd 10 anos",   # V325
              "ms": "Sub méd sempre", "mt": "Fator tend.", "mp": "Nível preço", "pj": "Preço/justo",
              "mh": "Nota Neg./Preço", "mn": "Qualidade", "mq": "Saúde Finan.", "mg": "Nota Global", "mr": "Rentab.",
@@ -18774,10 +18910,12 @@ PAR_CURTO = {"m6": "Sub 6 meses", "m1": "Sub 1 ano", "m5": "Sub méd 5 anos", "m
 PAR_CAMPO_E = {}                                      # V282: (campo diferente nos ETFs, se for preciso)                                      # V279: critérios que são máximos (o valor tem de ser ≤)
 PAR_PADRAO = {   # V302: por defeito = os critérios do Miguel em 04/12/2026
     "a": {"m6": -0.15, "m1": 0.10, "m5": 0.10, "m10": 0.10, "ms": 0.10, "mt": 0.8, "mp": 3, "pj": 0.95, "mh": 3, "mn": None,
-          "mq": 2, "mg": 3, "mr": 0.10, "vx": 0.40, "bx": 2},
+          "mq": 2, "mg": 3, "mr": 0.20, "vx": 0.40, "bx": 2},
     "e": {"m6": 0.0, "m1": 0.10, "m5": 0.10, "m10": 0.10, "ms": 0.10, "mt": 1.0, "mp": None, "pj": None, "mh": 3, "mn": None,
-          "mq": None, "mg": 3, "mr": 0.10, "vx": 0.30, "bx": 2}, "x_tend": ""}
+          "mq": None, "mg": 3, "mr": 0.15, "vx": 0.30, "bx": 2}, "x_tend": ""}
 PAR = json.loads(json.dumps(PAR_PADRAO))
+PAR_MR_EXPL = ("Coluna T das folhas Ações / ETFs (a que ordena): média dos rendimentos mensais, com mais peso aos recentes pela "
+               "meia-vida. Por defeito: ações 20%, ETFs 15%.")
 PAR_TEND_TXT = "Rentabilidade × fator de tendência (x)"
 
 
@@ -18805,8 +18943,19 @@ def carregar_par(ex=None):
     except BaseException:
         return
     lidos = False
-    for lin in r:
+    for i_, lin in enumerate(r):
         nome_ = txt(lin[0])
+        if nome_ == PAR_MR_ANT:                      # V472: uma só vez: nome novo e mínimos 20% / 15% (pedido)
+            nome_ = next(rot for k, _, rot, _ in PAR_LINHAS if k == "mr")
+            a_, e_ = PAR_PADRAO["a"]["mr"], PAR_PADRAO["e"]["mr"]
+            lin = [nome_, a_, e_]
+            try:
+                if getattr(ex, "modo", "") == "pywin32":
+                    ex.ops([{"op": "escrever", "folha": FOLHA_PAR, "rng": f"B{5 + i_}:G{5 + i_}",
+                             "valores": [[nome_, a_, e_, PAR_MR_EXPL, a_, e_]]}], guardar=True)
+                print("Critérios: Rentabilidade (col. T) mínima: ações 20%, ETFs 15%.")
+            except Exception as e__:
+                print("   aviso: folha Critérios:", e__)
         for k, _, rot, pct in PAR_LINHAS:
             if nome_ == rot:
                 lidos = True
@@ -18968,7 +19117,7 @@ def folha_parametros(wb):
                   "não conta.",
             "mq": "Coluna «Saúde financeira (0-5)» (dívida, liquidez, etc.). Os ETFs não a têm: não conta.",
             "mg": "Coluna «Nota Global» (Negócio/Preço + Ganhos, pesos da folha Ponderações).",
-            "mr": "A Rentabilidade (a que ordena): por omissão 10%/ano.",
+            "mr": PAR_MR_EXPL,
             "vx": "MÁXIMO: desvio-padrão anual das variações diárias do último ano (p. ex. 40% = fora as muito voláteis).",
             "bx": "MÁXIMO: coluna «Beta» (p. ex. 1,5 = fora as que oscilam 50% mais do que o mercado). No Simulador e na "
                   "Evolução não há beta das datas passadas: não conta."}
@@ -23520,7 +23669,7 @@ def acao_do_botao(arg):
     for chave, padrao, txt_ in (
             ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("ganhos", "://ganhos", "Recalcular notas dos ganhos"), ("moedas", "://moedas", "Moedas"), 
             ("ordenar", "ordenar", "Ordenar"),
-            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
+            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("valores", "://valores", "Calcular valorizações"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
             ("procurar", "procurar", "Procurar"), ("top", "://listat212", "Lista da Trading 212"), ("top", "://top", "Mais significativas"),
             ("base", "://base", "Lista base"), ("acrescentar", "acrescentar", "Acrescentar marcados"),
             ("precos", "precos", "Atualizar preços"), ("modo", "://modo", "Mudar de bolsa e atualizar tudo"),
