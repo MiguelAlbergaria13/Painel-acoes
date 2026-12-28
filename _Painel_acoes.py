@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V476", "28/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V479", "28/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3193,6 +3193,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
           "BF8F00", "7F6000", 9)                   # V334
     ws.merge_cells("R4:T4")
+    if idx == 1:                                  # V478
+        botao_junto(ws, "W2:Y2", "⇄ TROCAR COTAÇÕES PARADAS", f"{PROTOCOLO}://trocarcot", "7030A0", "4B1F6F", 9)
     botao_junto(ws, "W4:Y4", "↻ CALCULAR VALORIZAÇÕES", f"{PROTOCOLO}://valores/{idx}", "2E75B6", "1F4E79", 9)   # V471
     ws.row_dimensions[5].height = 26
     m5_, p5_ = ((estado or {}).get("semint") or {}).get(idx, (0.05, None))      # V471: ficam os que lá estavam
@@ -7194,7 +7196,7 @@ def valores_eur(linhas):
         d.pop("_info_vazia", None)
 
 
-def incluir_novos(novos):
+def incluir_novos(novos, trocas=None):
     """Depois do ➕ ACRESCENTAR: vai buscar já os dados dos títulos novos e põe-nos nas folhas Ações / ETFs (as outras
     linhas ficam como estão, com os valores do último ▶ ATUALIZAR / ↻ PREÇOS)."""
     global REF, LP_MIN
@@ -7214,6 +7216,11 @@ def incluir_novos(novos):
             raise SystemExit("As colunas do painel não são as desta versão: carrega em ▶ ATUALIZAR (os títulos já "
                              "estão na folha Acrescentados e entram aí).")
         folhas[idx] = [linha_lida(chaves, v) for v in tabela[1:] if txt(linha_lida(chaves, v).get("ticker"))]
+    trocas, saem = trocas or {}, []                       # V478: {ticker novo: ticker antigo}: o novo fica no lugar do antigo
+    if trocas:
+        antigos_ = set(trocas.values())
+        saem = [d for d in folhas[1] if txt(d.get("ticker")).upper() in antigos_]
+        folhas[1] = [d for d in folhas[1] if txt(d.get("ticker")).upper() not in antigos_]
     titulos = [(n, c, t, b) for n, c, t, b, tipo in novos]
     print(f"A ir buscar os dados de {len(novos)} título(s) novo(s)...")
     eur = bolsas_alt([(n, c, t, b, tipo == "ETF") for n, c, t, b, tipo in novos])
@@ -7251,12 +7258,39 @@ def incluir_novos(novos):
                     linhas[k] = d
         except Exception as e:
             print("   aviso: verificação:", e)
+    if trocas:                                            # sem preço ou sem história: não se troca, fica o que estava
+        mau = [k for k, d in enumerate(linhas) if not d.get("preco") or d.get("max0") is None]
+        for k in mau:
+            print(f"   {novos[k][0]} ({novos[k][2]}): sem dados; fica a cotação antiga.")
+        feitos_ = {novos[k][2].upper() for k in range(len(novos)) if k not in mau}
+        novos, linhas = [a for k, a in enumerate(novos) if k not in mau], [d for k, d in enumerate(linhas) if k not in mau]
+        trocas = {n_: v_ for n_, v_ in trocas.items() if n_ in feitos_}
+        folhas[1] += [d for d in saem if txt(d.get("ticker")).upper() not in set(trocas.values())]
+        if not novos:
+            print("Nada foi trocado.")
+            return
     valores_eur(linhas)
     completar_longo(linhas)                               # V469
     for d in linhas:
         folhas[2 if d.get("tipo") == "ETF" else 1].append(d)
     pontuar_etfs(folhas[2])
     criterios, acrescentados, estado = ler_estado()
+    if trocas:
+        ant_ = {v_: n_ for n_, v_ in trocas.items()}
+        por_n = {a[2].upper(): a for a in novos}
+        lista_ = [por_n[ant_[a[2].upper()]] if a[2].upper() in ant_ else a for a in acrescentados]
+        lista_ += [a for a in novos if a[2].upper() not in {x[2].upper() for x in lista_}]
+        fora_ = [t_ for t_ in ant_ if t_ not in {a[2].upper() for a in acrescentados}]
+        if fora_:                                         # os da lista do script: ficam apagados, para não voltarem
+            m_ = dict(apag_mao())
+            for t_ in fora_:
+                m_[t_] = [por_n[ant_[t_]][0], "Ação", datetime.now().strftime("%d/%m/%Y")]
+            apag_mao_gravar(m_)
+        acrescentados = lista_
+        guardar_copia_acr(lista_)
+        for t_ in ant_:
+            _id_guardados().pop(t_, None)
+        registo("cotações trocadas: " + "; ".join(f"{v_} -> {n_}" for n_, v_ in trocas.items()))
     carregar_pesos(ex)                                    # V247: as Ponderações como estão (antes ficavam as de omissão)
     carregar_simulador(ex)                                # V213: o que está escrito no Simulador e no Histórico
     try:                                                  # V469: Rentabilidade e nota pelos ganhos logo (só cotações dos novos)
@@ -7266,7 +7300,7 @@ def incluir_novos(novos):
     except Exception as e:
         print("   aviso: nota pelos ganhos dos novos:", e)
     base = re.sub(r" · \+\d+ acrescentado.*$", "", txt(r[2][0][0]) or "Atualizado")
-    texto = base + f" · +{len(novos)} acrescentado(s) em {datetime.now():%d/%m/%Y %H:%M}"
+    texto = base + f" · +{len(novos)} {'trocado(s)' if trocas else 'acrescentado(s)'} em {datetime.now():%d/%m/%Y %H:%M}"
     wb = construir(folhas[1], texto, folhas[2], criterios, acrescentados, estado)
     apagados_foto(folhas[1], folhas[2])                   # V251
     guardar_e_abrir(wb)
@@ -7579,48 +7613,284 @@ def _t212_simbolos_yahoo(c):
     return [b + T212_BOLSA[l_]] if l_ in T212_BOLSA else []
 
 
-def _t212_provar(itens):
-    """V456: última verificação antes de criar uma pie. itens = [(chave, linha do painel, instrumento da Trading 212)].
-    Pede ao Yahoo as cotações dos DOIS lados e só aprova se for mesmo a mesma empresa: o nome na Trading 212 tem de bater
-    com o do painel ou com o do Yahoo, E o preço das duas cotações, em euros, tem de ser o mesmo. Sem prova, fica de
-    fora (também se o Yahoo não responder). -> {chave: (ok, motivo)}"""
-    simb = {}
-    for ch, d, c in itens:
-        simb[ch] = (txt(d.get("ticker")).upper(), [x.upper() for x in _t212_simbolos_yahoo(c)])
+# ---------------------------------------------------------------- V478: confirmação noutro site (OpenFIGI, da Bloomberg)
+FIGI_BOLSA = {"US": "", "UN": "", "UW": "", "UQ": "", "UR": "", "UA": "", "LN": ".L", "AV": ".VI", "GY": ".DE", "FP": ".PA",
+              "NA": ".AS", "IM": ".MI", "SM": ".MC", "SQ": ".MC", "SW": ".SW", "SE": ".SW", "VX": ".SW", "SS": ".ST", "DC": ".CO", "NO": ".OL",
+              "FH": ".HE", "BB": ".BR", "PL": ".LS", "ID": ".IR", "GA": ".AT", "PW": ".WA", "HK": ".HK", "JT": ".T", "JP": ".T",
+              "CT": ".TO", "CN": ".TO", "AT": ".AX", "AU": ".AX", "SP": ".SI", "HB": ".BD", "CP": ".PR"}
+ID_TOL = 0.10            # até 10% de diferença entre o preço do painel e o da bolsa principal: aceita-se (regra do Miguel)
+ID_MULT = [0.02, 0.04, 0.05] + RATIOS_ADR + [20, 25, 50]      # ADR: 1 recibo = várias ações
+FICH_ID = os.path.join(PASTA_AUX, BASE + "_confirmacao.json")
+_ID = {"g": None}
+
+
+def _figi_fich():
+    return os.path.join(PASTA_LOCAL, BASE + "_figi.json")
+
+
+def _figi(isins, max_pedidos=20):
+    """{ISIN: {"t": [códigos], "n": [nomes], "y": [tickers do Yahoo]}} do OpenFIGI (grátis, sem chave: 10 por pedido, 25
+    pedidos por minuto). Guardado no PC 90 dias. ISIN sem resposta: não vem."""
+    import urllib.request
+    g, hoje = _ler_json(_figi_fich(), {}) or {}, time.time()
+    faltam = [x for x in dict.fromkeys(isins) if x and hoje - (g.get(x) or {}).get("q", 0) > 90 * 86400]
+    novos = 0
+    for k in range(0, min(len(faltam), 10 * max_pedidos), 10):
+        lote = faltam[k:k + 10]
+        try:
+            req = urllib.request.Request("https://api.openfigi.com/v3/mapping", method="POST",
+                                         data=json.dumps([{"idType": "ID_ISIN", "idValue": x} for x in lote]).encode(),
+                                         headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=20) as f:
+                r = json.loads(f.read().decode("utf-8"))
+        except Exception as e:                         # muitos pedidos ou sem rede: fica para a próxima
+            registo(f"OpenFIGI: {e}")
+            break
+        for x, v in zip(lote, r if isinstance(r, list) else []):
+            ls = v.get("data") or []
+            y = []
+            for q in ls:
+                suf, t = FIGI_BOLSA.get(txt(q.get("exchCode"))), txt(q.get("ticker")).upper()
+                if suf is None or not t:
+                    continue
+                if suf == ".HK":
+                    t = t.zfill(4)
+                y.append(t.replace("/", "-").replace(" ", "-") + suf)
+            g[x] = {"q": hoje, "t": sorted({txt(q.get("ticker")).upper() for q in ls if q.get("ticker")}),
+                    "n": sorted({txt(q.get("name")) for q in ls if q.get("name")})[:6], "y": list(dict.fromkeys(y))[:12]}
+            novos += 1
+    if novos:
+        _gravar_json(_figi_fich(), g)
+    return {x: g[x] for x in isins if x in g}
+
+
+def _identidade(pares, max_pedidos=20):
+    """V478: pares = [(linha do painel, ISIN)] -> {TICKER: {...}}. Confirma a empresa no OpenFIGI (o código do painel tem de
+    estar entre os códigos desse ISIN, ou o nome bater) e compara o preço do painel, em euros, com o da bolsa principal.
+    "fig": 2 código confirmado · 1 só o nome · 0 é outra empresa · None sem resposta;  "ok": True até 10% de diferença ·
+    False acima, ou outra empresa · None não deu para confirmar."""
+    fg = _figi([x for _, x in pares], max_pedidos)
+    pedir = {txt(d.get("ticker")).upper() for d, x in pares if x in fg}
+    for _, x in pares:
+        pedir |= set((fg.get(x) or {}).get("y") or [])
     try:
-        yq = _yahoo_quotes(sorted({x for a, b in simb.values() for x in [a] + b if x}))
+        yq = _yahoo_quotes(sorted(pedir)) if pedir else {}
     except Exception as e:
         print("   aviso: Yahoo:", e)
         yq = {}
     fx = taxas_eur({q.get("currency") for q in yq.values() if q.get("currency")}) if yq else {}
+    ag, out = time.time(), {}
 
     def eur(q):
-        p, f = _num((q or {}).get("regularMarketPrice")), fx.get((q or {}).get("currency"), (None, None))[1]
-        return p * f if p and f else None
-    res = {}
-    for ch, d, c in itens:
-        tk, outros = simb[ch]
-        q1 = yq.get(tk)
+        pr, f = _num((q or {}).get("regularMarketPrice")), fx.get((q or {}).get("currency"), (None, None))[1]
+        return pr * f if pr and f else None
+    for d, x in pares:
+        tk = txt(d.get("ticker")).upper()
+        v, q1 = fg.get(x), yq.get(tk) or {}
+        if not v:
+            out[tk] = {"ok": None, "fig": None, "isin": x}
+            continue
+        nomes = [d.get("nome"), q1.get("longName"), q1.get("shortName")]
+        base = tk.split(".")[0]
+        fig = 2 if base in v["t"] or base.replace("-", "/") in v["t"] else max([_nomes_batem(n, nomes) for n in v["n"]] or [0]) and 1
         p1 = eur(q1)
-        if not p1:
-            res[ch] = (False, "sem cotação no Yahoo para confirmar")
-            continue
-        nome = _nomes_batem(c.get("name"), [d.get("nome"), q1.get("longName"), q1.get("shortName")])
-        if tk in outros:                             # é a mesma cotação dos dois lados: basta o nome
-            res[ch] = (True, "") if nome else (False, f"o nome não bate: na Trading 212 é «{txt(c.get('name'))}»")
-            continue
-        q2 = next((yq[x] for x in outros if eur(yq.get(x))), None)
-        p2 = eur(q2)
-        if not nome:
+        cand = []
+        for y in v["y"]:
+            q = yq.get(y)
+            p_ = eur(q)
+            if not p_ or ag - (_num(q.get("regularMarketTime")) or ag) > 8 * 86400:       # sem preço, ou parada há mais de 8 dias
+                continue
+            if not max(_nomes_batem(n, [q.get("longName"), q.get("shortName")]) for n in v["n"] + [d.get("nome")]):
+                continue                               # o mesmo código, outra empresa (VIG em Nova Iorque é um fundo)
+            cand.append((p_ * (_num(q.get("averageDailyVolume3Month")) or 0), y, p_))
+        r_ = {"fig": fig, "isin": x, "ok": None, "pp": round(p1, 4) if p1 else None}
+        if cand:
+            neg, y, pm = max(cand)
+            r_.update(main=y, pm=round(pm, 4), neg=round(neg))
+            if p1:
+                k = 1 if fig == 2 else min(ID_MULT, key=lambda m: abs(p1 / pm / m - 1))
+                dif = p1 / pm / k - 1
+                tol = ID_TOL if fig == 2 or k == 1 else 0.05       # noutro múltiplo (ADR), mais apertado
+                r_.update(k=k, dif=round(dif, 4), ok=abs(dif) <= tol)
+        if fig == 0:
+            r_["ok"] = False
+        out[tk] = r_
+    return out
+
+
+def _id_guardados():
+    """{TICKER: resultado} da última confirmação de cada título."""
+    if _ID["g"] is None:
+        _ID["g"] = _ler_json(FICH_ID, {}) or {}
+    return _ID["g"]
+
+
+def _id_motivo(tk):
+    """«porque não»: texto curto se o título está por confirmar; senão None."""
+    v = _id_guardados().get(txt(tk).upper())
+    if not v or v.get("ok") is not False:
+        return None
+    if v.get("fig") == 0:
+        return "outra empresa?"
+    return f"preço {v['dif']:+.0%} da bolsa principal ({v['main']})" if v.get("main") else "por confirmar"
+
+
+def confirmar_titulos(linhas, etfs, max_pedidos=20):
+    """V478: em cada ▶ ATUALIZAR confirma noutro site (OpenFIGI) e na bolsa principal os títulos que estão na Trading 212 (é de
+    lá o ISIN). Primeiro os que cumprem os critérios e os que tens; os outros, até 200 novos de cada vez. 1 vez por dia cada."""
+    try:
+        insts = _t212_instrumentos() if _t212_tem_chave() else None
+    except BaseException as e:
+        print("   aviso: confirmação dos títulos: lista da Trading 212:", e)
+        return
+    if not insts:
+        return
+    try:
+        g, hoje = _id_guardados(), datetime.now().strftime("%Y-%m-%d")
+        por_curto, por_t = {}, {}
+        for c in insts:
+            por_curto.setdefault(txt(c.get("shortName")).upper(), []).append(c)
+            por_t[txt(c.get("ticker"))] = c
+        todos = [({**d, "tipo": "ETF" if e else "Ação"}) for e, ls in ((0, linhas), (1, etfs)) for d in ls if txt(d.get("ticker"))]
+        todos.sort(key=lambda d: not (txt(d.get("entra")).startswith("✔") or e_detido(d.get("det"))))
+        conhecidos = _ler_json(_figi_fich(), {}) or {}
+        pares, novos = [], 0
+        for d in todos:
+            if (g.get(txt(d["ticker"]).upper()) or {}).get("dia") == hoje:
+                continue
+            c = por_t.get(_t212_ticker(d, insts, por_curto) or "")
+            x = txt((c or {}).get("isin")).upper()
+            if not x:
+                continue
+            if x not in conhecidos:
+                novos += 1
+                if novos > 10 * max_pedidos:
+                    continue
+            pares.append((d, x))
+        if pares:
+            print(f"A confirmar {len(pares)} títulos no OpenFIGI e na bolsa principal...")
+            for t, v in _identidade(pares, max_pedidos).items():
+                if v.get("ok") is not None or t not in g:
+                    g[t] = {**v, "dia": hoje if v.get("fig") is not None else None}
+        vivos = {txt(d["ticker"]).upper(): d for d in todos}
+        for t in [t for t in g if t not in vivos]:
+            del g[t]
+        _gravar_json(FICH_ID, g)
+        maus = [t for t, v in g.items() if v.get("ok") is False]
+        bons = sum(v.get("ok") is True for v in g.values())
+        print(f"   confirmados: {bons}; por confirmar (mais de 10% de diferença ou outra empresa): {len(maus)}"
+              + (": " + "; ".join(f"{txt(vivos[t].get('nome'))[:24]} ({t}): {_id_motivo(t)}" for t in maus[:12]) if maus else "")
+              + f"; ainda sem confirmação: {len(vivos) - bons - len(maus)}.")
+        registo(f"confirmação: {bons} certos, {len(maus)} por confirmar: " + "; ".join(f"{t} {_id_motivo(t)}" for t in maus[:40]))
+    except Exception as e:
+        print("   aviso: confirmação dos títulos:", e)
+        registo(f"confirmação: {type(e).__name__}: {e}")
+
+
+T212_MARCA = {}          # V478: ticker da Trading 212 -> o que foi confirmado (janela das pies)
+
+
+def _t212_provar(itens):
+    """V456/V478: última verificação antes de criar uma pie. itens = [(chave, linha do painel, instrumento da Trading 212)].
+    O nome na Trading 212 tem de bater com o do painel; o OpenFIGI tem de dizer que esse ISIN é a mesma empresa; e o preço do
+    painel, em euros, não pode diferir mais de 10% do da bolsa principal. Sem prova, fica de fora. -> {chave: (ok, motivo)}"""
+    ids = _identidade([(d, txt(c.get("isin")).upper()) for _, d, c in itens])
+    res, falhou2 = {}, 0
+    for ch, d, c in itens:
+        v = ids.get(txt(d.get("ticker")).upper()) or {}
+        nome = _nomes_batem(c.get("name"), [d.get("nome")])
+        if v.get("fig") is None:
+            res[ch] = (False, "o OpenFIGI não respondeu para confirmar a empresa: tenta outra vez daqui a 1 minuto")
+        elif v["fig"] == 0 or (not nome and v["fig"] != 2):
             res[ch] = (False, f"o nome não bate: na Trading 212 é «{txt(c.get('name'))}»")
-        elif not p2:
-            res[ch] = (False, "sem cotação da listagem da Trading 212 para comparar o preço")
+        elif v.get("ok") is None:
+            res[ch] = (False, "sem cotação da bolsa principal para comparar o preço")
+        elif not v["ok"]:
+            res[ch] = (False, f"o preço não bate: {v['pp']:.2f} € no painel, {v['pm'] * v.get('k', 1):.2f} € na bolsa principal ({v['main']})."
+                              " Usa ⇄ TROCAR COTAÇÕES na folha Ações")
         else:
-            r, lim = p2 / p1, 0.05 if nome == 2 else 0.02
-            adr = nome == 2 and min(abs(r / k - 1) for k in RATIOS_ADR) < 0.03
-            res[ch] = ((True, "") if abs(r - 1) < lim or adr else
-                       (False, f"o preço não bate ({p1:.2f} € no painel, {p2:.2f} € na listagem da Trading 212)"))
+            res[ch] = (True, "")
+            m_ = "✔ OpenFIGI" + ("" if v["fig"] == 2 else " (nome)") + f", preço {v['dif']:+.1%}" + (f" (ADR {v['k']:g}:1)" if v.get("k", 1) != 1 else "")
+            if falhou2 < 4:                            # 2.ª fonte de preços (FMP / Stooq), se houver chave
+                try:
+                    s_, nm_ = fonte2_diario(v["main"], 15)
+                    p2 = float(s_.iloc[-1]) if s_ is not None and len(s_) else None
+                    q_ = _yahoo_quotes([v["main"]]).get(v["main"]) if p2 else None
+                    py = _num((q_ or {}).get("regularMarketPrice"))
+                    if p2 and py:
+                        dd = min((p2 / py / m - 1 for m in (1, 100, 0.01)), key=abs)
+                        if abs(dd) > ID_TOL:
+                            res[ch] = (False, f"o preço do {nm_} difere {dd:+.0%} do Yahoo em {v['main']}: confirma à mão")
+                        else:
+                            m_ += f", {nm_}"
+                    else:
+                        falhou2 += 1
+                except Exception:
+                    falhou2 += 1
+            T212_MARCA[txt(c.get("ticker"))] = m_
     return res
+
+
+def trocar_cotacoes():
+    """V478: ⇄ TROCAR COTAÇÕES (folha Ações): os títulos seguidos por uma cotação parada ou com pouco negócio passam para a da
+    bolsa principal da mesma empresa (o mesmo ISIN no OpenFIGI). Com x na coluna A: só esses; sem x: os que estão por
+    confirmar, os do mercado OTC americano e os que cumprem os critérios com pouco negócio. Pede confirmação."""
+    ex = Excel(FICHEIRO)
+    ultima = get_column_letter(len(COLS))
+    linhas = linhas_por_cabecalho(ex.ops([{"op": "ler", "folha": 1, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0], 1)
+    num = lambda v: v if isinstance(v, (int, float)) else None
+    pouco = lambda d: (num(d.get("valor_tx")) or 0) < 0.02 and "principal:" not in txt(d.get("bolsa"))
+    com_x = [d for d in linhas if txt(d.get("sel")).lower() == "x"]
+    alvo = com_x or [d for d in linhas if _id_motivo(d.get("ticker")) or (pouco(d) and (
+        "OTC" in txt(d.get("bolsa")) or txt(d.get("entra")).startswith("✔")))]
+    alvo = [d for d in alvo if not e_detido(d.get("det")) and not e_ponto(d)]
+    if not alvo:
+        raise SystemExit("Nenhuma ação com a cotação por trocar.")
+    insts = _t212_instrumentos()
+    por_curto = {}
+    for c in insts:
+        por_curto.setdefault(txt(c.get("shortName")).upper(), []).append(c)
+    por_t = {txt(c.get("ticker")): c for c in insts}
+    pares, sem = [], []
+    for d in alvo:
+        x = txt((por_t.get(_t212_ticker({**d, "tipo": "Ação"}, insts, por_curto) or "") or {}).get("isin")).upper()
+        (pares if x else sem).append((d, x))
+    print(f"{len(alvo)} ação(ões) a rever; {len(sem)} não estão na Trading 212 (sem ISIN para provar: ficam como estão).")
+    ids = _identidade(pares)
+    ja = {txt(d.get("ticker")).upper() for d in linhas}
+    trocas = []
+    for d, _ in pares:
+        t = txt(d.get("ticker")).upper()
+        v = ids.get(t) or {}
+        if v.get("fig") != 2 or not v.get("main") or v["main"] == t or v["main"] in ja or (v.get("neg") or 0) <= 50000:
+            continue                                   # só o mesmo ISIN exato: um ADR é outro título (1 recibo = várias ações)
+        novo_ = {**d, "ticker": v["main"], "codigo": v["main"].split(".")[0], "bolsa": nome_bolsa(v["main"]), "tipo": "Ação"}
+        t2_ = _t212_ticker(novo_, insts, por_curto)
+        if txt((por_t.get(t2_ or "") or {}).get("isin")).upper() != v["isin"]:
+            print(f"   {txt(_nome_de(d.get('nome')))} ({t}): a Trading 212 não reconhece {v['main']}; fica como está.")
+            continue
+        trocas.append((d, v))
+    if not trocas:
+        raise SystemExit("Nenhuma troca segura encontrada (só se troca com o mesmo ISIN confirmado no OpenFIGI).")
+    lst = [f"{txt(_nome_de(d.get('nome')))[:30]}: {txt(d.get('ticker'))} → {v['main']}"
+           + (f"   ({v['pp']:.2f} € → {v['pm']:.2f} €)" if v.get("pp") else "") for d, v in trocas]
+    print("\n".join(lst))
+    try:
+        from tkinter import Tk, messagebox
+        w = Tk()
+        w.withdraw()
+        w.attributes("-topmost", True)
+        ok = messagebox.askyesno("Trocar cotações", f"Trocar a cotação de {len(trocas)} ação(ões) pela da bolsa principal da mesma empresa "
+                                 "(mesmo ISIN)?\n\n" + "\n".join(lst[:30]) + (f"\n… e mais {len(lst) - 30}" if len(lst) > 30 else ""), parent=w)
+        w.destroy()
+    except Exception:
+        ok = False
+        print("Não consegui mostrar a janela de confirmação: nada foi trocado.")
+    if not ok:
+        print("Cancelado: nada foi trocado.")
+        return
+    novos = [(txt(_nome_de(d.get("nome"))), v["main"].split(".")[0], v["main"], nome_bolsa(v["main"]), "Ação") for d, v in trocas]
+    incluir_novos(novos, {v["main"].upper(): txt(d.get("ticker")).upper() for d, v in trocas})
 
 
 def _t212_ticker(d, insts, por_curto):
@@ -7842,7 +8112,7 @@ def _t212_pies(grupos, lin_f, modo="s"):
 
 
 def _t212_enviar(pies, falta, confirmar=True):
-    txt_c = "\n\n".join(f"{n}:\n" + "\n".join(f"  {v:.1%}  {T212_INFO.get(k) or k}" for k, v in sorted(sh.items(), key=lambda x: -x[1])[:25])
+    txt_c = "\n\n".join(f"{n}:\n" + "\n".join(f"  {v:.1%}  {T212_INFO.get(k) or k}" + (f" · {T212_MARCA[k]}" if k in T212_MARCA else "") for k, v in sorted(sh.items(), key=lambda x: -x[1])[:25])
                          + (f"\n  … e mais {len(sh) - 25}" if len(sh) > 25 else "") for n, sh in pies)
     if falta:
         txt_f = ("ATENÇÃO, ficam de fora (o peso deles divide-se pelos outros):\n  " + "\n  ".join(falta[:15])
@@ -7858,7 +8128,8 @@ def _t212_enviar(pies, falta, confirmar=True):
         w.withdraw()
         w.attributes("-topmost", True)
         ok = messagebox.askyesno("Enviar PIES para a Trading212", "Criar estas pies na Trading212 (conta real)?\n\n"
-                                 + txt_c[:3500] + "\n\nConfirma os nomes. Só cria as pies: não compra nada.", parent=w)
+                                 + txt_c[:3500] + "\n\n✔ OpenFIGI = empresa confirmada noutro site (Bloomberg); a % é a diferença do preço do painel para a bolsa "
+                                 "principal.\nConfirma os nomes. Só cria as pies: não compra nada.", parent=w)
         w.destroy()
       except Exception:
         ok = False
@@ -8112,6 +8383,12 @@ def _abaixo(med, lim, pond, limp):
             or (pond is not None and limp is not None and pond < limp - 1e-12))
 
 
+def _nova_negativa(pond, limp):
+    """V477: título com menos de 5 anos de bolsa: só se marca se a média ponderada (col. T) for negativa (e abaixo do mínimo
+    escrito). As outras novas continuam protegidas."""
+    return pond is not None and limp is not None and pond < min(limp, 0.0) - 1e-12
+
+
 def _limites_txt(lim, limp):
     return " ou ".join(([f"média (6 meses, 1, 5 e 10 anos) abaixo de {lim:.1%}"] if lim is not None else [])
                        + ([f"média ponderada abaixo de {limp:.1%}"] if limp is not None else [])).replace(".", ",")
@@ -8162,7 +8439,7 @@ def marcar_sem_interesse(idx):
             if baixo:
                 n_etf += 1
             col_a.append([None if txt(a0).lower() == "x" else a0])
-        elif baixo and _num_ou(lin[ik["val5"]]) is None:
+        elif baixo and _num_ou(lin[ik["val5"]]) is None and not _nova_negativa(pond, limp):
             n_nov += 1                              # V455: menos de 5 anos de bolsa: não se marca (e sai o x de antes)
             col_a.append([None])
         elif baixo:
@@ -8180,7 +8457,7 @@ def marcar_sem_interesse(idx):
     print(f"{len(marc)} título(s) com {_limites_txt(lim, limp)} marcados com x na coluna A"
           + (f" ({ponto} «.» não marcados)" if ponto else "")
           + (f" ({n_etf} ações dos ETFs abaixo do limite não marcadas: contam para as notas dos ETFs)" if n_etf else "")
-          + (f" ({n_nov} com menos de 5 anos de bolsa não marcados)" if n_nov else "")
+          + (f" ({n_nov} com menos de 5 anos de bolsa e sem a média ponderada negativa não marcados)" if n_nov else "")
           + ". Estão à vista todas as linhas.")
     for m_ in marc[:40]:
         print("   ·", m_)
@@ -9016,7 +9293,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -10555,7 +10832,7 @@ def ler_estado():
             for pf in (FOLHA_PROC, FOLHA_PROC_ETF):
                 cels = (P_TXT, P_CRIT, P_REG, P_N)
                 r = tentar([{"op": "ler", "folha": pf, "rng": f"J{L_TAB}:Q{L_TAB}"}] +
-                           [{"op": "ler", "folha": pf, "rng": c} for c in cels + (P_MINM, P_MINP, "P5")])
+                           [{"op": "ler", "folha": pf, "rng": c} for c in cels + (P_MINM, P_MINP, "P5", "K5")])
                 if r and txt(r[0][0][0]) == CAB_P[NC_P0 - 1]:
                     # V471: tabela até Q, lista em S; V470: até P, lista em R; antes: até J, lista em L
                     fmt_ = 471 if txt(r[0][0][-1]) == CAB_P[-1] else 470 if txt(r[0][0][-2]) == CAB_P[-1] else 0
@@ -10566,6 +10843,8 @@ def ler_estado():
                         estado["proc"][pf][P_MINM] = r[k_ if fmt_ == 471 else k_ + 2][0][0]
                     if fmt_ == 471:
                         estado["proc"][pf][P_MINP] = r[k_ + 1][0][0]
+                        if txt(r[k_ + 3][0][0]).startswith(TXT_MINP):       # folha da V471 a V478: os dois quadros ao contrário
+                            estado["proc"][pf][P_MINM], estado["proc"][pf][P_MINP] = r[k_ + 1][0][0], r[k_][0][0]
                     r2 = tentar([{"op": "ler", "folha": pf, "rng": f"A{L_TAB + 1}:{ult_}{L_TAB + MAXP}"},
                                  {"op": "ler", "folha": pf, "rng": C_ESTADO},
                                  {"op": "ler", "folha": pf, "rng": P_LISTA.replace(P_LISTA_COL, lst_c)}])   # V433: os resultados e a lista ficam
@@ -12460,7 +12739,7 @@ CAB_PV = ["Rentabilidade (%/ano: média mensal ponderada, como a col. T)", "Méd
 NC_P0 = len(CAB_P)                                    # A a J: o que a procura escreve
 CAB_P = CAB_P + CAB_PV
 NC_P = len(CAB_P)
-P_MINP, P_MINM = "M5", "Q5"                           # mínimos do ☐ TIRAR x: média ponderada (col. K) e média (col. L)
+P_MINM, P_MINP = "M5", "Q5"      # V479: pela ordem das folhas Ações / ETFs (antes ao contrário); mínimos do ☐ TIRAR x: média ponderada (col. K) e média (col. L)
 P_TAB = f"A{L_TAB + 1}:{get_column_letter(NC_P)}{L_TAB + MAXP}"
 CRITERIOS = ["Maior capitalização", "Mais transacionadas (valor médio/dia 3 meses)",
              "Melhor pontuação (tendência + analistas)", "Maior potencial dos analistas", "Mais subiram em 12 meses",
@@ -12722,8 +13001,8 @@ def folha_procurar(wb, pf):
     botao_junto(ws, "K6:Q6", TXT_TIRAR["moedas"], f"{PROTOCOLO}://proctirar/moedas/{qual}", "7F7F7F", "404040", 9)
     botao_junto(ws, "K7:Q7", TXT_TIRAR["fora"], f"{PROTOCOLO}://proctirar/fora/{qual}", "7F7F7F", "404040", 9)
     botao_junto(ws, "K8:Q8", "↻ CALCULAR VALORIZAÇÕES DESTA LISTA", f"{PROTOCOLO}://procvalores/{qual}", "2E75B6", "1F4E79", 9)
-    campo_minimo(ws, "K5:L5", f"{TXT_MINP} (col. K) <", P_MINP, None)
-    campo_minimo(ws, "N5:P5", "Média rentabilidades (col. M a P) <", P_MINM, 0.05)
+    campo_minimo(ws, "K5:L5", "Média rentabilidades (col. M a P) <", P_MINM, 0.05)
+    campo_minimo(ws, "N5:P5", f"{TXT_MINP} (col. K) <", P_MINP, None)
     for l_, h_ in ((4, 20), (5, 30), (6, 24)):
         ws.row_dimensions[l_].height = h_
     ws.freeze_panes = None                         # V471: painéis libertados (pedido)
@@ -12923,12 +13202,14 @@ def proc_valores(pf):
 
 
 def proc_tirar(pf, que):
-    """V470: ☐ TIRAR x (folhas Proc): tira o x (= não acrescentar) aos que têm a média ponderada abaixo de M5 ou a média abaixo de Q5, aos que não são
+    """V470: ☐ TIRAR x (folhas Proc): tira o x (= não acrescentar) aos que têm a média abaixo de M5 ou a média ponderada abaixo de Q5, aos que não são
     em euros nem dólares, ou aos que não estão na Trading 212. Não apaga linhas. Como nas folhas Ações / ETFs, não mexe nos
     que não têm valorização a 5 anos."""
     ex = Excel(FICHEIRO)
     _procurar_formato_ok(ex, pf)
-    r = ex.ops([{"op": "ler", "folha": pf, "rng": c_} for c_ in (P_TAB, P_MINM, P_MINP)])
+    r = ex.ops([{"op": "ler", "folha": pf, "rng": c_} for c_ in (P_TAB, P_MINM, P_MINP, "K5")])
+    if txt(r[3][0][0]).startswith(TXT_MINP):              # V479: folha ainda não refeita, com os quadros pela ordem antiga
+        r[1], r[2] = r[2], r[1]
     linhas = [(list(l) + [None] * NC_P)[:NC_P] for l in r[0]]
     while linhas and not txt(linhas[-1][4]):
         linhas.pop()
@@ -12956,7 +13237,7 @@ def proc_tirar(pf, que):
     n = novos = 0
     for l in com_x:
         if txt(l[4]).upper() in alvo:
-            if _num_ou(l[NC_P0 + 4]) is None:
+            if _num_ou(l[NC_P0 + 4]) is None and not (que == "semint" and _nova_negativa(_num_ou(l[NC_P0]), limp)):
                 novos += 1
             else:
                 l[0], n = None, n + 1
@@ -13734,6 +14015,7 @@ def atualizar_servidor(tipo):
         print("Ainda sem definições do PC (config.enc): uso a lista base. Faz um ▶ ATUALIZAR no PC para as enviar.")
     guardar_modo(cfg.get("modo", "eur"))
     _HIST_PRINC["d"] = dict(cfg.get("hist_longa") or {})   # V469
+    _ID["g"] = dict(cfg.get("id_maus") or {})              # V478
     if cfg.get("pos") and cfg["pos"].get("serie"):   # V243: evolução da posição (gráfico da app)
         gravar_posicao(cfg["pos"])
     if cfg.get("compra"):                          # escolhas da folha Compra do PC (separador Compra da app)
@@ -14006,6 +14288,9 @@ def main():
     elif "reclassificar" in arg:             # folha Ponderações: ↻ RECLASSIFICAR E REORDENAR
         atualizar_precos(reclassificar=True, ganhos=True)      # V248: com as notas dos ganhos recalculadas
         reordenar_folhas()
+    elif "://trocarcot" in arg:              # V478: ⇄ TROCAR COTAÇÕES PARADAS (folha Ações)
+        trocar_cotacoes()
+        reordenar_folhas((1,))
     elif "://valores" in arg:                # V471: ↻ CALCULAR VALORIZAÇÕES (folhas Ações / ETFs)
         atualizar_precos(reclassificar=True, ganhos=True, longo=2 if arg.rstrip("/").endswith("2") else 1)
         reordenar_folhas()
@@ -14405,6 +14690,9 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                 completar_longo(ls_, procurar=servidor is None)
                 REF = g_ref
         _crono("valorizações")
+        if servidor is None and REF_A is None and REF_E is None:
+            confirmar_titulos(linhas, etfs)            # V478
+            _crono("confirmação dos títulos")
         comp = _ler_json(FICH_COMP, {})
         if so != "acoes":                       # composições novas; ações que faltam na folha Ações -> acrescentam-se
             comp.update(COMPOSICAO)
@@ -14451,7 +14739,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         SYNC.update(universo=sorted(estado.get("universo") or []), assinalados=sorted(assin))
         SYNC.update(acrescentados=[list(a) for a in acrescentados], det=sorted(x for x in (estado.get("det") or set()) if x),
                     qtd=estado.get("qtd", {}), pcompra=estado.get("pcompra", {}), corr=estado.get("corr", {}),
-                    modo=modo_atual(), hist_longa=dict(_hist_princ()), lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []),
+                    modo=modo_atual(), hist_longa=dict(_hist_princ()), id_maus={k: v for k, v in _id_guardados().items() if v.get("ok") is False}, lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []),
                     par=json.loads(json.dumps(PAR)), apag_mao=dict(apag_mao()),       # V302: critérios e apagados
                     t212=_ler_json(FICH_T212, {}) if e_dono() else {},                 # V308: para a app (cifrada)
                     ncomp=sorted({txt(d.get("ticker")).upper() for ls in estado.get("linhas_ant", {}).values()
@@ -19217,6 +19505,9 @@ def rentab_calc(d):
     elif num("val5") is None:                    # V457 (V458: também ETFs): sem valorização a 5 anos: reprovadas (não se compram)
         ok = False
         falhas.append("Sem valorização a 5 anos")
+    if REF is None and _id_motivo(d.get("ticker")):      # V478: mais de 10% de diferença para a bolsa principal, ou outra empresa
+        ok = False
+        falhas.append("Por confirmar: " + _id_motivo(d.get("ticker")))
     for i_, (k, campo, _, _) in enumerate(PAR_LINHAS):
         if t == "e":
             campo = PAR_CAMPO_E.get(k, campo)
@@ -23895,7 +24186,7 @@ def acao_do_botao(arg):
     for chave, padrao, txt_ in (
             ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("ganhos", "://ganhos", "Recalcular notas dos ganhos"), ("moedas", "://moedas", "Moedas"), 
             ("ordenar", "ordenar", "Ordenar"),
-            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("valores", "://valores", "Calcular valorizações"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
+            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("trocarcot", "://trocarcot", "Trocar cotações paradas"), ("valores", "://valores", "Calcular valorizações"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
             ("procurar", "procurar", "Procurar"), ("top", "://listat212", "Lista da Trading 212"), ("top", "://top", "Mais significativas"),
             ("base", "://base", "Lista base"), ("acrescentar", "acrescentar", "Acrescentar marcados"),
             ("precos", "precos", "Atualizar preços"), ("modo", "://modo", "Mudar de bolsa e atualizar tudo"),
