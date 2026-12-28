@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V468", "27/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V470", "27/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2874,7 +2874,9 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         for i_, l_ in enumerate(tab_[:MAXP]):
             for j_, v_ in enumerate(l_[:NC_P], 1):
                 if v_ not in (None, ""):
-                    p.cell(L_TAB + 1 + i_, j_, v_)
+                    c_ = p.cell(L_TAB + 1 + i_, j_, v_)
+                    if j_ > NC_P0:                    # V470
+                        c_.number_format = "0.0%"
         if est_ not in (None, ""):
             p[C_ESTADO] = est_
         for i_, v_ in enumerate(lst_[:P_LISTA_N]):
@@ -4124,6 +4126,7 @@ def ler_lp_min(v):
         return x / 100 if abs(x) >= 1 else x
     except (TypeError, ValueError):
         return 0.03
+LP_FALHOU = set()     # V469: títulos cuja história mensal o Yahoo não deu (≠ história curta)
 LONGO = {}            # ticker -> (subida média por ano, ano do início dos dados)
 
 
@@ -4137,6 +4140,11 @@ def longo_prazo(yf, tickers):
     if not tickers:
         return out
     print(f"A descarregar a história completa (mensal) de {len(tickers)} títulos, para a tendência de longo prazo...")
+    LP_FALHOU.update(tickers)
+    hj_ = REF or datetime.now()
+    f_mes = hj_.day / 30.4
+    def seis(c):                              # V470: subida em 6 meses (entre os fechos dos meses de há 7 e 6 meses)
+        return float(c.iloc[-1] / np.exp((1 - min(f_mes, 1)) * np.log(c.iloc[-8]) + min(f_mes, 1) * np.log(c.iloc[-7])) - 1)
     try:
         h = _cortar(_yf_ajustado(yf, tickers, period="max", interval="1mo"))   # V227: ajuste verificado
     except Exception as e:
@@ -4146,11 +4154,19 @@ def longo_prazo(yf, tickers):
         try:
             c = h[t]["Close"].dropna()
             c = c[c > 0]
-            if len(c) < 36:                       # menos de 3 anos: não conta
+            if len(c):
+                LP_FALHOU.discard(t)
+            m6 = seis(c) if len(c) >= 8 else None
+            if len(c) < 13:                       # menos de 1 ano: só os 6 meses
+                if m6 is not None:
+                    out[t] = (None, int(c.index[0].year), None, None, None, None, None, None, m6)
                 continue
             def reta(cc):
                 x = np.arange(len(cc)) / 12.0
                 return float(np.exp(np.polyfit(x, np.log(cc.to_numpy(dtype=float)), 1)[0]) - 1)
+            if len(c) < 36:                       # V469: 1 a 3 anos: só a subida de 1 ano (as outras precisam de mais história)
+                out[t] = (None, int(c.index[0].year), None, None, reta(c.iloc[-13:]), None, None, None, m6)
+                continue
             s_all = reta(c)
             s5 = reta(c.iloc[-61:]) if len(c) >= 61 else None
             s1 = reta(c.iloc[-13:]) if len(c) >= 13 else None
@@ -4161,7 +4177,7 @@ def longo_prazo(yf, tickers):
             x_ = np.arange(len(cc_)) / 12.0
             b_, a_ = np.polyfit(x_, np.log(cc_.to_numpy(dtype=float)), 1)
             r_t = float(cc_.iloc[-1] / np.exp(a_ + b_ * x_[-1]))
-            out[t] = (usado, int(c.index[0].year), s_all, s5, s1, s10, s3, r_t)
+            out[t] = (usado, int(c.index[0].year), s_all, s5, s1, s10, s3, r_t, m6)
         except Exception:
             continue
     return out
@@ -4922,6 +4938,7 @@ def mesmo_nome(a, b):
     ta, tb = _nome_tokens(a), _nome_tokens(b)
     if not ta or not tb:
         return False
+    ta, tb = [w for w in ta if w != "of"] or ta, [w for w in tb if w != "of"] or tb   # V469: Bank of China ≠ Agricultural Bank of China
     genericas = {"bank", "banco", "banca", "banque", "american", "first", "general", "china", "international",
                  "united", "national", "new", "global", "royal", "deutsche", "credit", "société", "societe", "at"}
     if ta[0] not in genericas and (ta[0] == tb[0] or ta[0].startswith(tb[0]) or tb[0].startswith(ta[0])):
@@ -6840,6 +6857,24 @@ def ponderar_etfs(linhas, etfs, comp):
             e["coment"] = (base + " · " if base else "") + mc.replace(".", ",") + " (só aviso: a azul)"
 
 
+def _por_longo(d, lp, etf=False, fonte=None):
+    """As subidas de longo prazo (tuplo de longo_prazo) nas colunas da linha. fonte: ticker de onde vem a história."""
+    f = lambda v: f"{v:+.1%}".replace(".", ",")
+    s10 = lp[5] if len(lp) > 5 else None
+    s3 = lp[6] if len(lp) > 6 else None
+    d["lp"] = lp[0]
+    d["lp10"] = s10 if s10 is not None else lp[2]          # menos de 10 anos de história: conta desde sempre
+    d["lp5"] = lp[3] if lp[3] is not None else lp[2]
+    d["val_sempre"], d["val10"], d["val5"], d["val3"], d["val1"] = lp[2], s10, lp[3], s3, lp[4]
+    if etf and len(lp) > 7 and isinstance(lp[7], (int, float)):   # V301: ETFs: preço face à tendência de 5 anos
+        d["pj_tend"] = round(lp[7], 4)
+    partes = [f"{f(lp[2])}/ano desde {lp[1]}" if lp[2] is not None else f"só desde {lp[1]}"]
+    partes += [f"{n_} anos {f(v)}/ano" for n_, v in ((10, s10), (5, lp[3]), (3, s3)) if v is not None]
+    if lp[4] is not None:
+        partes.append(f"1 ano {f(lp[4])}")
+    d["lp_txt"] = " ; ".join(partes) + (f" (história da {fonte})" if fonte else "")
+
+
 def dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, eur, tx_orig):
     """Todos os dados de um título (uma linha do painel). hist: {ticker: velas diárias}."""
     ticker = eur.get(ticker_orig) or ticker_orig        # ticker do preço (de preferência em euros)
@@ -6855,19 +6890,7 @@ def dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, eur, tx_orig):
     d = {"nome": nome, "tipo": "ETF" if etf else "Ação", "codigo": codigo, "ticker": ticker, "bolsa": bolsa}
     lp = LONGO.get(ticker_orig) or LONGO.get(ticker)
     if lp:
-        f = lambda v: f"{v:+.1%}".replace(".", ",")
-        d["lp"] = lp[0]
-        s10 = lp[5] if len(lp) > 5 else None
-        d["lp10"] = s10 if s10 is not None else lp[2]      # menos de 10 anos de história: conta desde sempre
-        d["lp5"] = lp[3] if lp[3] is not None else lp[2]
-        s3 = lp[6] if len(lp) > 6 else None
-        d["val_sempre"], d["val10"], d["val5"], d["val3"], d["val1"] = lp[2], s10, lp[3], s3, lp[4]
-        if etf and len(lp) > 7 and isinstance(lp[7], (int, float)):   # V301: ETFs: preço face à tendência de 5 anos
-            d["pj_tend"] = round(lp[7], 4)
-        d["lp_txt"] = (f"{f(lp[2])}/ano desde {lp[1]}" + (f" ; 10 anos {f(s10)}/ano" if s10 is not None else "")
-                       + (f" ; 5 anos {f(lp[3])}/ano" if lp[3] is not None else "")
-                       + (f" ; 3 anos {f(s3)}/ano" if s3 is not None else "")
-                       + (f" ; 1 ano {f(lp[4])}" if lp[4] is not None else ""))
+        _por_longo(d, lp, etf)
     if ticker != ticker_orig:
         d["bolsa"] = f"{nome_bolsa(ticker)} ({moeda_prevista(ticker)}) · principal: {bolsa} {ticker_orig}"
     ultimo = None
@@ -7053,7 +7076,8 @@ def dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, eur, tx_orig):
     except Exception as e:
         print(f"   aviso: {codigo}: ordens não calculadas ({e})")
     d["_info_vazia"] = not info
-    d["dt_ext"] = f"{datetime.now():%d/%m/%Y}"         # V249: data da atualização extensiva
+    # V249: data da atualização extensiva; V469: só com os dados todos (senão pede-se outra vez no próximo ▶ ATUALIZAR)
+    d["dt_ext"] = f"{datetime.now():%d/%m/%Y}" if preco and d.get("max0") is not None and (info or etf) else None
     try:
         ts_ = info.get("earningsTimestampStart") or info.get("earningsTimestamp")
         d["dt_res"] = f"{datetime.fromtimestamp(int(ts_)):%d/%m/%Y}" if ts_ else None
@@ -7201,12 +7225,19 @@ def incluir_novos(novos):
         except Exception as e:
             print("   aviso: verificação:", e)
     valores_eur(linhas)
+    completar_longo(linhas)                               # V469
     for d in linhas:
         folhas[2 if d.get("tipo") == "ETF" else 1].append(d)
     pontuar_etfs(folhas[2])
     criterios, acrescentados, estado = ler_estado()
     carregar_pesos(ex)                                    # V247: as Ponderações como estão (antes ficavam as de omissão)
     carregar_simulador(ex)                                # V213: o que está escrito no Simulador e no Histórico
+    try:                                                  # V469: Rentabilidade e nota pelos ganhos logo (só cotações dos novos)
+        ponderar_etfs(folhas[1], folhas[2], _ler_json(FICH_COMP, {}))
+        tp_ = {d.get("tipo") == "ETF" for d in linhas}
+        g_no_atualizar(folhas[1], folhas[2], estado, None if len(tp_) == 2 else "etfs" if tp_ == {True} else "acoes", 15)
+    except Exception as e:
+        print("   aviso: nota pelos ganhos dos novos:", e)
     base = re.sub(r" · \+\d+ acrescentado.*$", "", txt(r[2][0][0]) or "Atualizado")
     texto = base + f" · +{len(novos)} acrescentado(s) em {datetime.now():%d/%m/%Y %H:%M}"
     wb = construir(folhas[1], texto, folhas[2], criterios, acrescentados, estado)
@@ -8440,9 +8471,202 @@ def _moedas_yahoo(yf, tickers):
 
 
 def _bolsa_principal(d):
-    """O ticker da bolsa principal escrito na coluna Bolsa («... principal: ... XXX»), se for outro; senão None."""
+    """O ticker da bolsa principal escrito na coluna Bolsa («... principal: ... XXX»), se for outro; senão None.
+    V469: ou o encontrado (e provado) por historia_principal, para títulos listados há pouco nesta bolsa."""
     m_ = re.search(r"principal: .* (\S+)$", txt(d.get("bolsa")))
-    return m_.group(1).upper() if m_ and m_.group(1).upper() != txt(d.get("ticker")).upper() else None
+    t_ = txt(d.get("ticker")).upper()
+    if m_ and m_.group(1).upper() != t_:
+        return m_.group(1).upper()
+    return _hist_princ().get(t_)
+
+
+_HIST_PRINC = {"d": None}
+_HL_SECUND = {"DU", "HM", "HA", "BE", "SG", "MU", "XD", "XC", "XA", "IL", "MX", "SA", "NE", "VI", "F"}   # as últimas a tentar
+
+
+def _hist_princ():
+    """V469: {TICKER: ticker de onde vem a história longa} (guardado em FICH_EUR; no servidor, o que o PC enviou)."""
+    if _HIST_PRINC["d"] is None:
+        hl = (_ler_json(FICH_EUR, {}) or {}).get("hist_longa") or {}
+        _HIST_PRINC["d"] = {t: v["alt"] for t, v in hl.items() if v.get("alt")}
+    return _HIST_PRINC["d"]
+
+
+def historia_principal(yf, pedidos):
+    """V469: para ações com menos de 5 anos de cotações nesta bolsa (ex.: JFG.SG, listada em Estugarda em 2025), procura a
+    mesma ação noutra bolsa com história mais longa (FROG). Só serve se o nome for o mesmo E o preço bater (câmbio incluído;
+    ± 5%, ou um múltiplo nos ADR) E as variações semanais andarem juntas. Na dúvida, nenhuma. pedidos = [(ticker, nome)]."""
+    import numpy as np
+    hoje = datetime.now()
+    hl = (_ler_json(FICH_EUR, {}) or {}).get("hist_longa") or {}
+
+    def velho(t):
+        v = hl.get(t.upper())
+        try:
+            return not v or (hoje - datetime.strptime(v["data"], "%d/%m/%Y")).days > (60 if v.get("alt") else 10)
+        except Exception:
+            return True
+    pedidos = [(t, n) for t, n in pedidos if velho(t)]
+    if not pedidos:
+        return
+    print(f"   {len(pedidos)} título(s) com menos de 5 anos nesta bolsa: a procurar a bolsa principal...")
+    res = _varios(lambda x: yf.Search(x[1], max_results=15, news_count=0, lists_count=0).quotes or [], pedidos, "bolsa principal")
+    cand = {}
+    for (t, n), qs in zip(pedidos, res):
+        if qs is None:                                 # o Yahoo falhou: tenta-se na próxima
+            continue
+        c = [q["symbol"] for q in qs if q.get("quoteType") == "EQUITY" and q.get("symbol")
+             and q["symbol"].upper() != t.upper() and mesmo_nome(n, q.get("longname") or q.get("shortname"))]
+        cand[t] = sorted(dict.fromkeys(c), key=lambda x: "." in x and x.split(".")[-1].upper() in _HL_SECUND)[:6]
+    pedir = sorted({x for t, c in cand.items() if c for x in [t] + c})
+    h, moeda, longa = {}, {}, {}
+    if pedir:
+        h = _por_ticker(yf.download(pedir, period="1y", interval="1d", group_by="ticker", auto_adjust=False,
+                                    threads=YF_DESC, progress=False), pedir)
+        moeda = _moedas_yahoo(yf, pedir)
+    tx = taxas_eur(set(moeda.values())) if moeda else {}
+    bons = {}
+    for t, cs in cand.items():
+        try:
+            a = h[t].dropna(subset=["Close"])["Close"].astype(float)
+            fa = tx[moeda[t]][1]
+            sa = a.resample("W").last().pct_change(fill_method=None).dropna()
+        except Exception:
+            continue
+        for x in cs:
+            try:
+                hx = h[x].dropna(subset=["Close"])
+                b, fb = hx["Close"].astype(float), tx[moeda[x]][1]
+                r = (b * fb / (a * fa)).dropna().tail(20)
+                if len(r) < 5:
+                    continue
+                r = float(r.median())
+                k = min(RATIOS_ADR, key=lambda q: abs(r / q - 1))
+                x1, x2 = sa.align(b.resample("W").last().pct_change(fill_method=None).dropna(), join="inner")
+                corr = float(np.corrcoef(x1, x2)[0, 1]) if len(x1) >= 6 else 0.0
+                if abs(r / k - 1) <= (0.05 if k == 1 else 0.08) and corr >= (0.6 if len(x1) >= 20 else 0.8):
+                    neg = float((b * hx["Volume"].fillna(0)).tail(60).mean()) * fb
+                    bons.setdefault(t, []).append((x, neg, corr))
+            except Exception:
+                continue
+    todos = sorted({x for v in bons.values() for x, _, _ in v} | set(bons))
+    if todos:
+        m = _por_ticker(yf.download(todos, period="max", interval="1mo", group_by="ticker", auto_adjust=False,
+                                    threads=YF_DESC, progress=False), todos)
+        for x in todos:
+            try:
+                longa[x] = int(m[x]["Close"].dropna().size)
+            except Exception:
+                longa[x] = 0
+    novo, achados = {}, []
+    for t, cs in cand.items():
+        if cs and t not in h:                          # sem cotações desta vez: tenta-se na próxima
+            continue
+        v = [(min(longa.get(x, 0), 121), neg, x) for x, neg, _ in bons.get(t, []) if longa.get(x, 0) > longa.get(t, 0) + 3]
+        alt = max(v)[2] if v else None                 # a com mais história (até 10 anos); depois, a mais negociada
+        novo[t.upper()] = {"alt": alt, "data": hoje.strftime("%d/%m/%Y")}
+        if alt:
+            achados.append(f"{t} → {alt}")
+    with _TR_EUR:
+        try:
+            with open(FICH_EUR, encoding="utf-8") as f:
+                cache = json.load(f)
+        except Exception:
+            cache = {} if not os.path.exists(FICH_EUR) else None
+        if cache is not None:
+            cache.setdefault("hist_longa", {}).update(novo)
+            with open(FICH_EUR, "w", encoding="utf-8") as f:
+                json.dump(cache, f, ensure_ascii=False, indent=1)
+    _HIST_PRINC["d"] = {**_hist_princ(), **{t: v["alt"] for t, v in novo.items() if v["alt"]}}
+    for t, v in novo.items():
+        if not v["alt"]:
+            _HIST_PRINC["d"].pop(t, None)
+    print(f"   história da bolsa principal para {len(achados)} de {len(pedidos)}" + (": " + ", ".join(achados[:12]) if achados else "")
+          + (" …" if len(achados) > 12 else ""))
+    registo(f"história da bolsa principal: {len(achados)} de {len(pedidos)}: " + ", ".join(achados))
+
+
+def _longo_do_dia(yf, ts, g=None, texto=None):
+    """V470: {ticker: {"dia", "lp"}} do longo prazo dos títulos pedidos, guardado no PC durante o dia (o que as folhas Proc
+    calculam serve ao acrescentar). Em lotes de 200. Os que o Yahoo não deu ficam de fora (e pedem-se da próxima vez)."""
+    fich, hoje = os.path.join(PASTA_LOCAL, BASE + "_longo.json"), datetime.now().strftime("%Y-%m-%d")
+    if g is None:
+        g = {}
+        if REF is None:
+            g = {t: v for t, v in (_ler_json(fich, {}) or {}).items()
+                 if v.get("dia") == hoje and (v.get("lp") is None or len(v["lp"]) >= 9)}
+        g.update({t: {"dia": hoje, "lp": list(v)} for t, v in LONGO.items()})     # as pedidas agora mesmo
+    ts = [t for t in dict.fromkeys(ts) if t and t not in g]
+    if ts:
+        _travao_ja()
+        for volta in range(2):                         # os que o Yahoo não deu: mais uma vez
+            for i in range(0, len(ts), 200):
+                lote = ts[i:i + 200]
+                r = longo_prazo(yf, lote)
+                g.update({t: {"dia": hoje, "lp": r.get(t)} for t in lote if t not in LP_FALHOU})
+                if texto and len(ts) > 200:
+                    print(f"   {texto}: {min(i + 200, len(ts))} de {len(ts)}")
+            ts = [t for t in ts if t in LP_FALHOU]
+            if not ts:
+                break
+        if REF is None:
+            _gravar_json(fich, g)
+    return g
+
+
+def completar_longo(linhas, procurar=True):
+    """V469: as valorizações (1, 3, 5, 10 anos e desde sempre) de TODAS as linhas, novas e antigas (antes só mudavam na
+    atualização extensiva de cada título), com a história mensal pedida em conjunto, uma vez por dia. Com menos de 3 anos
+    mostra-se a de 1 ano; as listadas há pouco nesta bolsa usam a história da bolsa principal."""
+    num = lambda v: isinstance(v, (int, float))
+    faz = [d for d in linhas if txt(d.get("ticker")) and num(d.get("preco"))
+           and ((REF is None and not num(d.get("val5"))) or not d.get("desat"))]
+    if not faz:
+        return
+    try:
+        yf = _yf()
+        g = _longo_do_dia(yf, [])
+        antes = sum(num(d.get("val1")) for d in faz), sum(num(d.get("val5")) for d in faz)
+
+        def buscar(ts):
+            _longo_do_dia(yf, ts, g, "valorizações")
+
+        def marcada(d):                                # a bolsa principal escrita na coluna Bolsa
+            m_ = re.search(r"principal: .* (\S+)$", txt(d.get("bolsa")))
+            return m_.group(1) if m_ else txt(d.get("ticker"))
+        lp_de = lambda t: (g.get(t) or {}).get("lp")
+        buscar([marcada(d) for d in faz])
+        curtas = [d for d in faz if txt(d.get("tipo")) != "ETF" and not (lp_de(marcada(d)) or [None] * 8)[3]]
+        if procurar and REF is None and curtas:
+            historia_principal(yf, [(marcada(d), txt(d.get("nome"))) for d in curtas])
+        alt = {marcada(d): _hist_princ().get(marcada(d).upper()) for d in curtas}
+        buscar([a for a in alt.values() if a])
+        n_f = 0
+        for d in faz:
+            t = marcada(d)
+            lp, fonte = lp_de(t), None
+            la = lp_de(alt.get(t)) if alt.get(t) else None
+            if la and sum(v is not None for v in la) > sum(v is not None for v in (lp or [])):
+                lp, fonte = la, alt[t]
+            falhou = t not in g or (bool(alt.get(t)) and alt[t] not in g)
+            if REF is None and (falhou or not num(d.get("max0"))):
+                d["dt_ext"] = None                     # faltam dados que o Yahoo devia ter dado: pede tudo outra vez no próximo
+                n_f += 1
+            if falhou and sum(v is not None for v in (lp or [])[2:7]) < sum(num(d.get(k)) for k in ("val_sempre", "val5", "val1", "val10", "val3")):
+                continue                               # não perde o que já tinha
+            if not lp or (d.get("val1") == lp[4] and d.get("val5") == lp[3] and d.get("val_sempre") == lp[2]):
+                continue
+            _por_longo(d, lp, txt(d.get("tipo")) == "ETF", fonte)
+            pontuar(d, d.get("preco"))                 # a nota e a decisão contam com a tendência
+        if any(txt(d.get("tipo")) == "ETF" for d in faz):
+            pontuar_etfs(linhas)
+        n1, n5 = sum(num(d.get("val1")) for d in faz) - antes[0], sum(num(d.get("val5")) for d in faz) - antes[1]
+        print(f"   valorizações de {len(faz)} títulos em dia; preenchidas agora: {n1} a 1 ano, {n5} a 5 anos."
+              + (f" {n_f} ficam sem data (dados incompletos): tenta-se outra vez no próximo ▶ ATUALIZAR." if n_f else ""))
+        registo(f"valorizações: {len(faz)} títulos; preenchidas {n1} (1 ano) e {n5} (5 anos)")
+    except Exception as e:
+        print("   aviso: valorizações em falta:", e)
+        registo(f"valorizações em falta: {type(e).__name__}: {e}")
 
 
 def _splits_yahoo(yf, tickers):
@@ -10015,12 +10239,14 @@ def ler_estado():
         if recente:
             for pf in (FOLHA_PROC, FOLHA_PROC_ETF):
                 cels = (P_TXT, P_CRIT, P_REG, P_N)
-                r = tentar([{"op": "ler", "folha": pf, "rng": f"J{L_TAB}"}] +
-                           [{"op": "ler", "folha": pf, "rng": c} for c in cels])
-                if r and txt(r[0][0][0]) == CAB_P[-1]:
-                    estado["proc"][pf] = {c: r[k + 1][0][0] for k, c in enumerate(cels)}
-                    r2 = tentar([{"op": "ler", "folha": pf, "rng": P_TAB}, {"op": "ler", "folha": pf, "rng": C_ESTADO},
-                                 {"op": "ler", "folha": pf, "rng": P_LISTA}])   # V433: os resultados e a lista ficam
+                r = tentar([{"op": "ler", "folha": pf, "rng": f"J{L_TAB}:P{L_TAB}"}] +
+                           [{"op": "ler", "folha": pf, "rng": c} for c in cels + (P_MINM,)])
+                if r and txt(r[0][0][0]) == CAB_P[NC_P0 - 1]:
+                    novo_f = txt(r[0][0][-1]) == CAB_P[-1]      # V470: antes a tabela acabava em J e a lista estava em L
+                    estado["proc"][pf] = {c: r[k + 1][0][0] for k, c in enumerate(cels + ((P_MINM,) if novo_f else ()))}
+                    r2 = tentar([{"op": "ler", "folha": pf, "rng": P_TAB if novo_f else P_TAB.replace(":P", ":J")},
+                                 {"op": "ler", "folha": pf, "rng": C_ESTADO},
+                                 {"op": "ler", "folha": pf, "rng": P_LISTA if novo_f else P_LISTA.replace("R", "L")}])   # V433: os resultados e a lista ficam
                     if r2:
                         estado.setdefault("proc_tab", {})[pf] = (
                             [list(l) for l in (r2[0] or []) if l and any(v not in (None, "") for v in l)],
@@ -10440,7 +10666,9 @@ def _g_pre_disco(etf_, acoes, todos_nm, p, dias_max=None):
     if d_ref is not None:
         precisa.add(txt(d_ref.get("ticker")).upper())
     from datetime import date as date_
-    falta = [t for t in precisa if t not in c["hist"] or c["hist"][t] not in c["eur"].columns]
+    por_t = {txt(d.get("ticker")).upper(): d for d in list(acoes) + ([d_ref] if d_ref is not None else [])}
+    falta = [t for t in precisa if t not in c["hist"] or c["hist"][t] not in c["eur"].columns
+             or (c["hist"][t] == t and _hist_princ().get(t))]    # V469: já se sabe a bolsa principal
     ini_ = date_.today() - timedelta(days=int(p["anos"] * 365.25) + 10)
     if dias_max is not None:                         # V249: no ▶ ATUALIZAR: só se tiverem menos de «dias_max» dias
         if (date_.today() - c.get("dia", date_(2000, 1, 1))).days >= dias_max or c["ini"] > ini_ + timedelta(days=15):
@@ -10449,9 +10677,14 @@ def _g_pre_disco(etf_, acoes, todos_nm, p, dias_max=None):
             try:
                 import pandas as pd
                 print(f"   {len(falta)} título(s) sem cotações guardadas: a descarregar só esses...")
-                eur2, _ = _sim_cotacoes_eur(falta, {t: "EUR" for t in falta}, c["ini"], date_.today())
+                pr_ = {t: _bolsa_principal(por_t[t]) for t in falta}        # V469: moeda e bolsa principal de cada um
+                mo_ = _moedas_yahoo(_yf(), [x for x in pr_.values() if x])
+                hn_ = {t: pr_[t] if pr_[t] and mo_.get(pr_[t]) else t for t in falta}
+                mo_.update({t: txt(por_t[t].get("moeda")) or "EUR" for t in falta})
+                eur2, _ = _sim_cotacoes_eur(sorted((set(falta) | set(hn_.values())) - set(c["eur"].columns)), mo_, c["ini"],
+                                            date_.today())
                 eur = pd.concat([c["eur"], eur2[[x for x in eur2.columns if x not in c["eur"].columns]]], axis=1)
-                hist = {**c["hist"], **{t: t for t in falta}}
+                hist = {**c["hist"], **hn_}
                 import pickle
                 with open(FICH_G_COT[etf_], "wb") as f_:
                     pickle.dump({**c, "hist": hist, "eur": eur}, f_)
@@ -11878,12 +12111,18 @@ NOME_IDX = {1: "Ações(2)", 2: "ETFs(2)"}          # livros da V179-V189: as fo
                                                   # usa 1 e 2 e o Excel.ops traduz enquanto o livro não for refeito
 NOME_PROC_ANT = {FOLHA_PROC: "Procurar ações", FOLHA_PROC_ETF: "Procurar ETFs"}     # nomes até à V122
 P_TXT, P_CRIT, P_REG, P_N = "C3", "C4", "C5", "C6"
-P_LISTA_COL, P_LISTA_L0, P_LISTA_N = "L", 4, 300    # V245: lista de tickers / nomes (um por linha) para ▶ PROCURAR
+P_LISTA_COL, P_LISTA_L0, P_LISTA_N = "R", 4, 300    # V245: lista de tickers / nomes (um por linha) para ▶ PROCURAR
 P_LISTA = f"{P_LISTA_COL}{P_LISTA_L0}:{P_LISTA_COL}{P_LISTA_L0 + P_LISTA_N - 1}"
 MAXP = 10000          # nº máximo de resultados (V455: cabe a lista toda da Trading 212)
 CAB_P = ["x", "Empresa / ETF", "Tipo", "Código", "Ticker Yahoo", "Bolsa", "Capitalização (mil M USD)",
          "Moeda", "Já está em", "Pontuação / outras bolsas da mesma empresa ou fundo (não se copiam)"]
+CAB_PV = ["Média: 6 meses, 1, 5 e 10 anos (%)", "Subida 6 meses (%)", "Valorização em 1 ano (%)",
+          "Valorização média por ano em 5 anos (%)", "Valorização média por ano em 10 anos (%)",
+          "Valorização média por ano desde sempre (%)"]         # V470: calculadas logo a seguir à procura (K a P)
+NC_P0 = len(CAB_P)                                    # A a J: o que a procura escreve
+CAB_P = CAB_P + CAB_PV
 NC_P = len(CAB_P)
+P_MINM = "P5"                                         # média mínima do ☐ TIRAR x
 P_TAB = f"A{L_TAB + 1}:{get_column_letter(NC_P)}{L_TAB + MAXP}"
 CRITERIOS = ["Maior capitalização", "Mais transacionadas (valor médio/dia 3 meses)",
              "Melhor pontuação (tendência + analistas)", "Maior potencial dos analistas", "Mais subiram em 12 meses",
@@ -12114,8 +12353,10 @@ def folha_procurar(wb, pf):
         c = ws.cell(L_TAB, j, h)
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", fgColor="C00000" if j == 1 else "1F3864")
-        c.alignment = Alignment(horizontal="center", wrap_text=True)
-    ws.row_dimensions[L_TAB].height = 30
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        if j > NC_P0:
+            c.font = Font(bold=True, color="FFFFFF", size=9)
+    ws.row_dimensions[L_TAB].height = 62
     from openpyxl.formatting.rule import FormulaRule
     fim = L_TAB + MAXP
     c1, c7 = ws.cell(L_TAB + 1, 1), ws.cell(L_TAB + 1, 7)
@@ -12128,14 +12369,35 @@ def folha_procurar(wb, pf):
     ws.conditional_formatting.add(f"A{L_TAB + 1}:A{fim}", FormulaRule(
         formula=[f'AND($E{L_TAB + 1}<>"",$I{L_TAB + 1}="")'], fill=PatternFill("solid", bgColor="FFF2CC"),
         border=borda))
-    ws.conditional_formatting.add(f"B{L_TAB + 1}:J{fim}", FormulaRule(
+    ws.conditional_formatting.add(f"B{L_TAB + 1}:P{fim}", FormulaRule(
         formula=[f'AND($E{L_TAB + 1}<>"",$I{L_TAB + 1}<>"")'], font=Font(color="A6A6A6")))
-    ws.conditional_formatting.add(f"B{L_TAB + 1}:J{fim}", FormulaRule(
+    ws.conditional_formatting.add(f"B{L_TAB + 1}:P{fim}", FormulaRule(
         formula=[f'AND($E{L_TAB + 1}<>"",MOD(ROW(),2)=0)'], fill=PatternFill("solid", bgColor="D9D9D9")))
-    for col, w in zip("ABCDEFGHIJ", (4, 36, 8, 10, 16, 20, 14, 8, 14, 30)):
+    for col, w in zip("ABCDEFGHIJKLMNOPQ", (4, 36, 8, 10, 16, 20, 14, 8, 14, 30, 12, 10, 11, 12, 12, 12, 3)):
         ws.column_dimensions[col].width = w
+    # V470: valorizações (K a P) e os botões que tiram o x
+    for col in "KLMNOP":
+        ws.column_dimensions[col].number_format = "0.0%"
+    from openpyxl.formatting.rule import CellIsRule
+    ws.conditional_formatting.add(f"K{L_TAB + 1}:P{fim}", CellIsRule(operator="lessThan", formula=["0"], font=Font(color="C00000")))
+    ws.merge_cells("K4:P4")
+    ws["K4"] = "Tirar o x aos que não interessam (só tira o x: não apaga a linha):"
+    ws["K4"].font = Font(bold=True, size=9, color="1F4E79")
+    for cs_, txt_, q_ in (("K5:O5", TXT_TIRAR["semint"], "semint"), ("K6:P6", TXT_TIRAR["moedas"], "moedas"),
+                          ("K7:P7", TXT_TIRAR["fora"], "fora")):
+        ws.merge_cells(cs_)
+        botao(ws, cs_.split(":")[0], txt_, f"{PROTOCOLO}://proctirar/{q_}/{qual}", "7F7F7F", "404040", 9)
+    ws[P_MINM] = 0.05
+    ws[P_MINM].number_format = "0.0%"
+    ws[P_MINM].font = Font(size=11, bold=True)
+    ws[P_MINM].fill, ws[P_MINM].border = amarelo, borda
+    ws[P_MINM].alignment = Alignment(horizontal="center", vertical="center")
+    for l_ in (5, 6):
+        ws.row_dimensions[l_].height = 20
+    ws.merge_cells("K8:P8")
+    botao(ws, "K8", "↻ CALCULAR VALORIZAÇÕES DESTA LISTA", f"{PROTOCOLO}://procvalores/{qual}", "2E75B6", "1F4E79", 9)
     ws.freeze_panes = f"A{L_TAB + 1}"
-    ws.auto_filter.ref = f"A{L_TAB}:J{fim}"
+    ws.auto_filter.ref = f"A{L_TAB}:P{fim}"
 
 
 def _yf():
@@ -12248,18 +12510,139 @@ def _agrupar(yf, quotes, ja, nomes):
     return out
 
 
+TXT_TIRAR = {"semint": "☐ TIRAR x: MÉDIA ABAIXO DE  →", "moedas": "☐ TIRAR x: OUTRAS MOEDAS (nem € nem $)",
+             "fora": "☐ TIRAR x: NÃO ESTÃO NA TRADING 212"}
+
+
+def _valores_proc(itens):
+    """V470: [(ticker, nome, tipo)] -> {TICKER: [média, 6 meses, 1, 5, 10 anos, desde sempre]}: as mesmas contas das folhas
+    Ações / ETFs (história mensal pedida em conjunto). Ações listadas há pouco numa bolsa secundária: a história da
+    principal, se se provar que é a mesma (historia_principal)."""
+    yf = _yf()
+    t0 = time.time()
+    print(f"\nValorizações de {len(itens)} título(s): a pedir a história em conjunto...")
+    g = _longo_do_dia(yf, [t for t, _, _ in itens], None, "valorizações")
+    lp_de = lambda t: (g.get(t) or {}).get("lp")
+    curtas = [(t, n) for t, n, tp in itens if tp != "ETF" and "." in t and t in g and not (lp_de(t) or [None] * 9)[3]]
+    alt = {}
+    if curtas:
+        try:
+            historia_principal(yf, curtas)
+        except Exception as e:
+            print("   aviso: bolsa principal:", e)
+        alt = {t: _hist_princ()[t.upper()] for t, _ in curtas if _hist_princ().get(t.upper())}
+        _longo_do_dia(yf, list(alt.values()), g)
+    out = {}
+    for t, _, _ in itens:
+        lp, la = lp_de(t), lp_de(alt[t]) if t in alt else None
+        if la and sum(v is not None for v in la) > sum(v is not None for v in (lp or [])):
+            lp = la[:8] + [lp[8] if lp and lp[8] is not None else la[8]]
+        if lp:
+            v = [lp[8], lp[4], lp[3], lp[5]]
+            com = [x for x in v if x is not None]
+            out[t.upper()] = [round(x, 5) if x is not None else None
+                              for x in [sum(com) / len(com) if com else None] + v + [lp[2]]]
+    registo(f"valorizações na folha Proc: {len(out)} de {len(itens)} em {(time.time() - t0) / 60:.1f} min; "
+            f"{len(alt)} pela bolsa principal")
+    return out
+
+
+def _proc_por_valores(ex, pf, linhas, estado):
+    """V470: calcula e escreve as colunas K a P das linhas que estão na folha Proc."""
+    if not linhas:
+        return
+    try:
+        v = _valores_proc([(txt(l[4]), txt(l[1]), txt(l[2])) for l in linhas if txt(l[4])])
+        vals = [v.get(txt(l[4]).upper()) or [None] * len(CAB_PV) for l in linhas]
+        n5 = sum(x[3] is not None for x in vals)
+        n = sum(x[0] is not None for x in vals)
+        estado = re.sub(r" · Valorizações: .*$", "", estado) + (
+            f" · Valorizações: {n} de {len(linhas)} títulos ({n5} com 5 anos).")
+        com_filtros(ex, [{"op": "escrever", "folha": pf, "rng": f"K{L_TAB + 1}:P{L_TAB + len(vals)}", "valores": vals},
+                         {"op": "formato", "folha": pf, "rng": f"K{L_TAB + 1}:P{L_TAB + len(vals)}", "fmt": "0.0%"},
+                         {"op": "escrever", "folha": pf, "rng": C_ESTADO, "valores": [[estado]]}], [pf])
+        print(f"Valorizações: {n} de {len(linhas)} títulos ({n5} com 5 anos).")
+    except Exception as e:
+        registo(f"valorizações na folha Proc: {type(e).__name__}: {e}")
+        print(f"   aviso: valorizações não calculadas ({e}): a lista ficou; tenta ↻ CALCULAR VALORIZAÇÕES.")
+
+
+def proc_valores(pf):
+    """V470: ↻ CALCULAR VALORIZAÇÕES DESTA LISTA (folhas Proc), sem voltar a procurar."""
+    ex = Excel(FICHEIRO)
+    _procurar_formato_ok(ex, pf)
+    r = ex.ops([{"op": "ler", "folha": pf, "rng": P_TAB}, {"op": "ler", "folha": pf, "rng": C_ESTADO}])
+    linhas = [(list(l) + [None] * NC_P)[:NC_P] for l in r[0]]
+    while linhas and not txt(linhas[-1][4]):
+        linhas.pop()
+    if not linhas:
+        raise SystemExit(f"A folha {NOME_PROC[pf]} não tem resultados: procura primeiro.")
+    _proc_por_valores(ex, pf, linhas, txt(r[1][0][0]))
+    time.sleep(2)
+
+
+def proc_tirar(pf, que):
+    """V470: ☐ TIRAR x (folhas Proc): tira o x (= não acrescentar) aos que têm a média abaixo do valor em P5, aos que não são
+    em euros nem dólares, ou aos que não estão na Trading 212. Não apaga linhas. Como nas folhas Ações / ETFs, não mexe nos
+    que não têm valorização a 5 anos."""
+    ex = Excel(FICHEIRO)
+    _procurar_formato_ok(ex, pf)
+    r = ex.ops([{"op": "ler", "folha": pf, "rng": P_TAB}, {"op": "ler", "folha": pf, "rng": P_MINM}])
+    linhas = [(list(l) + [None] * NC_P)[:NC_P] for l in r[0]]
+    while linhas and not txt(linhas[-1][4]):
+        linhas.pop()
+    com_x = [l for l in linhas if txt(l[0]).lower() == "x" and txt(l[4])]
+    if not com_x:
+        raise SystemExit(f"Nenhum título com x na folha {NOME_PROC[pf]}.")
+    if not any(_num_ou(l[NC_P0]) is not None for l in linhas):
+        raise SystemExit("Esta lista ainda não tem as valorizações: carrega primeiro em ↻ CALCULAR VALORIZAÇÕES DESTA LISTA.")
+    if que == "semint":
+        lim = _num_ou(r[1][0][0])
+        if lim is None:
+            raise SystemExit(f"Escreve em {P_MINM} o valor mínimo da média (por exemplo 5%).")
+        lim = lim / 100 if abs(lim) > 1.5 else lim
+        alvo = {txt(l[4]).upper() for l in com_x if _num_ou(l[NC_P0]) is not None and _num_ou(l[NC_P0]) < lim - 1e-12}
+        o_que = f"com média abaixo de {lim:.1%}".replace(".", ",")
+    elif que == "moedas":
+        alvo = {txt(l[4]).upper() for l in com_x
+                if (txt(l[7]) or txt(moeda_prevista(txt(l[4])))).upper() not in ("", "EUR", "USD")}
+        o_que = "em moedas que não são euros nem dólares"
+    else:
+        alvo = _t212_nao_disp([{"ticker": txt(l[4]), "nome": txt(l[1]), "codigo": txt(l[3]), "tipo": txt(l[2]) or "Ação",
+                                "moeda": txt(l[7]) or txt(moeda_prevista(txt(l[4])))} for l in com_x])
+        if alvo is None:
+            raise SystemExit("Não consegui ler a lista da Trading 212: não tirei nenhum x.")
+        o_que = "que não estão na Trading 212"
+    n = novos = 0
+    for l in com_x:
+        if txt(l[4]).upper() in alvo:
+            if _num_ou(l[NC_P0 + 3]) is None:
+                novos += 1
+            else:
+                l[0], n = None, n + 1
+    msg = (f"{datetime.now():%d/%m/%Y %H:%M} · tirado o x a {n} título(s) {o_que}; ficam {len(com_x) - n} com x"
+           + (f" ({novos} destes não têm 5 anos de história e ficaram de propósito)" if novos else "") + ".")
+    com_filtros(ex, [{"op": "escrever", "folha": pf, "rng": f"A{L_TAB + 1}:A{L_TAB + len(linhas)}",
+                      "valores": [[l[0] or None] for l in linhas]},
+                     {"op": "escrever", "folha": pf, "rng": C_ESTADO, "valores": [[msg]]}], [pf])
+    print(msg)
+    time.sleep(2)
+
+
 def _escrever_resultados(ex, pf, linhas, estado):
-    linhas = [[None if v in ("", None) else v for v in l] for l in linhas[:MAXP]]
+    linhas = [([None if v in ("", None) else v for v in l] + [None] * NC_P)[:NC_P] for l in linhas[:MAXP]]
+    feitas = list(linhas)
     linhas += [[None] * NC_P] * (MAXP - len(linhas))
     com_filtros(ex, [{"op": "escrever", "folha": pf, "rng": P_TAB, "valores": linhas},
                      {"op": "escrever", "folha": pf, "rng": C_ESTADO, "valores": [[estado]]}], [pf])
     print(estado)
+    _proc_por_valores(ex, pf, feitas, estado)              # V470: a lista já se vê; as valorizações a seguir
 
 
 def _procurar_formato_ok(ex, pf):
-    if txt(ex.ops([{"op": "ler", "folha": pf, "rng": f"J{L_TAB}"}])[0][0][0]) != CAB_P[-1]:
-        raise SystemExit("As folhas Procurar são da versão anterior: carrega primeiro em ▶ ATUALIZAR (o painel passa ao "
-                         "formato novo, com Procurar ações e Procurar ETFs separadas).")
+    if txt(ex.ops([{"op": "ler", "folha": pf, "rng": f"P{L_TAB}"}])[0][0][0]) != CAB_P[-1]:
+        raise SystemExit("As folhas Proc são da versão anterior: carrega primeiro em ▶ ATUALIZAR TUDO (passam a ter as "
+                         "colunas das valorizações; os resultados que lá estão ficam).")
 
 
 def procurar_nome(pf):
@@ -13010,6 +13393,7 @@ def atualizar_servidor(tipo):
     else:
         print("Ainda sem definições do PC (config.enc): uso a lista base. Faz um ▶ ATUALIZAR no PC para as enviar.")
     guardar_modo(cfg.get("modo", "eur"))
+    _HIST_PRINC["d"] = dict(cfg.get("hist_longa") or {})   # V469
     if cfg.get("pos") and cfg["pos"].get("serie"):   # V243: evolução da posição (gráfico da app)
         gravar_posicao(cfg["pos"])
     if cfg.get("compra"):                          # escolhas da folha Compra do PC (separador Compra da app)
@@ -13298,6 +13682,11 @@ def main():
         ordenar(2 if re.search(r"ordenar/+2", arg) else 1)
     elif "procurar" in arg:                  # folhas Procurar: ▶ PROCURAR (/acoes ou /etfs)
         procurar_nome(FOLHA_PROC_ETF if "etf" in arg else FOLHA_PROC)
+    elif "://proctirar" in arg:              # V470: folhas Proc: ☐ TIRAR x
+        proc_tirar(FOLHA_PROC_ETF if arg.rstrip("/").endswith("etfs") else FOLHA_PROC,
+                   next(k for k in TXT_TIRAR if f"/{k}" in arg))
+    elif "://procvalores" in arg:            # V470: folhas Proc: ↻ CALCULAR VALORIZAÇÕES
+        proc_valores(FOLHA_PROC_ETF if arg.rstrip("/").endswith("etfs") else FOLHA_PROC)
     elif "://listat212" in arg:              # V455: folhas Procurar: ⬇ LISTA DA TRADING 212
         lista_t212(FOLHA_PROC_ETF if "etf" in arg else FOLHA_PROC)
     elif "://top" in arg:                    # folhas Procurar: ★ MAIS SIGNIFICATIVAS / SIGNIFICATIVOS
@@ -13654,6 +14043,12 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             if esc_e is not None or per.get(2):
                 pontuar_etfs(etfs)
         _crono("preços dos outros")
+        for ls_, s_, r_ in ((linhas, "acoes", REF_A), (etfs, "etfs", REF_E)):   # V469
+            if so in (None, s_):
+                g_ref, REF = REF, r_
+                completar_longo(ls_, procurar=servidor is None)
+                REF = g_ref
+        _crono("valorizações")
         comp = _ler_json(FICH_COMP, {})
         if so != "acoes":                       # composições novas; ações que faltam na folha Ações -> acrescentam-se
             comp.update(COMPOSICAO)
@@ -13665,6 +14060,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                 ja_tk = {txt(d.get("ticker")).upper() for d in linhas}
                 novas = [d for d in novas if d.get("preco") and d.get("pont") is not None
                          and txt(d.get("ticker")).upper() not in ja_tk]
+                completar_longo(novas, procurar=servidor is None)   # V469
                 linhas = linhas + novas
                 bons = {txt(d.get("codigo")).upper() for d in novas} | {txt(d.get("ticker")).upper() for d in novas}
                 guardar = [list(x) for x in dos_etfs] + [list(x) for x in falta
@@ -13699,7 +14095,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         SYNC.update(universo=sorted(estado.get("universo") or []), assinalados=sorted(assin))
         SYNC.update(acrescentados=[list(a) for a in acrescentados], det=sorted(x for x in (estado.get("det") or set()) if x),
                     qtd=estado.get("qtd", {}), pcompra=estado.get("pcompra", {}), corr=estado.get("corr", {}),
-                    modo=modo_atual(), lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []),
+                    modo=modo_atual(), hist_longa=dict(_hist_princ()), lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []),
                     par=json.loads(json.dumps(PAR)), apag_mao=dict(apag_mao()),       # V302: critérios e apagados
                     t212=_ler_json(FICH_T212, {}) if e_dono() else {},                 # V308: para a app (cifrada)
                     ncomp=sorted({txt(d.get("ticker")).upper() for ls in estado.get("linhas_ant", {}).values()
@@ -19384,9 +19780,8 @@ def _sim_pre_princ(lst, tab_h):
     hist, falta, moedas = {}, [], {}
     for d in lst or []:
         t = txt(d.get("ticker")).upper()
-        m_ = re.search(r"principal: .* (\S+)$", txt(d.get("bolsa")))
-        if t and m_ and m_.group(1).upper() != t:
-            pr = m_.group(1).upper()
+        pr = _bolsa_principal(d)                         # V469
+        if t and pr and pr != t:
             hist[t] = pr
             if pr not in tab_h.columns:
                 falta.append(pr)
@@ -23125,6 +23520,7 @@ def acao_do_botao(arg):
     for chave, padrao, txt_ in (
             ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("ganhos", "://ganhos", "Recalcular notas dos ganhos"), ("moedas", "://moedas", "Moedas"), 
             ("ordenar", "ordenar", "Ordenar"),
+            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
             ("procurar", "procurar", "Procurar"), ("top", "://listat212", "Lista da Trading 212"), ("top", "://top", "Mais significativas"),
             ("base", "://base", "Lista base"), ("acrescentar", "acrescentar", "Acrescentar marcados"),
             ("precos", "precos", "Atualizar preços"), ("modo", "://modo", "Mudar de bolsa e atualizar tudo"),
