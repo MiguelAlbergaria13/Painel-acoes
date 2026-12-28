@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V475", "28/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V476", "28/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -4330,6 +4330,8 @@ def pontuar(d, preco):
     n = lambda k: d.get(k) if isinstance(d.get(k), (int, float)) else None
     m100, m200 = n("mm100c"), n("mm200c")
     d["pont"] = d["decisao"] = d["coment"] = d["nota"] = None
+    if preco and n("ref6m") and txt(d.get("tipo")) != "ETF":     # V476: com 6 meses de bolsa já se mostra (antes só com 200 dias)
+        d["mom6"] = preco / n("ref6m") - 1
     if not preco or not m100 or not m200:
         return
     g, p200 = m100 / m200 - 1, preco / m200 - 1
@@ -8596,7 +8598,7 @@ def historia_principal(yf, pedidos):
     def velho(t):
         v = hl.get(t.upper())
         try:
-            return not v or (hoje - datetime.strptime(v["data"], "%d/%m/%Y")).days > (60 if v.get("alt") else 10)
+            return not v or (not v.get("alt") and v.get("v") != 2) or (hoje - datetime.strptime(v["data"], "%d/%m/%Y")).days > (60 if v.get("alt") else 10)
         except Exception:
             return True
     pedidos = [(t, n) for t, n in pedidos if velho(t)]
@@ -8634,7 +8636,7 @@ def historia_principal(yf, pedidos):
                 if len(r) < 5:
                     continue
                 r = float(r.median())
-                k = min(RATIOS_ADR, key=lambda q: abs(r / q - 1))
+                k = min(RATIOS_ADR + [0.05, 20], key=lambda q: abs(r / q - 1))
                 x1, x2 = sa.align(b.resample("W").last().pct_change(fill_method=None).dropna(), join="inner")
                 corr = float(np.corrcoef(x1, x2)[0, 1]) if len(x1) >= 6 else 0.0
                 if abs(r / k - 1) <= (0.05 if k == 1 else 0.08) and corr >= (0.6 if len(x1) >= 20 else 0.8):
@@ -8657,7 +8659,7 @@ def historia_principal(yf, pedidos):
             continue
         v = [(min(longa.get(x, 0), 121), neg, x) for x, neg, _ in bons.get(t, []) if longa.get(x, 0) > longa.get(t, 0) + 3]
         alt = max(v)[2] if v else None                 # a com mais história (até 10 anos); depois, a mais negociada
-        novo[t.upper()] = {"alt": alt, "data": hoje.strftime("%d/%m/%Y")}
+        novo[t.upper()] = {"v": 2, "alt": alt, "data": hoje.strftime("%d/%m/%Y")}
         if alt:
             achados.append(f"{t} → {alt}")
     with _TR_EUR:
@@ -9014,7 +9016,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
