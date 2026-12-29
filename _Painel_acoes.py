@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V482", "28/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V484", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -9487,7 +9487,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -13779,12 +13779,49 @@ def _t212_universo(tipo="STOCK"):
     return out
 
 
+_LOTES_YF = {"fora": 0.0}                               # V484: até quando não se tentam os lotes (sem autorização)
+
+
+def _crumb_bom(c):
+    """V484: a autorização do Yahoo é um código curto; às vezes vem uma mensagem de erro no lugar dela."""
+    return isinstance(c, str) and 5 <= len(c) <= 40 and not any(x in c for x in " {}<>")
+
+
+def _crumb_novo():
+    """V484: deita fora a autorização do Yahoo (cookie e código) e pede uma nova. O yfinance troca-a sempre que um título dá
+    erro e às vezes fica com uma inválida: todos os pedidos em lote davam 401 até ao fim. -> True se ficou com uma boa"""
+    from yfinance import cache, data
+    d_ = data.YfData()
+    for estrategia in ("basic", "csrf"):
+        try:
+            with d_._cookie_lock:
+                try:
+                    cache.get_cookie_cache().store("curlCffi", None)      # a que ficou guardada no disco
+                except Exception:
+                    pass
+                if hasattr(data, "new_session"):
+                    d_._session = data.new_session()
+                else:
+                    d_._session.cookies.clear()
+                d_._cookie, d_._crumb, d_._cookie_strategy = None, None, estrategia
+            c = d_._get_cookie_and_crumb(20)
+            if _crumb_bom(c[0] if isinstance(c, tuple) else c):
+                return True
+        except Exception as e:
+            registo(f"autorização do Yahoo ({estrategia}): {type(e).__name__}: {e}")
+        d_._crumb = None
+    return False
+
+
 def _yahoo_quotes(simbolos):
     """V455: {ticker: dados} do Yahoo em lotes de 200 (preço, capitalização, negócio): confirma que o ticker existe."""
     from yfinance.data import YfData
     out, d_ = {}, YfData()
     lotes = [simbolos[i:i + 200] for i in range(0, len(simbolos), 200)]
     _travao_ja()
+    if time.time() < _LOTES_YF["fora"]:                    # V484: ainda há pouco não deu: quem chama usa o outro caminho
+        return out
+    renovada = False
     for k, lote in enumerate(lotes, 1):
         if k == 2 and not out:                         # V463: o 1.º lote não deu nada: este caminho não está a funcionar
             break
@@ -13796,6 +13833,16 @@ def _yahoo_quotes(simbolos):
                     out[txt(q.get("symbol")).upper()] = q
                 break
             except Exception as e:
+                if "401" in str(e) or "403" in str(e) or "crumb" in str(e).lower():       # V484
+                    if not renovada:
+                        renovada = True
+                        if _crumb_novo():
+                            registo("autorização do Yahoo renovada")
+                            continue
+                    _LOTES_YF["fora"] = time.time() + 600
+                    print("   o Yahoo não autorizou os pedidos em lote: vou buscar os preços pelo outro caminho (mais lento).")
+                    registo(f"cotações em lote sem autorização: {e}")
+                    return out
                 if tent == 2:
                     print(f"   aviso: Yahoo, lote {k}: {e}")
                 time.sleep(2 + 4 * tent)
@@ -17891,6 +17938,51 @@ def _sec_ciks():
     return {txt(v.get("ticker")).upper().replace(".", "-"): int(v["cik_str"]) for v in js.values()}
 
 
+_SEC_MUDOU = set()       # V483: títulos cuja empresa na SEC mudou (a do código era outra, ou veio pelo nome): refazem-se as notas
+
+
+def _sec_pares(linhas_acoes):
+    """V483: [(ticker, código nos EUA, CIK, financeira)]. O código só serve se o nome bater (ALV é a Autoliv nos EUA e a Allianz
+    na Alemanha); se não, procura-se a empresa pelo nome (Monolithic Power em Frankfurt é NQG, nos EUA MPWR)."""
+    js = _sec_get("https://www.sec.gov/files/company_tickers.json", os.path.join(PASTA_SEC, "tickers.json"))
+    ciks, tit, ind = {}, {}, {}
+    for v in js.values():
+        c = txt(v.get("ticker")).upper().replace(".", "-")
+        ciks[c], tit[c] = int(v["cik_str"]), txt(v.get("title"))
+        w = _t212_nome_norm(tit[c]).split()
+        if w and not re.search(r"/\s*ADR", tit[c], re.I):       # recibos de empresas estrangeiras: não têm 10-K
+            ind.setdefault(w[0], []).append(c)
+    ins_, pc_, isin_ = None, {}, {}
+    pares = []
+    _SEC_MUDOU.clear()
+    for d in linhas_acoes:
+        t, nome = txt(d.get("ticker")).upper(), txt(_nome_de(d.get("nome")))
+        cod = txt(d.get("codigo")).upper().replace(".", "-").replace(" ", "")
+        fin = txt(d.get("saude")).startswith("não se aplica")
+        c = next((x for x in (cod, t if "." not in t else "") if x and x in ciks), None)
+        if c and ("." not in t and c == t.replace(".", "-") or _nomes_batem(tit[c], [nome])):
+            pares.append((t, c, ciks[c], fin))
+            continue
+        if c and _t212_nome_norm(nome).upper() == c:            # nome = código (AMD): só se o ISIN for dos EUA
+            if ins_ is None:
+                ins_ = (_ler_json(os.path.join(PASTA_AUX, BASE + "_t212_instrumentos.json"), {}) or {}).get("l") or []
+                for x in ins_:
+                    pc_.setdefault(txt(x.get("shortName")).upper(), []).append(x)
+                    isin_[txt(x.get("ticker"))] = txt(x.get("isin")).upper()
+            if ins_ and (isin_.get(_t212_ticker(d, ins_, pc_) or "") or "")[:2] == "US":
+                pares.append((t, c, ciks[c], fin))
+                continue
+        if c:
+            _SEC_MUDOU.add(t)                                     # o código era de outra empresa
+        w = _t212_nome_norm(nome).split()
+        q = [x for x in ind.get(w[0] if w else "", []) if _nomes_batem(tit[x], [nome]) == 2]
+        if q and len({ciks[x] for x in q}) == 1:
+            c = min(q, key=len)
+            pares.append((t, c, ciks[c], fin))
+            _SEC_MUDOU.add(t)
+    return pares
+
+
 def _sec_anuais(js):
     """Relatórios anuais (10-K) de uma empresa: [{fim, disponivel, eps, ni, ...}], cada um com os valores tal como
     foram divulgados pela primeira vez (sem olhar para correções futuras)."""
@@ -18128,7 +18220,7 @@ def sec_preparar(linhas_acoes, ini, fim):
 SEC_EXT_V = 1            # subir quando mudar o que se extrai dos relatórios (_sec_anuais, _sec_ttm_eps)
 
 
-def _sec_extraido(cik):
+def _sec_extraido(cik, so_ver=False):
     """V465: (relatórios anuais, lucro por ação de 12 meses) de uma empresa. O ficheiro da SEC tem 4-7 MB e lia-se inteiro
     em cada simulação; o que se aproveita dele (uns kB) fica guardado no disco do PC."""
     f = os.path.join(PASTA_SEC, f"CIK{cik:010d}.json")
@@ -18141,7 +18233,23 @@ def _sec_extraido(cik):
         g = _ler_json(ext, {})
         if g.get("v") == SEC_EXT_V and g.get("mt") == mt:
             return g["an"], g["ttm"]
-    js = _sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", f)
+    if not mt:                                            # V483: as novas não deixam o ficheiro grande no Drive
+        g = _ler_json(ext, {})
+        if g.get("v") == SEC_EXT_V and g.get("mt") == "sem" and time.time() - (g.get("q") or 0) < 45 * 86400:
+            return g["an"], g["ttm"]
+    if so_ver:
+        return None
+    novo_ = not mt
+    if novo_:
+        os.makedirs(os.path.dirname(ext), exist_ok=True)
+        f = ext + ".tmp"
+    try:
+        js = _sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", f)
+    except Exception as e:
+        if novo_ and getattr(e, "code", None) == 404:       # a SEC não tem números desta empresa: não se volta a pedir tão cedo
+            _gravar_json(ext, {"v": SEC_EXT_V, "mt": "sem", "q": time.time(), "an": [], "ttm": []})
+            return [], []
+        raise
     an = _sec_anuais(js)
     try:
         ttm = _sec_ttm_eps(js)
@@ -18149,7 +18257,9 @@ def _sec_extraido(cik):
         ttm = []
     try:
         os.makedirs(os.path.dirname(ext), exist_ok=True)
-        _gravar_json(ext, {"v": SEC_EXT_V, "mt": os.path.getmtime(f), "an": an, "ttm": ttm})
+        _gravar_json(ext, {"v": SEC_EXT_V, "mt": "sem" if novo_ else os.path.getmtime(f), "q": time.time(), "an": an, "ttm": ttm})
+        if novo_:
+            os.remove(f)
     except Exception:
         pass
     return an, ttm
@@ -18160,21 +18270,27 @@ def _sec_preparar_eua(linhas_acoes, ini, fim):
     import pandas as pd
     from datetime import timedelta
     try:
-        ciks = _sec_ciks()
+        pares = _sec_pares(linhas_acoes)                 # V483
     except Exception as e:
         print(f"   SEC indisponível ({e}): sem fundamentos históricos.")
         return {}
-    pares = []
-    for d in linhas_acoes:
-        t = txt(d.get("ticker")).upper()
-        cod = txt(d.get("codigo")).upper().replace(".", "-").replace(" ", "")
-        for c in (cod, t if "." not in t else ""):
-            if c and c in ciks:
-                pares.append((t, c, ciks[c], txt(d.get("saude")).startswith("não se aplica")))
-                break
     if not pares:
         return {}
     print(f"   SEC: relatórios anuais de {len(pares)} empresas dos EUA ...")
+    novos_ = [x for x in dict.fromkeys(k for _, _, k, _ in pares) if not _sec_extraido(x, so_ver=True)]
+    if len(novos_) > 5:                                   # V483: 4 de cada vez (a SEC aceita até 10 pedidos por segundo)
+        print(f"   SEC: a ir buscar os relatórios de {len(novos_)} empresas (só da 1.ª vez; alguns minutos) ...")
+        from concurrent.futures import ThreadPoolExecutor
+
+        def ir_(k):
+            try:
+                _sec_extraido(k)
+            except Exception:
+                pass
+        with ThreadPoolExecutor(4) as ex_:
+            for n_, _ in enumerate(ex_.map(ir_, novos_), 1):
+                if n_ % 50 == 0:
+                    print(f"   ... {n_} de {len(novos_)}")
     yf = _yf()
     us = sorted({c for _, c, _, _ in pares})
     try:
@@ -21005,7 +21121,9 @@ def _sim_notas_painel_g(P, tipos, dias, sec, niveis, etf_hold, metricas=None, pr
     hold = etf_hold or {}
     princ = princ or set()                                # V385: cotações da bolsa principal (outra assinatura)
     sig = {t: _sim_chave("s", tipos.get(t), bool(isinstance(sec, dict) and t in sec),
-                         hold.get(t) if tipos.get(t) == "ETF" else None, *(["princ"] if t in princ else []))
+                         hold.get(t) if tipos.get(t) == "ETF" else None, *(["princ"] if t in princ else []),
+                         *(["v483"] if t in _SEC_MUDOU or (tipos.get(t) == "ETF" and any(
+                             (x[0] if isinstance(x, (list, tuple)) else x) in _SEC_MUDOU for x in (hold.get(t) or []))) else []))
            for t in P.columns}
     dias_ = sorted({d for d in dias if d in P.index})
     falta = {}
@@ -21876,18 +21994,6 @@ def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
     hoje = {txt(d.get("ticker")).upper(): d for d in linhas if txt(d.get("ticker"))}
     fim = tab.ffill().iloc[-1]
     okdf = _SIM_LOCAL.get("det_okdf")
-    loc_ = _SIM_LOCAL.get("det_loc")
-
-    def justo_eur(dia, t, px_eur):                  # V298: valor justo (moeda da bolsa) passado a € com o câmbio do dia
-        vj = (hoje.get(t) or {}).get("justo")
-        if not isinstance(vj, (int, float)) or vj <= 0:
-            return None
-        try:
-            pl = loc_[t].loc[:dia].dropna()
-            pl = float(pl.iloc[-1]) if len(pl) else None
-        except Exception:
-            pl = None
-        return round(vj * px_eur / pl, 2) if pl else None
 
     def justo_rel(px_eur, pj_):                     # V324: ETFs (e ações sem valor justo): preço ÷ (preço / justo)
         return round(px_eur / pj_, 2) if isinstance(pj_, (int, float)) and pj_ > 0 and px_eur else None
@@ -21924,7 +22030,7 @@ def _sim_detalhe(tab, nomes, tipos, linhas, dinamico):
         lin.append([dia.to_pydatetime(), nomes.get(t, t), t, "ETF" if tipos.get(t) == "ETF" else "Ação", round(parte, 2),
                     r_, g("mom6"), g("val1"), g("val5"), g("val10"), g("val_sempre"), g("nivel_preco"), g("nota_geral"),
                     g("saude_n"), ng_, g("beta"),                       # V326: beta e preço justo dessa data
-                    cumpria(dia, t), round(px, 4), justo_rel(px, g("preco_justo")) or justo_eur(dia, t, px),
+                    cumpria(dia, t), round(px, 4), justo_rel(px, g("preco_justo")),      # V483: só o dessa data
                     round(pf, 4) if pf else None,
                     (pf / px - 1) if pf and px else None])
     if len(lin) > SIM_MAX_DET:
@@ -22630,6 +22736,26 @@ def met_acertar(met, linhas_hoje, P=None):
                 m[ims["beta"]] = b_
         met[k] = m
     return len(off)
+
+
+def met_da_epoca(met, P=None):
+    """V483: os critérios do Simulador em cada data só com o que se sabia nessa data: cotações até esse dia e relatórios já
+    divulgados (SEC / ESEF). Nada se acerta pelos valores de hoje; o que não existia fica vazio e esse critério não conta.
+    Junta só o beta dessa data. Devolve (títulos com relatórios, títulos)."""
+    ims = {c: i for i, c in enumerate(SIM_MET)}
+    com, todos = set(), set()
+    for k, m in list(met.items()):
+        dia, t = k
+        m = list(m or []) + [None] * (len(SIM_MET) - len(m or []))
+        todos.add(t)
+        if isinstance(m[ims["preco_justo"]], (int, float)):
+            com.add(t)
+        if P is not None and t in getattr(P, "columns", []):
+            b_ = _beta_em(P[t], dia, t)
+            if b_ is not None:
+                m[ims["beta"]] = b_
+        met[k] = m
+    return len(com), len(todos)
 
 
 _BETA_REF = {}
@@ -23810,11 +23936,12 @@ def simular():
                 print("   aviso: bolsa principal nas subidas:", e_)
             notas_neg = _sim_notas_painel_g(loc_m[cols + cols_h], tipos, dias_c, sec, niveis_p, hold, met_sim,
                                             princ=set(sub_))[cols]
-            n_ac_ = met_acertar(met_sim, acoes + etfs, loc_m)   # V295/V297
+            n_ac_ = met_da_epoca(met_sim, loc_m)          # V483 (antes: acertados pelos valores de hoje)
             _SIM_LOCAL["det_loc"] = loc
             _SIM_LOCAL["det_met"] = met_sim
-            print(f"   critérios de cada data: nível de preço com o preço de cada data (fundamentos de hoje); Nota pelo "
-                  f"Negócio/Preço acertada pela da folha ({n_ac_} títulos); saúde / qualidade que faltam = as de hoje")
+            _SIM_LOCAL["epoca"] = n_ac_
+            print(f"   critérios de cada data: só com cotações até essa data e relatórios já divulgados ({n_ac_[0]} de {n_ac_[1]} "
+                  "títulos com valor justo da época); o que não havia nessa data não conta")
         niveis_p = niveis_p.reindex(tab.index)
         # V208: a nota de cada data é a nota pelos ganhos (com os parâmetros das folhas Ações / ETFs, só com as cotações
         # até essa data); V212: calculada em todas as datas de compra
@@ -23908,23 +24035,7 @@ def simular():
             notas_r = rent_
             print(f"   cumprem os critérios da folha Critérios: {n_ok} de {n_tot} (título × data)"
                   + ("; Rentabilidade × fator de tendência" if PAR.get("x_tend") else ""))
-        hoje_n = {txt(d_.get("ticker")).upper(): (d_.get("_neg_hoje"), d_.get("_gan_hoje")) for d_ in acoes + etfs}
-
-        def _acertar(df_, i_):
-            if df_ is None or not len(df_.index):
-                return df_
-            df_ = df_.astype(float)
-            ult_ = df_.ffill().iloc[-1]
-            for t_ in df_.columns:
-                v_ = (hoje_n.get(t_) or (None, None))[i_]
-                if isinstance(v_, (int, float)) and pd.notna(ult_.get(t_)):
-                    df_[t_] = (df_[t_] + (float(v_) - float(ult_[t_]))).clip(0, 5 if i_ == 0 else None)   # V237
-            return df_
-        if notas_neg is not None:
-            notas_neg = _acertar(notas_neg, 0)
-        if usa_g:
-            gnot = _acertar(gnot, 1)
-        print("   notas de cada data acertadas pelas de hoje do painel (a de hoje = a da tabela)")
+        # V483: as notas de cada data já não se acertam pelas de hoje (levavam para o passado o que só se soube depois)
         if nota_u == SIM_NOTA[3]:
             notas_p = gnot
         elif nota_u == SIM_NOTA[4]:
@@ -24140,7 +24251,9 @@ def simular():
             rod_txt += " (só funciona nas escolhas reclassificadas em cada data)"
     if dinamico:
         notas.append(f"reclassificado em cada data pela {nota_u} (ganhos: parâmetros das folhas Ações / ETFs) só com "
-                     f"as cotações até cada data (o preço pela distância à tendência; sem qualidade e saúde)"
+                     f"o que se sabia em cada data: cotações e relatórios já divulgados"
+                     + (" ({} de {} títulos com valor justo da época)".format(*_SIM_LOCAL["epoca"]) if _SIM_LOCAL.get("epoca") else "")
+                     + "; o que não havia (nível de preço, valor justo, qualidade, saúde) não conta nessa data"
                      + (f"; nível de preço das ações dos EUA pelos relatórios anuais da SEC já divulgados nessa data "
                         f"({len(sec)} empresas)" if cod in (10, 12) else "")
                      + f"; {rod_txt}; {len(vezes)} títulos diferentes "
