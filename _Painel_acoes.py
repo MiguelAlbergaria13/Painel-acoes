@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V495", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V496", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -6928,7 +6928,10 @@ def calibrar_geral(acoes):
     if len(lin) < 15:
         return CALIB
     df = pd.DataFrame(lin, columns=["nt", "nv", "an"])
-    corr = lambda w: float(((1 - w) * df["nt"] + w * df["nv"]).corr(df["an"], method="spearman"))
+    def corr(w):                                       # V496: Spearman pelas ordens (sem precisar do módulo scipy)
+        x_, y_ = (1 - w) * df["nt"] + w * df["nv"], df["an"]
+        ok_ = x_.notna() & y_.notna()
+        return float(x_[ok_].rank().corr(y_[ok_].rank()))
     import math
     tab = [(round(w, 2), corr(w)) for w in [i / 20 for i in range(0, 21)]]
     tab = [(w, r) for w, r in tab if not math.isnan(r)]
@@ -10507,7 +10510,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -11022,8 +11025,54 @@ def _ops_pywin32(livro, ops, guardar):
             except Exception:
                 pass
             return None
-    res = []
+    # V496: com várias escritas seguidas, o Excel só recalcula no fim (antes recalculava o livro a cada uma). O cálculo volta
+    # SEMPRE a automático no fim, mesmo com erro; se um script foi morto a meio, a chamada seguinte repõe-o.
+    man, app_c = False, None
+    try:
+        app_c = wb.Application
+        if app_c.Calculation == -4135:                   # ficou em manual de uma vez anterior
+            app_c.Calculation = -4105
+        if sum(o["op"] == "escrever" for o in ops) >= 3 and not any(o["op"] == "fechar" for o in ops):
+            app_c.Calculation = -4135
+            man = True
+    except Exception:
+        pass
+    try:
+        res = _ops_com(wb, ops, app_c if man else None)
+    finally:
+        _OP_ATUAL.update(t=None, o="")
+        if man:
+            for _ in range(20):
+                try:
+                    app_c.Calculation = -4105
+                    break
+                except Exception:                        # Excel ocupado: espera e tenta outra vez
+                    time.sleep(0.5)
+    if guardar and not any(o["op"] == "fechar" for o in ops):
+        try:
+            wb.Save()
+        except Exception:
+            pass
+    return res
+
+
+_OP_ATUAL = {"t": None, "o": ""}                         # V496: o que se está a pedir ao Excel (para o andamento e o aviso)
+
+
+def _ops_com(wb, ops, app_man=None):
+    """As operações no livro aberto, uma a uma. app_man: o Excel com o cálculo em manual (recalcula-se antes de ler)."""
+    res, sujo = [], False
     for o in ops:
+        _OP_ATUAL.update(t=time.time(), o=f"{o['op']} {o.get('folha', '')} {o.get('rng', '')}".strip())
+        if app_man is not None:
+            if o["op"] in ("escrever",):
+                sujo = True
+            elif sujo and o["op"] in ("ler", "ocultos", "ler_filtros", "copia", "pie"):
+                try:
+                    app_man.Calculate()
+                except Exception:
+                    pass
+                sujo = False
         if o["op"] == "autosave":            # Salvamento Automático (OneDrive) desligado / ligado
             try:
                 wb.AutoSaveOn = bool(o["valor"])
@@ -11170,7 +11219,9 @@ def _ops_pywin32(livro, ops, guardar):
             res.append(None)
         elif o["op"] == "largura":                    # V355: largura da coluna
             try:
-                rg.EntireColumn.ColumnWidth = o["w"]
+                w_ = rg.EntireColumn.ColumnWidth              # V496: só se for outra (mudar a largura é lento)
+                if not isinstance(w_, (int, float)) or abs(w_ - o["w"]) > 0.15:
+                    rg.EntireColumn.ColumnWidth = o["w"]
             except Exception:
                 pass
             res.append(None)
@@ -11259,11 +11310,6 @@ def _ops_pywin32(livro, ops, guardar):
                 except Exception:
                     pass
             res.append(None)
-    if guardar:
-        try:
-            wb.Save()
-        except Exception:
-            pass
     return res
 
 
@@ -25695,7 +25741,7 @@ def acao_do_botao(arg):
             ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("trocarcot", "://trocarcot", "Trocar cotações paradas"), ("nemetf", "://nemetf", "Marcar o que não é ação nem ETF"), ("repetidos", "://repetidos", "Marcar ETFs repetidos"), ("apagmarcar", "://apagmarcar", "Marcar apagados"), ("apagrest", "://apagrest", "Restaurar apagados"), ("apagval", "://apagval", "Valorizações dos apagados"), ("procapagar", "://procapagar", "Mover para Apagados"), ("valores", "://valores", "Calcular valorizações"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
             ("procurar", "procurar", "Procurar"), ("top", "://listat212", "Lista da Trading 212"), ("top", "://top", "Mais significativas"),
             ("base", "://base", "Lista base"), ("acrescentar", "acrescentar", "Acrescentar marcados"),
-            ("precos", "precos", "Atualizar preços"), ("modo", "://modo", "Mudar de bolsa e atualizar tudo"),
+            ("t212imp", "://t212imp", "Importar da Trading 212"), ("precos", "precos", "Atualizar preços"), ("modo", "://modo", "Mudar de bolsa e atualizar tudo"),
             ("tudo", "atualizar/forcar", "Atualizar tudo (forçar)"), ("acoes", "atualizar/acoes", "Atualizar ações"), ("acoes", "atualizar//acoes", "Atualizar ações"),
             ("etfs", "atualizar/etfs", "Atualizar ETFs"), ("etfs", "atualizar//etfs", "Atualizar ETFs")):
         if padrao in a:
@@ -25711,7 +25757,7 @@ def _vigiar(id_, ultimo, titulo, fim):
     (ficheiro _Painel_acoes_andamento.txt): serve para ver, com ele a correr, onde está a demora."""
     import collections
     eu, t0, geral, agora_, prox = os.path.basename(__file__), time.time(), collections.Counter(), collections.Counter(), 60
-    fases, ant, t_f = [], "", time.time()
+    fases, ant, t_f, avisada = [], "", time.time(), None
     while not fim():
         time.sleep(0.25)
         f, pilha = sys._current_frames().get(id_), []
@@ -25723,6 +25769,12 @@ def _vigiar(id_, ultimo, titulo, fim):
         geral[k] += 1
         agora_[k] += 1
         d = time.time() - t0
+        t_op, n_op = _OP_ATUAL["t"], _OP_ATUAL["o"]            # V496
+        if t_op and time.time() - t_op > 30 and avisada != t_op:
+            avisada = t_op
+            print("\n   O Excel não responde há 30 s. Vê se tem uma janela aberta (por exemplo «à espera de uma operação OLE»: "
+                  "carrega em OK) ou uma célula a ser editada (carrega em Esc). Continua sozinho a seguir.")
+            registo(f"aviso: o Excel não responde há 30 s: {n_op}")
         u = ultimo[0]
         if u != ant:
             if time.time() - t_f >= 5:
@@ -25734,7 +25786,9 @@ def _vigiar(id_, ultimo, titulo, fim):
                 n1, n2 = sum(geral.values()), sum(agora_.values())
                 with open(FICH_ANDAMENTO, "w", encoding="utf-8") as fh:
                     fh.write(f"{titulo} · {VERSAO} · {datetime.now():%d/%m/%Y %H:%M:%S} · decorridos {d:.0f} s\n"
-                             f"última mensagem ({time.time() - t_f:.0f} s): {ant[:200]}\n\nmensagens anteriores (5 s ou mais):\n"
+                             f"última mensagem ({time.time() - t_f:.0f} s): {ant[:200]}\n\nno Excel agora: "
+                             + (f"{_OP_ATUAL['o']} ({time.time() - _OP_ATUAL['t']:.0f} s)" if _OP_ATUAL["t"] else "nada")
+                             + "\n\nmensagens anteriores (5 s ou mais):\n"
                              + "\n".join(fases[-60:]) + "\n\nnos últimos 30 s:\n"
                              + "\n".join(f"{c / n2:4.0%}  {x}" for x, c in agora_.most_common(12))
                              + "\n\ndesde o início:\n" + "\n".join(f"{c / n1:4.0%}  {x}" for x, c in geral.most_common(20)) + "\n")
