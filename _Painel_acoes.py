@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V488", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V489", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3096,6 +3096,10 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         import traceback
         traceback.print_exc()
         print("   aviso: folhas Cart-* não criadas:", e)
+    try:                                          # V489: os textos dos botões vêem-se todos
+        ajustar_botoes(wb)
+    except Exception as e:
+        print("   aviso: textos dos botões:", e)
     return wb
 
 
@@ -3214,12 +3218,69 @@ def campo_minimo(ws, rng, texto, cel, valor):
     c.alignment = Alignment(horizontal="center", vertical="center")
 
 
+def _botao_linhas(texto, larg, tam):
+    """V489: quantas linhas ocupa o texto de um botão (letra a negrito, tamanho tam) numa largura de coluna(s) larg; 99 se uma palavra
+    sozinha não couber."""
+    m_ = lambda t_: sum(0.55 if c_ in " .,:;|()'!" else 1.28 if c_.isupper() or ord(c_) > 0x2000 else 1.05 for c_ in t_) * tam / 11
+    util, n, x = larg - 1.2, 1, 0.0
+    for p_ in texto.split():
+        w = m_(p_)
+        if w > util:
+            return 99
+        if x and x + m_(" ") + w > util:
+            n, x = n + 1, w
+        else:
+            x += (m_(" ") if x else 0) + w
+    return n
+
+
+def ajustar_botoes(wb):
+    """V489: o texto de todos os botões tem de se ver: em várias linhas, ao centro; se não couber, letra mais pequena (até 8) e, se ainda
+    faltar, a linha fica mais alta."""
+    n = 0
+    for ws in wb.worksheets:
+        juntas = {}
+        for r_ in ws.merged_cells.ranges:
+            juntas[(r_.min_row, r_.min_col)] = r_
+        for c in [x for x in ws._cells.values() if getattr(x, "hyperlink", None)]:
+            if not txt(getattr(c.hyperlink, "target", "") or "").startswith(PROTOCOLO + "://"):
+                continue
+            l1, c1 = c.row, c.column
+            if not isinstance(c.value, str) or not c.value.strip():
+                continue
+            r_ = juntas.get((l1, c1))
+            c2, l2 = (r_.max_col, r_.max_row) if r_ else (c1, l1)
+            larg = 0.0
+            for k in range(c1, c2 + 1):
+                d_ = ws.column_dimensions.get(get_column_letter(k))
+                if d_ is None:                                # colunas agrupadas: a largura está na 1.ª do grupo
+                    d_ = next((x for x in ws.column_dimensions.values() if x.min and x.max and x.min <= k <= x.max), None)
+                larg += 0 if d_ is not None and d_.hidden else (d_.width if d_ is not None and d_.width else 8.43)
+            alt = sum(ws.row_dimensions[k].height or 15 for k in range(l1, l2 + 1))
+            t0 = float(c.font.sz or 10)
+            tam = t0
+            precisa = lambda t_: _botao_linhas(c.value, larg, t_) * t_ * 1.28 + 2
+            while tam > 8 and precisa(tam) > alt:
+                tam -= 1
+            if tam != t0:
+                c.font = Font(name=c.font.name, bold=c.font.b, italic=c.font.i, color=c.font.color, size=tam)
+                n += 1
+            if precisa(tam) > alt and _botao_linhas(c.value, larg, tam) < 9:
+                ws.row_dimensions[l2].height = (ws.row_dimensions[l2].height or 15) + precisa(tam) - alt
+                n += 1
+            cabe = _botao_linhas(c.value, larg, tam) < 9      # se uma palavra sozinha não couber: o Excel reduz a letra
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=cabe, shrink_to_fit=not cabe)
+            if not cabe:
+                n += 1
+    return n
+
+
 def botao(ws, cel, texto, link, cor, borda_cor, tamanho=12):
     ws[cel] = texto
     ws[cel].hyperlink = link
     ws[cel].font = Font(bold=True, color="FFFFFF", size=tamanho)
     ws[cel].fill = PatternFill("solid", fgColor=cor)
-    ws[cel].alignment = Alignment(horizontal="center", vertical="center")
+    ws[cel].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)      # V489
     ws[cel].border = Border(*(Side(style="medium", color=borda_cor),) * 4)
 
 
@@ -9218,18 +9279,31 @@ _SIM_FUNDO = re.compile(r"\bucits\b|miners?|mining|producers", re.I)
 
 _IND_TIPOS = (("alavancado ou inverso", re.compile(r"(?<![\w.])[-+]?\d(\.\d)?\s?x(?![\w])|\bx[2-9]\b|leveraged?\b|levdax|shortdax|\binverse\b|\bultrapro\b|"
                                                   r"\bbull\b|\bbear\b|\bshort daily\b|super short", re.I)),
-              ("com opções", re.compile(r"covered call|buy-?write|put-?write|\boptions?\b|\bbuffer(ed)?\b|premium income|autocall|yieldmax|0dte|"
+              ("com opções", re.compile(r"covered call|buy-?write|put[- ]?write|\boptions?\b|\bbuffer(ed)?\b|premium income|autocall|yieldmax|0dte|"
                                         r"defined outcome|equity income & growth|target income|income advantage|tail hedge|\bcollar\b", re.I)),
-              ("com futuros ou matérias-primas", re.compile(r"\bvix\b|managed futures|long/short|market neutral|\bcommodit(y|ies)\b|\bfutures\b|"
+              ("com futuros ou matérias-primas", re.compile(r"\bvix\b|managed futures|efficient core|long/short|market neutral|\bcommodit(y|ies)\b|\bfutures\b|"
                                                             r"enhanced roll|absolute return", re.I)))
 _IND_NAO = re.compile(r"commodit(y|ies) (producers|equit)|producers|miners?\b|mining|leveraged loans?", re.I)
+
+
+# V489: ETFs sintéticos (o fundo não tem as ações do índice: tem um swap com um banco). Muitos não o dizem no nome: estes foram
+# confirmados na ficha (justETF / gestora) a 29/12/2026. Os Amundi do Luxemburgo e de França e os Ossiam tanto podem ser uma coisa
+# como outra: enquanto não se confirmar a ficha, ficam «a confirmar» (não se compram, mas também não se marcam para apagar).
+_SINTETICOS = {"IE00BKS7L097", "IE00B3VSSL01", "IE00BYML9W36", "IE00B3YCGJ38", "IE00B60SX170", "IE00BVGC6645", "IE00BPRCH686", "IE00BQ70R696",
+               "IE00B60SX402", "IE00BH3YZ803", "LU1900066462", "LU2090063160", "LU0533033667", "LU0533033741", "LU1900066975", "LU1681039134",
+               "LU1681039050", "LU1681038912", "LU3104524593", "LU2991918421", "LU1681038672", "LU1681038839", "FR0007056841",
+               "FR0011550177", "FR0011550185", "FR0011550680", "LU2993390504", "LU2993390769", "LU2993390686", "IE00B3SC9K16", "IE00B4JY5R22"}
+_SINT_NOME = re.compile(r"\bswap\b|\bubs\b.*\bSF\b|invesco.*(s&p )?us select sector|bnp paribas easy (ii )?s&p 500 (ii )?\(", re.I)
+_FISICOS = {"LU1900066033", "LU2090063327"}                 # Amundi confirmados como físicos
+_SINT_DUVIDA = {"FR0007075494", "IE000QDFFK00", "IE000Q6C8036", "IE000AWRDWI7"}    # fontes que não concordam, ou por confirmar
+SINT_TALVEZ = "replicação por confirmar (pode ser swap)"
 
 
 def nao_acao_nem_etf(nome, etf, isin="", tipo_t212=""):
     """V488: porque é que um título não é nem ação nem ETF direto (None = é). Um ETF é um fundo (ISIN da Irlanda, Luxemburgo...); os
     produtos alavancados, de matérias-primas, moedas e cripto (Leverage Shares, WisdomTree 3x, ouro físico, 21Shares...) são títulos
     de dívida, quase sempre com ISIN XS, JE, GB ou CH. Os ETFs que não investem diretamente (alavancados, inversos, com opções ou com
-    futuros) também não servem (pedido do Miguel); os que seguem o índice por swap, 1 para 1, contam como ETFs."""
+    futuros) também não servem, nem os sintéticos (que seguem o índice por um swap com um banco): pedido do Miguel (V489)."""
     isin, nome = (isin or "").upper(), nome or ""
     if tipo_t212 and tipo_t212 not in ("STOCK", "ETF"):
         return "warrant" if tipo_t212 == "WARRANT" else tipo_t212.lower()
@@ -9243,7 +9317,16 @@ def nao_acao_nem_etf(nome, etf, isin="", tipo_t212=""):
             _NAO_MARCA.search(nome) or _NAO_TIPO.search(nome) or isin[:2] == "DE" and _NAO_CRIPTO.search(nome)
             or "wisdomtree" in nome.lower() and re.search(r"\b-?\d(\.\d)?x\b|\b(crude oil|natural gas|gasoline|heating oil|petroleum)\b", nome, re.I)):
         return "ETP / ETC"
-    return None if _IND_NAO.search(nome) else next((k_ for k_, r_ in _IND_TIPOS if r_.search(nome)), None)
+    mot = None if _IND_NAO.search(nome) else next((k_ for k_, r_ in _IND_TIPOS if r_.search(nome)), None)
+    if mot:
+        return mot
+    if isin in _SINTETICOS or _SINT_NOME.search(nome):
+        return "sintético (swap)"
+    if isin not in _FISICOS and (isin in _SINT_DUVIDA or re.search(r"\bamundi\b", nome, re.I) and isin[:2] in ("LU", "FR")
+                                 and not re.search(r"bond|treasur|govern|corp|gilt|aggregate|high yield|lifecycle", nome, re.I)
+                                 or re.search(r"\bossiam\b", nome, re.I)):
+        return SINT_TALVEZ
+    return None
 
 
 def _nem_acoes_nem_etfs(lst):
@@ -9309,7 +9392,9 @@ def verificar_diretos(linhas, etfs):
         _DIR.update(g=g, c={})
         _gravar_json(FICH_DIR, {"t": g, "dia": f"{datetime.now():%d/%m/%Y %H:%M}"})
         tenho = [txt(_nome_de(d.get("nome"))) for d in lst if e_detido(d.get("det")) and mot.get(txt(d["ticker"]).upper())]
-        m_ = f"verificação: {len(mot)} título(s) não são ações nem ETFs diretos (não se compram)" + (
+        n_t = sum(1 for m_ in mot.values() if m_ == SINT_TALVEZ)
+        m_ = (f"verificação: {len(mot) - n_t} título(s) não são ações nem ETFs diretos (não se compram); {n_t} ETFs com a "
+              "replicação por confirmar (também não se compram)") + (
             "; tens: " + ", ".join(tenho[:6]) if tenho else "")
         print("   " + m_ + ".")
         registo(m_)
@@ -9320,7 +9405,8 @@ def verificar_diretos(linhas, etfs):
 
 def marcar_nem_acoes_nem_etfs(idx):
     """V488: ☑ MARCAR (x) O QUE NÃO É AÇÃO NEM ETF (folhas Ações / ETFs): também os que têm menos de 5 anos."""
-    _marcar_por(idx, lambda ls: _nem_acoes_nem_etfs([{**d, "tipo": "ETF" if idx == 2 else "Ação"} for d in ls]),
+    _marcar_por(idx, lambda ls: {t_ for t_, m_ in _nem_acoes_nem_etfs([{**d, "tipo": "ETF" if idx == 2 else "Ação"} for d in ls]).items()
+                                 if m_ != SINT_TALVEZ},
                 "que não são ações nem ETFs diretos", tambem_novos=True)
 
 
@@ -10115,7 +10201,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
