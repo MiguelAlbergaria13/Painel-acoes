@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V492", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V493", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1430,8 +1430,14 @@ def acertar_t212(linhas, etfs):
             return
         g = _ler_json(FICH_ACERTO, {}) or {}
         nosso = totais_carteira(linhas, etfs)["total"][1] + k["saldo"]
-        t = _t212_total()
+        try:
+            t = _t212_total()
+        except SystemExit as e_:
+            t = _t212_total_chave_nova() if imp and "(403)" in str(e_) and os.name == "nt" else None
+            if t is None:
+                raise
         dif = round(t - nosso, 2)
+        g.pop("erro", None)
         g.update(t212=round(t, 2), quando=f"{datetime.now():%d/%m/%Y %H:%M}", grande=None)
         if abs(dif) > max(0.02 * abs(t), 25.0) and not imp:
             g["grande"] = dif
@@ -1454,6 +1460,7 @@ def acertar_t212(linhas, etfs):
         try:
             g = _ler_json(FICH_ACERTO, {}) or {}
             g["quando"], g["t212"], g["grande"] = f"{datetime.now():%d/%m/%Y %H:%M}", None, None
+            g["erro"] = "a chave da API não tem a permissão «Account data»" if "(403)" in str(e_) else "ver a janela preta"
             _gravar_json(FICH_ACERTO, g)
         except Exception:
             pass
@@ -1461,17 +1468,37 @@ def acertar_t212(linhas, etfs):
         registo("aviso: acerto com a Trading 212 não atualizado: " + t_[:200])
 
 
+def _t212_total_chave_nova():
+    """V493 (só no ⬇ IMPORTAR): a chave não deixa ler a conta: pergunta se já há uma nova com essa permissão. A nova só fica
+    guardada se conseguir ler o total; senão volta a que estava. -> total ou None."""
+    ant = _ler_json(FICH_T212, {}) or _ler_json(FICH_T212_ANT, {})
+    if not _t212_chaves(nova=True, motivo="A tua chave da API da Trading 212 não tem permissão para ler o total da conta («Account data»), "
+                        "preciso para a linha «Acerto total com Trading212».\n\nJá criaste uma chave nova (na Trading 212: Definições > "
+                        "API) com as permissões que a de agora tem E «Account data», e queres escrevê-la agora?\n\nNão = fica tudo como está."):
+        return None
+    try:
+        t = _t212_total()
+        print("   chave nova aceite: já lê o total da conta.")
+        return t
+    except BaseException as e_:
+        if ant.get("id") and ant.get("segredo"):
+            _gravar_json(FICH_T212, {"id": ant["id"], "segredo": ant["segredo"]})
+        if isinstance(e_, KeyboardInterrupt):
+            raise
+        raise SystemExit(f"a chave nova também não lê o total da conta: ficou a que estava. {e_}")
+
+
 def _acerto_celulas(soma):
     """(valor ou fórmula do acerto, nota ao lado) para a folha Cart-Res; soma = a fórmula do património pelas contas."""
     g = _ler_json(FICH_ACERTO, {}) or {}
     v = g.get("acerto")
     if not g or (v is None and not g.get("grande")):
-        return 0, ("ainda não lido (↻ PREÇOS, ▶ ATUALIZAR ou ⬇ IMPORTAR)" if not g else f"não lido em {g.get('quando')} (ver a janela preta)")
+        return 0, ("ainda não lido (↻ PREÇOS, ▶ ATUALIZAR ou ⬇ IMPORTAR)" if not g else f"não lido em {g.get('quando')}: {g.get('erro') or 'ver a janela preta'}")
     if g.get("grande"):
         return v or 0, (f"Trading 212: {fmt_eur(g['t212'])} em {g['quando']}. Diferença grande ({fmt_eur(g['grande'], True)}): "
                         "depósito ou levantamento por importar? Carrega em ⬇ IMPORTAR")
     if g.get("t212") is None:
-        return v, f"não lido em {g.get('quando')}: fica o anterior"
+        return v, f"não lido em {g.get('quando')} ({g.get('erro') or 'ver a janela preta'}): fica o anterior"
     return f"=ROUND({g['t212']:.2f}-({soma}),2)", f"Trading 212: {fmt_eur(g['t212'])} em {g['quando']}"
 
 
@@ -7271,6 +7298,65 @@ def _por_longo(d, lp, etf=False, fonte=None):
     d["lp_txt"] = " ; ".join(partes) + (f" (história da {fonte})" if fonte else "")
 
 
+_MOEDA_PRINC = {".TO": "CAD", ".V": "CAD", ".CN": "CAD", ".NE": "CAD", ".HK": "HKD", ".T": "JPY", ".AX": "AUD", ".KS": "KRW", ".KQ": "KRW",
+                ".WA": "PLN", ".SS": "CNY", ".SZ": "CNY", ".TW": "TWD", ".SI": "SGD", ".NS": "INR", ".BO": "INR", ".NZ": "NZD"}
+
+
+def _com_principal(yf, hist, tickers, inicio):
+    """V493: títulos com menos de ~1 ano de cotações diárias nesta bolsa (ex.: 2B4.DE) e história conhecida noutra (BONEX.ST,
+    já confirmada em historia_principal): os dias que faltam para trás são os da outra bolsa, convertidos (câmbio de cada
+    dia e o quociente dos dois preços nos últimos dias comuns). Assim há médias, tendência, volatilidade e notas. O volume
+    desses dias fica vazio. Se os preços dos dias comuns não andarem juntos, fica tudo como estava."""
+    import pandas as pd
+    try:
+        hp = _hist_princ()
+        def curta(t):
+            x = hist.get(t)
+            return x is not None and "Close" in x and 5 <= x["Close"].dropna().size < 260 and "princ" not in x.attrs
+        par = {t: hp[t.upper()] for t in dict.fromkeys(tickers) if t and hp.get(t.upper()) and hp[t.upper()] != t and curta(t)}
+        if not par:
+            return hist
+        sem_tz = lambda x: x.tz_localize(None) if getattr(x, "tz", None) is not None else x
+        moe = lambda t: {"GBp": "GBP"}.get(moeda_prevista(t) or _MOEDA_PRINC.get(sufixo(t)), moeda_prevista(t) or _MOEDA_PRINC.get(sufixo(t)))
+        cb = {t: f"{moe(a)}{moe(t)}=X" for t, a in par.items() if moe(a) and moe(t) and moe(a) != moe(t)}
+        ped = sorted(set(par.values()) | set(cb.values()))
+        h = _cortar(_por_ticker(yf.download(ped, start=inicio, interval="1d", group_by="ticker", auto_adjust=False,
+                                            threads=YF_DESC, progress=False), ped))
+        feitos = []
+        for t, a in par.items():
+            try:
+                x, y = hist[t].dropna(subset=["Close"]).copy(), h[a].dropna(subset=["Close"]).copy()
+                x.index, y.index = sem_tz(x.index).normalize(), sem_tz(y.index).normalize()
+                f = pd.Series(1.0, index=y.index)
+                if cb.get(t) in h:
+                    c = h[cb[t]]["Close"].dropna()
+                    c.index = sem_tz(c.index).normalize()
+                    c = c[~c.index.duplicated(keep="last")].reindex(y.index.union(c.index)).ffill().bfill().reindex(y.index)
+                    if c.notna().all() and len(c):
+                        f = c.astype(float)
+                r = (x["Close"].astype(float) / (y["Close"].astype(float) * f)).dropna().tail(20)
+                k = float(r.median()) if len(r) >= 5 else 0.0
+                if k <= 0 or float((r / k - 1).abs().median()) > 0.05:
+                    continue
+                v = y[y.index < x.index.min()]
+                if not len(v):
+                    continue
+                v = pd.DataFrame({c_: v[c_].astype(float) * f.reindex(v.index) * k for c_ in x.columns if c_ in v and c_ != "Volume"})
+                novo = pd.concat([v, x]).sort_index()
+                novo.attrs["princ"] = (a, x.index.min())
+                hist[t] = novo
+                feitos.append(f"{t} ← {a}")
+            except Exception as e_:
+                registo(f"cotações da bolsa principal: {t}: {e_}")
+        if feitos:
+            print(f"   {len(feitos)} título(s) com pouca história nesta bolsa: completados com as cotações da bolsa principal.")
+            registo("cotações da bolsa principal: " + ", ".join(feitos))
+    except Exception as e:
+        print("   aviso: cotações da bolsa principal:", e)
+        registo(f"cotações da bolsa principal: {type(e).__name__}: {e}")
+    return hist
+
+
 def dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, eur, tx_orig):
     """Todos os dados de um título (uma linha do painel). hist: {ticker: velas diárias}."""
     ticker = eur.get(ticker_orig) or ticker_orig        # ticker do preço (de preferência em euros)
@@ -7451,6 +7537,9 @@ def dados_titulo(yf, nome, codigo, ticker_orig, bolsa, etf, hist, eur, tx_orig):
     d["beta"] = round(bt, 2) if bt is not None and -3 < bt < 6 else None   # ETFs: depois pelas ações (ponderar_etfs)
     if not etf:                                         # V371: setor e indústria (para o P/E do setor)
         d["setor"], d["industria"] = txt(info.get("sector")) or None, txt(info.get("industry")) or None
+    pr_ = getattr(h, "attrs", {}).get("princ") if h is not None else None      # V493
+    if pr_:
+        nota = (nota + "; " if nota else "") + f"cotações antes de {pr_[1]:%d/%m/%Y}: as da {pr_[0]}, convertidas"
     d.update(moeda=info.get("currency", ""), preco=preco, alvo=alvo,
              pot=(alvo / preco - 1) if (preco and alvo) else None,
              nanal=nanal, rec=info.get("recommendationKey"), rec_media=_num(info.get("recommendationMean")), notas=nota)
@@ -7693,7 +7782,7 @@ T212_URL = "https://live.trading212.com/api/v0"
 T212_SRV = {}                                          # V308: a chave no servidor (do config.enc cifrado)
 
 
-def _t212_chaves(nova=False):
+def _t212_chaves(nova=False, motivo=None):
     """V304/V305: a chave da API da Trading 212 (id + segredo) fica na pasta Auxiliar (_Painel_acoes_trading212.json);
     nunca vai para o livro, para o GitHub nem para a app. Na primeira vez pergunta-se numa janela."""
     if T212_SRV.get("id") and T212_SRV.get("segredo"):     # V308: no servidor (vinda cifrada do PC)
@@ -7708,7 +7797,7 @@ def _t212_chaves(nova=False):
         w = Tk()
         w.withdraw()
         w.attributes("-topmost", True)
-        if nova and not messagebox.askyesno("Trading 212", "A Trading 212 recusou a chave da API: foi apagada, substituída "
+        if nova and not messagebox.askyesno("Trading 212", motivo or "A Trading 212 recusou a chave da API: foi apagada, substituída "
                                             "ou deixou de ser válida.\n\nJá criaste uma chave nova (na app da Trading 212: "
                                             "Definições > API) e queres escrevê-la agora?\n\nNão = continua sem a Trading 212 "
                                             "(hoje não volto a perguntar).", parent=w):
@@ -10317,7 +10406,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -10528,6 +10617,7 @@ def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
     inicio = ((REF or datetime.now()) - timedelta(days=max(d for _, d in PERIODOS) + 10)).strftime("%Y-%m-%d")
     hist = _cortar(_por_ticker(yf.download(tickers, start=inicio, interval="1d", group_by="ticker",
                                            auto_adjust=False, threads=YF_DESC, progress=False), tickers)) if tickers else {}
+    hist = _com_principal(yf, hist, [todos[k_][2] for k_ in pedir_ if k_ < len(lista_a)], inicio)      # V493
     tx_orig = taxas_eur({moeda_prevista(todos[k][2]) for k in range(len(todos)) if alt_de[k]} | {"USD"})
     linhas = _dados_varios(yf, [(n_, c_, t_, b_, k_ >= len(lista_a), hist, alt_dic(k_), tx_orig)
                                 for k_, (n_, c_, t_, b_) in enumerate(todos)],
@@ -10540,7 +10630,7 @@ def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
             break
         print(f"\nVerificação ({volta}/2): {len(faltam)} título(s) com dados em falta; a pedir outra vez...")
         h1 = _historia_outra_vez(yf, [t for k in faltam for t in [todos[k][2], alt_de[k]] if t], inicio)   # V462
-        h2 = {**hist, **_cortar(h1)}
+        h2 = _com_principal(yf, {**hist, **_cortar(h1)}, [todos[k][2] for k in faltam if k < len(lista_a)], inicio)      # V493
         novos_ = _dados_varios(yf, [(*todos[k], k >= len(lista_a), h2, alt_dic(k), tx_orig) for k in faltam],
                                lambda k_, d_: None)
         for k, novo in zip(faltam, novos_):
@@ -15641,6 +15731,8 @@ def _ext_devidos(ls, dias, nome):
     for d in ls:
         de, dr = _ler_dia(d.get("dt_ext")), _ler_dia(d.get("dt_res"))
         sem_dados = not isinstance(d.get("preco"), (int, float)) or d.get("max0") in (None, "")   # V454: sem dados: sempre
+        if not sem_dados and not isinstance(d.get("mm200c"), (int, float)) and _hist_princ().get(txt(d.get("ticker")).upper()):
+            sem_dados = True                           # V493: sem médias, mas com história na bolsa principal: completa-se já
         if de is None or sem_dados or (hoje - de).days >= dias or (dr is not None and de < dr <= hoje):
             devidos.append(d)
         else:
@@ -20815,6 +20907,12 @@ def rentab_calc(d):
         if mn is not None and v is not None and ((v > mn + 1e-12) if k in PAR_MAX else (v < mn - 1e-12)):
             ok = False
             falhas.append(f"{5 + i_}. {PAR_CURTO.get(k, k)}")   # V325: nº da linha na folha Critérios
+    if REF is None:                              # V493: sem estes dados não se pode dizer que cumpre
+        inc_ = [PAR_CURTO[k] for k in ("vx", "mt", "mh") if PAR[t].get(k) is not None
+                and num(next(c_ for k_, c_, _, _ in PAR_LINHAS if k_ == k)) is None]
+        if inc_:
+            ok = False
+            falhas.append("Dados incompletos: " + ", ".join(inc_))
     d["falha"] = " | ".join(falhas) or None
     tenho = e_detido(d.get("det"))
     d["entra"] = ("✔" if ok else "✘") + (" (tenho)" if tenho else "")   # V283: ✔/✘, e «(tenho)» nos meus
