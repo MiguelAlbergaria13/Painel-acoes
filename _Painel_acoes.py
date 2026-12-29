@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V493", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V494", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -10406,7 +10406,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -20808,11 +20808,11 @@ PAR_CURTO = {"m6": "Sub 6 meses", "m1": "Sub 1 ano", "m5": "Sub méd 5 anos", "m
              "mh": "Nota Neg./Preço", "mn": "Qualidade", "mq": "Saúde Finan.", "mg": "Nota Global", "mr": "Rentab.",
              "vx": "Volatilidade", "bx": "Beta"}
 PAR_CAMPO_E = {}                                      # V282: (campo diferente nos ETFs, se for preciso)                                      # V279: critérios que são máximos (o valor tem de ser ≤)
-PAR_PADRAO = {   # V487: por defeito = os critérios do Miguel em 29/12/2026 (antes: os de 04/12/2026)
+PAR_PADRAO = {   # V487/V494: por defeito = os critérios do Miguel em 29/12/2026 (V494: volatilidade 50% / 35%; antes: os de 04/12/2026)
     "a": {"m6": -0.15, "m1": -0.075, "m5": 0.15, "m10": 0.12, "ms": 0.11, "mt": 0.8, "mp": 3.5, "pj": 1.10, "mh": 3.5, "mn": 3,
-          "mq": 3.5, "mg": 3, "mr": 0.25, "vx": 0.475, "bx": 2},
+          "mq": 3.5, "mg": 3, "mr": 0.25, "vx": 0.50, "bx": 2},
     "e": {"m6": -0.005, "m1": -0.05, "m5": 0.10, "m10": 0.10, "ms": 0.10, "mt": 1.0, "mp": None, "pj": 1.05, "mh": 3, "mn": None,
-          "mq": None, "mg": 3, "mr": 0.15, "vx": 0.30, "bx": 2}, "x_tend": ""}
+          "mq": None, "mg": 3, "mr": 0.15, "vx": 0.35, "bx": 2}, "x_tend": ""}
 PAR = json.loads(json.dumps(PAR_PADRAO))
 PAR_MR_EXPL = ("Coluna T das folhas Ações / ETFs (a que ordena): média dos rendimentos mensais, com mais peso aos recentes pela "
                "meia-vida. Por defeito: ações 25%, ETFs 15%.")
