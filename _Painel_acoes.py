@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V486", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V487", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1112,7 +1112,7 @@ def folha_carteira(wb, linhas, etfs):
                 ).font = Font(italic=True, size=9, color="595959")
         k_ = conta_resumo(mov_guardados())               # V345: depósitos e levantamentos
         if k_:
-            ws.cell(r0 + 5, 1, f"Depositado € {f_(k_['dep'])} − levantado € {f_(k_['lev'])} − despesas € {f_(k_['desp'])}"
+            ws.cell(r0 + 5, 1, f"Depositado € {f_(k_['dep'])}{_base_txt(k_)} − levantado € {f_(k_['lev'])} − despesas € {f_(k_['desp'])}"
                                f" = capital líquido investido € {f_(k_['cap'])} · dinheiro na conta € {f_(k_['saldo'])}"
                     ).font = Font(italic=True, size=9, color="595959")
     except Exception:
@@ -1370,12 +1370,22 @@ def conta_resumo(movs):
     cap = dep - lev - dsp
     if any("caixa" in m for m in movs or []):                # V347: Trading 212
         rend = sum(m.get("valor") or 0.0 for m in movs if m.get("op") in ("Juros", "Dividendo"))
-        return {"dep": round(dep, 2), "lev": round(lev, 2), "desp": round(dsp, 2), "cap": round(cap, 2),
+        ini_ = next((m for m in movs if m.get("inicio")), None)      # V487
+        return {**({"base": ini_["valor"], "base_d": ini_["data"]} if ini_ else {}),
+                "dep": round(dep, 2), "lev": round(lev, 2), "desp": round(dsp, 2), "cap": round(cap, 2),
                 "saldo": round(sum(m.get("caixa") or 0.0 for m in movs), 2), "rend": round(rend, 2),
                 "real": round(sum(m.get("res") or 0.0 for m in movs if m.get("op") == "Venda"), 2),
                 "taxas": round(sum(m.get("desp") or 0.0 for m in movs if m.get("op") in ("Compra", "Venda")), 2)}
     return {"dep": round(dep, 2), "lev": round(lev, 2), "desp": round(dsp, 2), "cap": round(cap, 2),
             "saldo": round(cap - comp + vend, 2)}
+
+
+def _base_txt(k):
+    """V487: « (com a base de 7 899,29 € em 29/12/2026)» quando a carteira recomeçou; senão nada."""
+    if not (k or {}).get("base_d"):
+        return ""
+    d_ = k["base_d"]
+    return f" (com a base de {fmt_eur(k['base'])} em {d_[8:10]}/{d_[5:7]}/{d_[:4]})"
 
 
 def mov_gravar(movs):
@@ -1436,7 +1446,8 @@ def pos_serie(movs, moedas):
     hoje = pd.Timestamp(fim.date())
     tab = None
     if ms:
-        tab, _ = _sim_cotacoes_eur(sorted({m["ticker"] for m in ms}), moedas, ini, fim, ajustado=False)
+        tab, _ = _sim_cotacoes_eur(sorted({m["ticker"] for m in ms}), moedas, ini - timedelta(days=10), fim,
+                                   ajustado=False)        # V487: uns dias antes (a carteira pode ter começado hoje)
         try:                                          # V407: também aqui (exportação da Trading 212): ABEA -> ABEA.DE...
             tab = _pos_sufixos(tab, [m for m in ms if m.get("valor") and m.get("data")], moedas, ini, fim)
         except Exception as e_:
@@ -1464,8 +1475,9 @@ def pos_serie(movs, moedas):
                 break
             cash += m.get("caixa") or 0.0
             if m["op"] in ("Depósito", "Levantamento"):
-                cap += m["caixa"]
-                fl.append((d_.to_pydatetime(), -m["caixa"]))
+                c0_ = m["valor"] if m.get("inicio") else m["caixa"]     # V487
+                cap += c0_
+                fl.append((d_.to_pydatetime(), -c0_))
             elif m.get("op") in ("Compra", "Venda") and m.get("ticker") and m.get("qtd"):
                 q[m["ticker"]] = q.get(m["ticker"], 0.0) + (-1 if m["op"] == "Venda" else 1) * m["qtd"]
         if cap <= 0:
@@ -1480,6 +1492,8 @@ def pos_serie(movs, moedas):
         tir = _xirr(fl + [(dia.to_pydatetime(), val + cash)]) if (dia - pd.Timestamp(ini.date())).days >= 60 else None
         out.append([dia.date().isoformat(), round((val + cash - cap) / cap, 4),
                     round(tir, 4) if isinstance(tir, (int, float)) else None])
+    if out and any(m.get("inicio") for m in cxs):         # V487: o ponto de partida (0%)
+        out.insert(0, [ini.date().isoformat(), 0.0, None])
     tirs = {}
     if out and isinstance(out[-1][2], (int, float)):
         tirs["total"] = out[-1][2]
@@ -1769,7 +1783,7 @@ def _conta_txt(dp):
         return ""
     l_ = dp["total"][1] - dp["total"][0]
     if "rend" in k:                                     # V347: Trading 212 (o total já inclui o dinheiro na conta)
-        return (f"Capital líquido investido: depositado {fmt_eur(k['dep'])} − levantado {fmt_eur(k['lev'])} − despesas dos "
+        return (f"Capital líquido investido: depositado {fmt_eur(k['dep'])}{_base_txt(k)} − levantado {fmt_eur(k['lev'])} − despesas dos "
                 f"depósitos {fmt_eur(k['desp'])} = {fmt_eur(k['cap'])}.   Dinheiro na conta: {fmt_eur(k['saldo'])}.\n"
                 f"Valor da conta (títulos + dinheiro): {fmt_eur(dp['total'][1])} · lucro/prejuízo {fmt_eur(l_, True)}"
                 + (f" ({l_ / k['cap']:+.2%} sobre o capital)".replace(".", ",") if k["cap"] > 0 else "")
@@ -2249,6 +2263,31 @@ def _cart_normalizar(linhas):
     return out
 
 
+FICH_CART_INI = os.path.join(PASTA_AUX, BASE + "_cart_inicio.json")   # V487: recomeço da carteira {"ate", "nome"}; só deste PC
+
+
+_CART_BASE, _CART_MAPA = {"v": None}, {}                # V487: base fixa do recomeço; {ISIN: (ticker do painel, ações por título)}
+
+
+def _cart_inicio():
+    """V487: o recomeço da carteira: (data e hora «AAAA-MM-DD hh:mm:ss» do último movimento que já não conta, texto) ou
+    (None, ""). As linhas da Cart-Dados até aí ficam lá (a vermelho), mas não contam: só o dinheiro que havia é a base."""
+    g = _ler_json(FICH_CART_INI, {}) or {}
+    ate = txt(g.get("ate")).replace("T", " ")[:19]
+    _CART_BASE["v"] = float(g["base"]) if isinstance(g.get("base"), (int, float)) else None
+    return (ate, txt(g.get("nome"))) if re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", ate) else (None, "")
+
+
+def _cart_antes(t_, ate):
+    """V487: o movimento com a data t_ (texto da exportação ou data do Excel) é anterior ao recomeço (ou o próprio)?"""
+    if not ate:
+        return False
+    if isinstance(t_, (int, float)):
+        t_ = datetime(1899, 12, 30) + timedelta(days=float(t_))
+    x = t_.strftime("%Y-%m-%d %H:%M:%S") if isinstance(t_, datetime) else txt(t_).strip().replace("T", " ")[:19]
+    return bool(x) and x <= ate
+
+
 def _cart_aparar(linhas):
     linhas = [[_cart_valor(v) for v in (l or [])] for l in (linhas or [])]
     while linhas and not any(v not in (None, "") for v in linhas[-1]):
@@ -2334,6 +2373,8 @@ def folha_cart(wb):
             del wb[nm]
     wsR, wsP, wsD, wsK = (wb.create_sheet(nm) for nm in (FOLHA_CR, FOLHA_CP, FOLHA_CD, FOLHA_CC))
     D, K = f"'{FOLHA_CD}'", f"'{FOLHA_CC}'"
+    ate, ate_nm = _cart_inicio()                     # V487: recomeço
+    ate_d = f"{ate[8:10]}/{ate[5:7]}/{ate[:4]}" if ate else ""
 
     # ---- Cart-Dados: a exportação tal como vem ----
     for r, l in enumerate(dados, 1):
@@ -2351,6 +2392,13 @@ def folha_cart(wb):
         wsD.column_dimensions[G(c)].width = min(max(ns_) + 2, 60) if ns_ else 3
     wsD.freeze_panes = "B2"
     rng = f"A1:AZ{LAST}"
+    if ate:                                          # V487: a vermelho o que ficou antes do recomeço (não conta)
+        dt_ = datetime.strptime(ate, "%Y-%m-%d %H:%M:%S")
+        n_ = (dt_ - datetime(1899, 12, 30)).total_seconds() / 86400 + 0.000005
+        t_cf = 'INDEX($A2:$AZ2,1,MATCH("Time*",$A$1:$AZ$1,0))'
+        wsD.conditional_formatting.add(f"A2:AZ{LAST}", FormulaRule(
+            formula=[f'AND($A2<>"",IF(ISNUMBER({t_cf}),{t_cf}<={n_:.6f},SUBSTITUTE(LEFT({t_cf},19),"T"," ")<="{ate}"))'],
+            fill=fl("FFC7CE"), font=Font(color="C00000"), stopIfTrue=True))
     for nome, cor in {"Ticker": "FFF2CC", "Time (UTC)": "DDEBF7", "No. of shares": "E2EFDA", "Price / share": "E2EFDA",
                       "Result": "FCE4D6", "Total": "FFE699", "Gross Total": "FFE699",
                       "Currency conversion fee": "EDEDED"}.items():
@@ -2411,6 +2459,16 @@ def folha_cart(wb):
             "R": (f'=IF(OR(C{n}="",K{n}=0),"",COUNTIFS(C$2:C{n},C{n},F$2:F{n},"Venda",Q$2:Q{n},"<0.000001",'
                   f'Q$2:Q{n},">-0.000001")-IF(AND(F{n}="Venda",ABS(N(Q{n}))<0.000001),1,0))'),
         }
+        if ate:                                      # V487: X = antes do recomeço; Y = o dinheiro dessas linhas (a base)
+            f_["X"] = (f'=IF({g("Action")}&""="",FALSE,IFERROR(IF(ISNUMBER({t}),{t}<={n_:.6f},'
+                       f'SUBSTITUTE(LEFT({t},19),"T"," ")<="{ate}"),FALSE))')
+            f_["W"] = f'=IF(X{n},IFERROR({g("ID")}&"",""),"")'
+            f_["Y"] = (f'=IF(X{n},IF(AND(W{n}<>"",COUNTIF(W$2:W{n},W{n})>1),0,IF(ISNUMBER(SEARCH("buy",{g("Action")})),-1,1)'
+                       f'*IFERROR(N({g("Total")}),0)),0)')
+            for c_ in "ACDEO":
+                f_[c_] = f'=IF(X{n},"",{f_[c_][1:]})'
+            for c_ in "GHIJ":
+                f_[c_] = f'=IF(X{n},0,{f_[c_][1:]})'
         for col, v in f_.items():
             wsK[f"{col}{n}"] = v
         wsK[f"B{n}"].number_format = "dd/mm/yyyy"
@@ -2457,13 +2515,21 @@ def folha_cart(wb):
     hx, hy, hz = (G(CART_MAN_COL + 4 + i) for i in range(3))     # auxiliares escondidas: linha nas Ações / ETFs, preço
     rA = lambda c_: f"{A}!${c_}${R0}:${c_}${R1}"
     rE = lambda c_: f"{E_}!${c_}${R0}:${c_}${R1}"
+    mapa_ = sorted(_CART_MAPA.items())                # V487: ISIN -> cotação do painel noutra bolsa / ADR (ações por título)
+    for i, (i_, (t_, k_)) in enumerate(mapa_, 2):
+        for c, v in zip("AA AB AC".split(), (i_, t_, k_)):
+            wsK[f"{c}{i}"] = v
+    MZ = max(2, len(mapa_) + 1)
     for r in range(P0, PL + 1):
         k = r - P0 + 1
+        taut = f'IFERROR(INDEX({K}!$AB$2:$AB${MZ},MATCH($A{r},{K}!$AA$2:$AA${MZ},0)),"#sem#")'
+        kaut = f'IFERROR(INDEX({K}!$AC$2:$AC${MZ},MATCH($A{r},{K}!$AA$2:$AA${MZ},0)),1)'
         tyh = f'IFERROR(INDEX(${mT}${P0}:${mT}${ML},MATCH($A{r},${mI}${P0}:${mI}${ML},0))&"","")'
         pman = f'IFERROR(INDEX(${mP}${P0}:${mP}${ML},MATCH($A{r},${mI}${P0}:${mI}${ML},0)),"")'
+        alt_ = lambda rg: f'IFERROR(MATCH({taut},{rg(cM)},0),"")' if mapa_ else '""'
         procura = lambda rg: (f'IF({tyh}<>"",IFERROR(MATCH({tyh},{rg(cM)},0),""),'
                               f'IFERROR(MATCH($B{r}&".*",{rg(cM)},0),IFERROR(MATCH($B{r},{rg(cM)},0),'
-                              f'IFERROR(MATCH($B{r},{rg(cL)},0),""))))')
+                              f'IFERROR(MATCH($B{r},{rg(cL)},0),{alt_(rg)}))))')
         preco = lambda rg, h: f'IF(INDEX({rg(cO)},{h})="EUR",N(INDEX({rg(cR)},{h})),N(INDEX({rg(cS)},{h})))'
         v = {
             "A": f'=IFERROR(INDEX({KC},MATCH({k},{K}!$N$2:$N${LAST},0)),"")',
@@ -2490,7 +2556,8 @@ def folha_cart(wb):
             "Q": f'=IF(A{r}="","",IF(D{r}=0,"Fechada","Aberta"))',
             hx: f'=IF(A{r}="","",{procura(rA)})',
             hy: f'=IF(OR(A{r}="",{hx}{r}<>""),"",{procura(rE)})',
-            hz: (f'=IF({hx}{r}<>"",{preco(rA, f"{hx}{r}")},IF({hy}{r}<>"",{preco(rE, f"{hy}{r}")},""))'),
+            hz: (f'=IF({hx}{r}<>"",{preco(rA, f"{hx}{r}")}{f"/{kaut}" if mapa_ else ""},'
+                 f'IF({hy}{r}<>"",{preco(rE, f"{hy}{r}")}{f"/{kaut}" if mapa_ else ""},""))'),
         }
         for col, val in v.items():
             wsP[f"{col}{r}"] = val
@@ -2546,7 +2613,8 @@ def folha_cart(wb):
     PR = lambda c_: f"'{FOLHA_CP}'!${c_}${P0}:${c_}${PL}"
     itens = [
         ("Movimentos de dinheiro", None, None),
-        ("Depósitos", f'=SUMIFS({KH},{KF},"Depósito")', EUR),                                 # 11
+        (f"Base em {ate_d}{f' ({ate_nm})' if ate_nm else ''} + depósitos desde então" if ate else "Depósitos",
+         f'=SUMIFS({KH},{KF},"Depósito")' + ((f"+{_CART_BASE['v']}" if _CART_BASE["v"] is not None else f"+SUM({K}!$Y$2:$Y${LAST})") if ate else ""), EUR),     # 11
         ("Levantamentos", f'=SUMIFS({KH},{KF},"Levantamento")', EUR),                         # 12
         ("Capital líquido investido", "=B11+B12", EUR),                                       # 13
         ("Juros sobre o dinheiro", f'=SUMIFS({KH},{KF},"Juros")', EUR),                       # 14
@@ -2557,7 +2625,7 @@ def folha_cart(wb):
         ("Taxas (câmbio e impostos de transação)", f"=SUM({K}!$J$2:$J${LAST})", EUR),         # 19
         ("Lucro / prejuízo realizado (vendas)", f"=SUM({K}!$I$2:$I${LAST})", EUR),            # 20
         ("Carteira", None, None),                                                             # 21
-        ("Dinheiro disponível (estimado)", f"=SUM({K}!$M$2:$M${LAST})", EUR),                 # 22
+        ("Dinheiro disponível (estimado)", f"=SUM({K}!$M$2:$M${LAST})" + (f"+SUM({K}!$Y$2:$Y${LAST})" if ate else ""), EUR),   # 22
         ("Posições abertas (nº)", f'=COUNTIF({PR("Q")},"Aberta")', "0"),                      # 23
         ("Custo das posições abertas", f'=SUM({PR("E")})', EUR),                              # 24
         ("Valor atual das posições (com preço)", f'=SUM({PR("I")})', EUR),                    # 25
@@ -2568,7 +2636,8 @@ def folha_cart(wb):
         ("Ganho total face ao capital investido", "=B28-B13", EUR),                           # 29
         ("Rentabilidade total", '=IF(B13=0,"",B29/B13)', PCT),                                # 30
         ("Verificações", None, None),                                                         # 31
-        ("Linhas importadas", f'=COUNTIF({K}!$A$2:$A${LAST},"?*")', "0"),                     # 32
+        (f'="Linhas que contam (mais "&COUNTIF({K}!$X$2:$X${LAST},TRUE)&" anteriores a {ate_d}, a vermelho na {FOLHA_CD})"'
+         if ate else "Linhas importadas", f'=COUNTIF({K}!$A$2:$A${LAST},"?*")', "0"),                     # 32
         ("Linhas de outro tipo (entram no dinheiro pelo total)", f'=COUNTIF({KF},"Outro")', "0"),   # 33
         ("Linhas repetidas (mesmo ID)", f'=COUNTIF({K}!$P$2:$P${LAST},">1")', "0"),           # 34
         ("Colunas essenciais não encontradas", f'=COUNTIF({K}!$U$2:$U$9,"")', "0"),           # 35
@@ -2695,7 +2764,40 @@ def movs_t212(titulos, ex=None, gravar=True):
             elif not i_:
                 duvida.append(x)
         return iguais or duvida
+    fator, i_painel = {}, {}
+
+    def por_isin(isin):
+        """V487: a linha do painel que é esta empresa noutra bolsa ou em ADR (p. ex. Endesa: ELE na Trading 212, ENAA.F no
+        painel). O preço da última compra diz quantas ações vale cada título do painel (1, ou a proporção do ADR); se não
+        bater com nenhuma, não se liga."""
+        if not l_ins:
+            return None
+        if not i_painel:
+            i_painel["_"] = []
+            for d in titulos or []:
+                i_ = isin_t2.get(_t212_ticker(d, l_ins, pc_) or "")
+                if i_:
+                    i_painel.setdefault(i_, []).append(d)
+        pg = None
+        for l in linhas:
+            if txt(g(l, "isin")).upper() == isin and "buy" in txt(g(l, "action")).lower() and _cart_num(g(l, "shares")) > 0:
+                pg = abs(_cart_num(g(l, "total"))) / abs(_cart_num(g(l, "shares")))
+        c_ = []
+        for d in i_painel.get(isin, []):
+            p_ = d.get("preco") if txt(d.get("moeda")).upper() == "EUR" else d.get("preco_alt")
+            if not pg or not isinstance(p_, (int, float)) or p_ <= 0:
+                continue
+            k_ = min((1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30, 40, 50, 100, 1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 10),
+                     key=lambda x: abs(p_ / pg / x - 1))
+            if abs(p_ / pg / k_ - 1) <= 0.10:
+                c_.append((k_ != 1, txt(d.get("moeda")).upper() != "EUR", txt(d.get("ticker")).upper(), k_, d.get("tipo") or "Ação"))
+        if not c_:
+            return None
+        _, _, tk, k_, tp = min(c_)
+        fator[isin] = k_
+        return tk, tp
     mapa, sem = {}, []
+    _CART_MAPA.clear()
     for isin, lst in tks.items():
         r = None
         if isin in man:
@@ -2706,10 +2808,15 @@ def movs_t212(titulos, ex=None, gravar=True):
                     c_ = certos(dic[t], isin)
                     r = melhor(c_) if c_ else None
         if not r:
+            r = por_isin(isin)                            # V487: outra cotação da mesma empresa (pelo ISIN)
+        if not r:
             r = (lst[0], None)
             sem.append(f"{nomes.get(isin) or isin} ({lst[0]})")
+        if isin in fator:
+            _CART_MAPA[isin] = (r[0], fator[isin])
         mapa[isin] = (r[0], r[1] or ("ETF" if T212_ETF_RE.search(nomes.get(isin, "")) else "Ação"))
     res, ids = [], set()
+    ate_, _ = _cart_inicio()                             # V487
     cambio_ = {}
     def eur_(v, moe):
         """V437: dinheiro que ficou noutra moeda na conta (ex.: a venda da Cencora a 24/12 ficou em dólares, sem
@@ -2741,11 +2848,14 @@ def movs_t212(titulos, ex=None, gravar=True):
         isin = txt(g(l, "isin")).upper()
         b = {"plat": "TRD212", "data": data, "isin": isin, "id": id_, "nome": "", "ticker": "", "tipo": "", "qtd": None,
              "desp": 0.0, "res": None}
+        if _cart_antes(t_, ate_):
+            b["antes"] = True
         if ("buy" in al or "sell" in al) and isin:
             q = abs(_cart_num(g(l, "shares")))
             if q <= 0:
                 continue
             tx = sum(abs(_cart_num(g(l, k))) for k in ("fx", "stamp", "ftt", "txfee", "finra"))
+            q = q / fator.get(isin, 1)                    # V487: em títulos do painel (ADR)
             v_ = "sell" in al
             tk, tp = mapa.get(isin, (txt(g(l, "ticker")).upper(), "Ação"))
             res.append({**b, "op": "Venda" if v_ else "Compra", "nome": nomes.get(isin) or txt(g(l, "name")),
@@ -2765,6 +2875,22 @@ def movs_t212(titulos, ex=None, gravar=True):
                         "titulo": mapa.get(isin, ("", ""))[0], "valor": round(tot, 2), "caixa": round(tot, 2)})
         elif tot:
             res.append({**b, "op": "Outro", "nome": a, "valor": round(tot, 2), "caixa": round(tot, 2)})
+    antes_ = [m for m in res if m.get("antes")]
+    if antes_:                                           # V487: recomeço: o que está para trás é só a base (o dinheiro)
+        q_ = {}
+        for m in antes_:
+            if m.get("qtd"):
+                q_[m["isin"]] = q_.get(m["isin"], 0.0) + (-m["qtd"] if m["op"] == "Venda" else m["qtd"])
+        ab_ = [i_ for i_, x_ in q_.items() if x_ > 1e-6]
+        if ab_:
+            print("   aviso: no recomeço ainda havia títulos (não contam): " + ", ".join(nomes.get(i_, i_) for i_ in ab_[:6]))
+        cx0 = round(sum(m["caixa"] for m in antes_), 2)
+        b0_ = _CART_BASE["v"] if _CART_BASE["v"] is not None else cx0     # a base não muda com o câmbio do dinheiro em $
+        res = [{"plat": "TRD212", "data": ate_[:10], "isin": "", "id": "recomeco", "nome": "", "ticker": "", "tipo": "",
+                "qtd": None, "desp": 0.0, "res": None, "op": "Depósito", "valor": b0_, "caixa": cx0, "inicio": True}] \
+            + [m for m in res if not m.get("antes")]
+        nov_ = {m["isin"] for m in res if m.get("isin")}
+        sem = [x_ for x_ in sem if any(nomes.get(i_) and x_.startswith(nomes[i_]) for i_ in nov_)]
     if sem:
         print("   Trading 212: sem correspondência no painel (fica o ticker da Trading 212): " + ", ".join(sem[:8]))
     if gravar:
@@ -9741,7 +9867,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -12074,8 +12200,8 @@ setTimeout(()=>{const t=D.a.concat(D.e).filter(d=>d.ce!=null&&d.vd!=null);if(!t.
   g.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:baseline"><b>Posição global</b><span style="font-size:11px;color:var(--mu)">▸ ver posição</span></div>`
     +`<div>Investido/atual: <b style="white-space:nowrap">${eur(c)}</b> / <b style="white-space:nowrap">${eur(v)}</b></div>`
     +`<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span>Resultado: <b style="color:${cor};white-space:nowrap">${l>=0?'+':'−'}${eur(Math.abs(l))} (${pct2(c?v/c-1:0)})</b></span>${bg!=null?`<span style="white-space:nowrap">β <b>${num(bg,2)}</b></span>`:''}</div>`
-    +(T2?`<div style="font-size:12px;color:#555;margin-top:3px">Capital líquido investido: <b style="white-space:nowrap">${eur(K.cap)}</b> (depositado ${eur(K.dep)} − levantado ${eur(K.lev)} − despesas ${eur(K.desp)}) · dinheiro na conta: <b style="white-space:nowrap">${eur(K.saldo)}</b></div>`:'')
-    +((K=>K&&!T2?`<div style="font-size:12px;color:#555;margin-top:3px">Dinheiro na conta: <b style="white-space:nowrap">${eur(K.saldo)}</b> · valor da conta: <b style="white-space:nowrap">${eur(v+K.saldo)}</b><br>Capital posto: <b style="white-space:nowrap">${eur(K.cap)}</b> (depositado ${eur(K.dep)} − levantado ${eur(K.lev)} − despesas ${eur(K.desp)})${K.cap>0?` · <b style="color:${cor}">${pct2(l/K.cap)}</b> sobre o capital`:''}</div>`:'')(D.ps&&D.ps.k));},0);
+    +(T2?`<div style="font-size:12px;color:#555;margin-top:3px">Capital líquido investido: <b style="white-space:nowrap">${eur(K.cap)}</b> (depositado ${eur(K.dep)}${K.base_d?` (com a base de ${eur(K.base)} em ${K.base_d.slice(8,10)}/${K.base_d.slice(5,7)}/${K.base_d.slice(0,4)})`:''} − levantado ${eur(K.lev)} − despesas ${eur(K.desp)}) · dinheiro na conta: <b style="white-space:nowrap">${eur(K.saldo)}</b></div>`:'')
+    +((K=>K&&!T2?`<div style="font-size:12px;color:#555;margin-top:3px">Dinheiro na conta: <b style="white-space:nowrap">${eur(K.saldo)}</b> · valor da conta: <b style="white-space:nowrap">${eur(v+K.saldo)}</b><br>Capital posto: <b style="white-space:nowrap">${eur(K.cap)}</b> (depositado ${eur(K.dep)}${K.base_d?` (com a base de ${eur(K.base)} em ${K.base_d.slice(8,10)}/${K.base_d.slice(5,7)}/${K.base_d.slice(0,4)})`:''} − levantado ${eur(K.lev)} − despesas ${eur(K.desp)})${K.cap>0?` · <b style="color:${cor}">${pct2(l/K.cap)}</b> sobre o capital`:''}</div>`:'')(D.ps&&D.ps.k));},0);
 if(D.gh&&D.gh.t){
   const bt=document.getElementById('bt'),mn=document.getElementById('mn'),av=document.getElementById('av');
   bt.style.display='block';
@@ -20097,14 +20223,14 @@ PAR_CURTO = {"m6": "Sub 6 meses", "m1": "Sub 1 ano", "m5": "Sub méd 5 anos", "m
              "mh": "Nota Neg./Preço", "mn": "Qualidade", "mq": "Saúde Finan.", "mg": "Nota Global", "mr": "Rentab.",
              "vx": "Volatilidade", "bx": "Beta"}
 PAR_CAMPO_E = {}                                      # V282: (campo diferente nos ETFs, se for preciso)                                      # V279: critérios que são máximos (o valor tem de ser ≤)
-PAR_PADRAO = {   # V302: por defeito = os critérios do Miguel em 04/12/2026
-    "a": {"m6": -0.15, "m1": 0.10, "m5": 0.10, "m10": 0.10, "ms": 0.10, "mt": 0.8, "mp": 3, "pj": 0.95, "mh": 3, "mn": None,
-          "mq": 2, "mg": 3, "mr": 0.20, "vx": 0.40, "bx": 2},
-    "e": {"m6": 0.0, "m1": 0.10, "m5": 0.10, "m10": 0.10, "ms": 0.10, "mt": 1.0, "mp": None, "pj": None, "mh": 3, "mn": None,
+PAR_PADRAO = {   # V487: por defeito = os critérios do Miguel em 29/12/2026 (antes: os de 04/12/2026)
+    "a": {"m6": -0.15, "m1": -0.075, "m5": 0.15, "m10": 0.12, "ms": 0.11, "mt": 0.8, "mp": 3.5, "pj": 1.10, "mh": 3.5, "mn": 3,
+          "mq": 3.5, "mg": 3, "mr": 0.25, "vx": 0.475, "bx": 2},
+    "e": {"m6": -0.005, "m1": -0.05, "m5": 0.10, "m10": 0.10, "ms": 0.10, "mt": 1.0, "mp": None, "pj": 1.05, "mh": 3, "mn": None,
           "mq": None, "mg": 3, "mr": 0.15, "vx": 0.30, "bx": 2}, "x_tend": ""}
 PAR = json.loads(json.dumps(PAR_PADRAO))
 PAR_MR_EXPL = ("Coluna T das folhas Ações / ETFs (a que ordena): média dos rendimentos mensais, com mais peso aos recentes pela "
-               "meia-vida. Por defeito: ações 20%, ETFs 15%.")
+               "meia-vida. Por defeito: ações 25%, ETFs 15%.")
 PAR_TEND_TXT = "Rentabilidade × fator de tendência (x)"
 
 
