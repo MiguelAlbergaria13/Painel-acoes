@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V494", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V495", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1417,6 +1417,98 @@ def _t212_total():
     raise ValueError(f"resposta sem o total da conta ({', '.join(sorted(r))[:80]})")
 
 
+FICH_T212_MAPA = os.path.join(PASTA_AUX, BASE + "_t212_mapa.json")      # V495: {ISIN: [ticker do painel, ações por título (ADR)]}
+T212_MAPA_SRV = {}                                     # o mesmo, no servidor (vindo do PC)
+
+
+def _t212_mapa():
+    return T212_MAPA_SRV or _ler_json(FICH_T212_MAPA, {}) or {}
+
+
+def t212_precos_detidos(linhas, precos):
+    """V495 (pedido do Miguel): os títulos que ele tem passam a ter o preço da Trading 212: o valor de cada posição em euros
+    (com o câmbio dela) ÷ nº de ações, na moeda da linha. precos = {ticker: (preço, hora, fecho anterior)}, do Yahoo: muda
+    só esses. A variação do dia continua a do Yahoo (é a mesma em %). Se a Trading 212 não responder ou um preço diferir mais
+    de 25% (correspondência duvidosa), fica o do Yahoo. Nunca faz parar a atualização. -> nº de títulos com o preço de lá."""
+    est, n = None, 0
+    try:
+        if not _t212_tem_chave():
+            return 0
+        mapa, soma = _t212_mapa(), {}
+        ler_ = lambda: _t212("GET", "/equity/positions") or []
+        try:
+            pos_ = ler_()
+        except SystemExit as e_:
+            if not ("(403)" in str(e_) and _ACERTO["importou"] and os.name == "nt" and not os.environ.get("PAINEL_SERVIDOR")):
+                raise
+            pos_ = _t212_total_chave_nova(ler_, "Portfolio", "as tuas posições", "os preços dos títulos que tens")
+            if pos_ is None:
+                raise
+        for x in pos_:
+            i_, w_ = x.get("instrument") or {}, x.get("walletImpact") or {}
+            q, v = x.get("quantity"), w_.get("currentValue")
+            m_ = mapa.get(txt(i_.get("isin")).upper())
+            if not m_ or txt(w_.get("currency")).upper() != "EUR" or not all(isinstance(z, (int, float)) and z > 0 for z in (q, v)):
+                continue
+            a = soma.setdefault(txt(m_[0]).upper(), [0.0, 0.0])
+            a[0] += q / (float(m_[1]) or 1.0)          # em títulos do painel (ADR)
+            a[1] += v
+        fora = []
+        for d in linhas:
+            t = txt(d.get("ticker"))
+            a, p0 = soma.get(t.upper()), precos.get(t)
+            if not a or not e_detido(d.get("det")):
+                continue
+            if txt(d.get("moeda")) != "EUR" and not (txt(d.get("moeda_alt")) == "EUR" and d.get("fx_alt")):
+                cambios_alt([d])
+            fx = 1.0 if txt(d.get("moeda")) == "EUR" else d.get("fx_alt") if txt(d.get("moeda_alt")) == "EUR" else None
+            y = p0[0] if p0 else d.get("preco")
+            if not isinstance(fx, (int, float)) or fx <= 0:
+                continue
+            p = a[1] / a[0] / fx
+            if isinstance(y, (int, float)) and y > 0 and abs(p / y - 1) > 0.25:
+                fora.append(f"{t} (Trading 212 {p:.4g}, Yahoo {y:.4g})")
+                continue
+            ref = p0[2] * p / y if p0 and p0[2] and isinstance(y, (int, float)) and y > 0 else None
+            precos[t] = (p, f"Trading 212 {datetime.now():%d/%m %H:%M}", ref)
+            n += 1
+        if os.environ.get("PAINEL_SERVIDOR"):          # o registo do GitHub é público: nada sobre o que ele tem
+            return n
+        est = f"preços de {n} títulos: Trading 212"
+        print(f"   preços da Trading 212 em {n} dos títulos que tens" + (f"; ficam os do Yahoo (diferença grande): {', '.join(fora)}" if fora else "") + ".")
+        registo(f"preços da Trading 212: {n} títulos" + (f"; fora: {', '.join(fora)}" if fora else ""))
+    except BaseException as e_:
+        if isinstance(e_, KeyboardInterrupt):
+            raise
+        if os.environ.get("PAINEL_SERVIDOR"):
+            print("   aviso: preços da Trading 212 não lidos; ficam os do Yahoo.")
+            return 0
+        est = "preços do Yahoo (" + ("a chave da API não tem a permissão «Portfolio»" if "(403)" in str(e_) else "a Trading 212 não deu as posições") + ")"
+        print("   aviso: " + est + ("" if "(403)" in str(e_) else f": {str(e_)[:200]}"))
+        registo(f"aviso: {est}: {str(e_)[:200]}")
+    try:
+        g = _ler_json(FICH_ACERTO, {}) or {}
+        g["precos"] = est
+        _gravar_json(FICH_ACERTO, g)
+    except Exception:
+        pass
+    return n
+
+
+def t212_precos_nas_linhas(linhas):
+    """V495: o mesmo no ▶ ATUALIZAR (as linhas já têm o preço do Yahoo)."""
+    num = lambda v: v if isinstance(v, (int, float)) else None
+    ls = [d for d in linhas if e_detido(d.get("det"))]
+    pr = {txt(d.get("ticker")): (d["preco"], d.get("preco_hora"), d["preco"] / (1 + num(d.get("var1d"))) if num(d.get("var1d")) is not None else None)
+          for d in ls if num(d.get("preco"))}
+    ant = dict(pr)
+    if t212_precos_detidos(ls, pr):
+        for d in ls:
+            t = txt(d.get("ticker"))
+            if pr.get(t) and pr[t] != ant.get(t):
+                recalcular(d, *pr[t])
+
+
 def acertar_t212(linhas, etfs):
     """V490 (↻ PREÇOS, ▶ ATUALIZAR e ⬇ IMPORTAR): lê o total da conta e guarda a diferença para as contas do painel. Uma diferença
     grande (mais de 2% da conta) sem importação costuma ser um depósito ou levantamento por importar: contava como ganho ou
@@ -1446,6 +1538,7 @@ def acertar_t212(linhas, etfs):
         else:
             g["acerto"] = dif
             g.setdefault("dias", {})[datetime.now().date().isoformat()] = dif
+            g.setdefault("totais", {})[datetime.now().date().isoformat()] = round(t, 2)       # V495: para o gráfico
             m_ = f"acerto com a Trading 212: {fmt_eur(dif, True)} (total na Trading 212 {fmt_eur(t)}; pelas contas {fmt_eur(nosso)})"
         _gravar_json(FICH_ACERTO, g)
         print("   " + m_ + ".")
@@ -1468,24 +1561,24 @@ def acertar_t212(linhas, etfs):
         registo("aviso: acerto com a Trading 212 não atualizado: " + t_[:200])
 
 
-def _t212_total_chave_nova():
+def _t212_total_chave_nova(teste=None, perm="Account data", para="o total da conta", linha="a linha «Acerto total com Trading212»"):
     """V493 (só no ⬇ IMPORTAR): a chave não deixa ler a conta: pergunta se já há uma nova com essa permissão. A nova só fica
     guardada se conseguir ler o total; senão volta a que estava. -> total ou None."""
     ant = _ler_json(FICH_T212, {}) or _ler_json(FICH_T212_ANT, {})
-    if not _t212_chaves(nova=True, motivo="A tua chave da API da Trading 212 não tem permissão para ler o total da conta («Account data»), "
-                        "preciso para a linha «Acerto total com Trading212».\n\nJá criaste uma chave nova (na Trading 212: Definições > "
-                        "API) com as permissões que a de agora tem E «Account data», e queres escrevê-la agora?\n\nNão = fica tudo como está."):
+    if not _t212_chaves(nova=True, motivo="A tua chave da API da Trading 212 não tem permissão para ler " + para + f" («{perm}»), "
+                        f"preciso para {linha}.\n\nJá criaste uma chave nova (na Trading 212: Definições > "
+                        f"API) com as permissões que a de agora tem E «{perm}», e queres escrevê-la agora?\n\nNão = fica tudo como está."):
         return None
     try:
-        t = _t212_total()
-        print("   chave nova aceite: já lê o total da conta.")
+        t = (teste or _t212_total)()
+        print(f"   chave nova aceite: já lê {para}.")
         return t
     except BaseException as e_:
         if ant.get("id") and ant.get("segredo"):
             _gravar_json(FICH_T212, {"id": ant["id"], "segredo": ant["segredo"]})
         if isinstance(e_, KeyboardInterrupt):
             raise
-        raise SystemExit(f"a chave nova também não lê o total da conta: ficou a que estava. {e_}")
+        raise SystemExit(f"a chave nova também não lê {para}: ficou a que estava. {e_}")
 
 
 def _acerto_celulas(soma):
@@ -1499,7 +1592,8 @@ def _acerto_celulas(soma):
                         "depósito ou levantamento por importar? Carrega em ⬇ IMPORTAR")
     if g.get("t212") is None:
         return v, f"não lido em {g.get('quando')} ({g.get('erro') or 'ver a janela preta'}): fica o anterior"
-    return f"=ROUND({g['t212']:.2f}-({soma}),2)", f"Trading 212: {fmt_eur(g['t212'])} em {g['quando']}"
+    return f"=ROUND({g['t212']:.2f}-({soma}),2)", (f"Trading 212: {fmt_eur(g['t212'])} em {g['quando']}"
+                                                   + (f" · {g['precos']}" if g.get("precos") else ""))
 
 
 def _base_txt(k):
@@ -1589,6 +1683,7 @@ def pos_serie(movs, moedas):
         dias.append(hoje)
     cxs = sorted(cxs, key=lambda m: m["data"])
     out = []
+    tot_t212 = (_ler_json(FICH_ACERTO, {}) or {}).get("totais") or {}        # V495
     for dia in dias:
         q, cash, cap, fl = {}, 0.0, 0.0, []
         for m in cxs:
@@ -1611,7 +1706,8 @@ def pos_serie(movs, moedas):
                 continue
             px = lin.iloc[-1]
             val = sum(qq * float(px[t]) for t, qq in q.items() if t in px.index and pd.notna(px[t]))
-        cash += acerto_no_dia(dia.date().isoformat())         # V490: acerto com a Trading 212
+        t_dia = tot_t212.get(dia.date().isoformat())          # V495: o total lido na Trading 212 nesse dia
+        cash = t_dia - val if isinstance(t_dia, (int, float)) else cash + acerto_no_dia(dia.date().isoformat())       # V490
         tir = _xirr(fl + [(dia.to_pydatetime(), val + cash)]) if (dia - pd.Timestamp(ini.date())).days >= 60 else None
         out.append([dia.date().isoformat(), round((val + cash - cap) / cap, 4),
                     round(tir, 4) if isinstance(tir, (int, float)) else None])
@@ -2946,6 +3042,11 @@ def movs_t212(titulos, ex=None, gravar=True):
         if isin in fator:
             _CART_MAPA[isin] = (r[0], fator[isin])
         mapa[isin] = (r[0], r[1] or ("ETF" if T212_ETF_RE.search(nomes.get(isin, "")) else "Ação"))
+    if gravar:                                            # V495: para os preços da Trading 212
+        try:
+            _gravar_json(FICH_T212_MAPA, {txt(i_).upper(): [t_[0], fator.get(i_, 1)] for i_, t_ in mapa.items() if txt(i_) and t_[0]})
+        except Exception as e_:
+            registo(f"mapa da Trading 212: {e_}")
     res, ids = [], set()
     ate_, _ = _cart_inicio()                             # V487
     cambio_ = {}
@@ -10406,7 +10507,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -12506,6 +12607,8 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True, long
         completar_longo(folhas[longo][1], forcar=True)
         _crono("valorizações")
     precos = {} if reclassificar else precos_agora(tickers)
+    if not reclassificar and e_dono():             # V495: os que tens, com o preço da Trading 212
+        t212_precos_detidos([d for idx, (_, ls) in folhas.items() if not passada[idx] for d in ls], precos)
     _crono("preços")
     ops, n_ok = [], 0
     if ganhos:                                  # V248: notas dos ganhos com os dados e os parâmetros das folhas
@@ -13743,7 +13846,7 @@ def _sync_dos_precos(linhas, etfs):
             co.update({k: txt(d["corr"]) for k in ks})
     SYNC.clear()
     SYNC.update(base, det=sorted(det), qtd=qtd, pcompra=pc, corr=co, pesos=dict(PESOS), par=json.loads(json.dumps(PAR)),
-                apag_mao=dict(apag_mao()),
+                apag_mao=dict(apag_mao()), t212_mapa=_ler_json(FICH_T212_MAPA, {}), t212=_ler_json(FICH_T212, {}) or base.get("t212") or {},
                 ncomp=sorted({txt(d.get("ticker")).upper() for d in list(linhas) + list(etfs) if txt(d.get("ncomp"))}))
 
 
@@ -15313,6 +15416,8 @@ def atualizar_servidor(tipo):
     NCOMP_SRV.update(t.upper() for t in cfg.get("ncomp") or [])
     T212_SRV.clear()
     T212_SRV.update(cfg.get("t212") or {})
+    T212_MAPA_SRV.clear()                          # V495
+    T212_MAPA_SRV.update(cfg.get("t212_mapa") or {})
     os.environ["PAINEL_SERVIDOR"] = "1"
     nota_pie = ""
     if tipo.startswith("pie:"):                   # V308: 📤 Enviar PIE pedido na app
@@ -15356,6 +15461,8 @@ def atualizar_servidor(tipo):
             aplicar_corr(d, cfg.get("corr", {}))
         tickers = sorted({txt(d["ticker"]) for d in linhas + etfs if txt(d.get("ticker"))})
         precos = precos_agora(tickers)
+        if T212_SRV.get("id") and T212_MAPA_SRV:       # V495
+            t212_precos_detidos(linhas + etfs, precos)
         for d in linhas + etfs:
             p = precos.get(txt(d.get("ticker")))
             if p:
@@ -16041,6 +16148,8 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         global QUADRO
         sit_ = _ler_json(FICH_SIT, {}) or {}       # V490: só com as duas folhas na situação atual
         if REF_A is None and REF_E is None and not any(sit_.get(k_) for k_ in ((["2"] if so == "acoes" else ["1"]) if so else [])):
+            if e_dono():
+                t212_precos_nas_linhas(list(linhas) + list(etfs))       # V495
             acertar_t212(linhas, etfs)
         QUADRO = dados_posicao(linhas, etfs)
         gravar_posicao(QUADRO)
@@ -16053,6 +16162,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                     qtd=estado.get("qtd", {}), pcompra=estado.get("pcompra", {}), corr=estado.get("corr", {}),
                     modo=modo_atual(), hist_longa=dict(_hist_princ()), nao_dir={k: v for k, v in (_DIR["g"] or {}).items() if v[1]}, id_maus={k: v for k, v in _id_guardados().items() if v.get("ok") is False}, lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []),
                     par=json.loads(json.dumps(PAR)), apag_mao=dict(apag_mao()),       # V302: critérios e apagados
+                    t212_mapa=_ler_json(FICH_T212_MAPA, {}) if e_dono() else {},       # V495
                     t212=_ler_json(FICH_T212, {}) if e_dono() else {},                 # V308: para a app (cifrada)
                     ncomp=sorted({txt(d.get("ticker")).upper() for ls in estado.get("linhas_ant", {}).values()
                                   for d in ls if txt(d.get("ncomp"))}))
