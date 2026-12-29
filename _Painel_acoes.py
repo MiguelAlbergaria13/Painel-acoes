@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V484", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V486", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -3195,6 +3195,8 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     ws.merge_cells("R4:T4")
     if idx == 1:                                  # V478
         botao_junto(ws, "W2:Y2", "⇄ TROCAR COTAÇÕES PARADAS", f"{PROTOCOLO}://trocarcot", "7030A0", "4B1F6F", 9)
+    if idx == 2:                                  # V486
+        botao_junto(ws, "AA2:AD2", TXT_REPETIDOS, f"{PROTOCOLO}://repetidos", "BF8F00", "7F6000", 9)
     botao_junto(ws, "W4:Y4", "↻ CALCULAR VALORIZAÇÕES", f"{PROTOCOLO}://valores/{idx}", "2E75B6", "1F4E79", 9)   # V471
     ws.row_dimensions[5].height = 26
     m5_, p5_ = ((estado or {}).get("semint") or {}).get(idx, (0.05, None))      # V471: ficam os que lá estavam
@@ -6716,7 +6718,7 @@ def _gravar_json(f, dados):
 def composicao(yf, tk, ticker_orig, ticker, nome, info):
     """Descrição curta e maiores posições de um ETF (do próprio, da listagem em euros ou de um ETF americano do mesmo
     índice)."""
-    out = {"desc": None, "hold": [], "proxy": None}
+    out = {"desc": None, "hold": [], "proxy": None, "q": int(time.time()), "ok": True}
     nl = nome.lower()
     sem_acoes = any(x in nl for x in SEM_ACOES)
     proxy = None if sem_acoes else next((px for chave, px in PROXY_ETF if chave in nl), None)
@@ -6728,8 +6730,9 @@ def composicao(yf, tk, ticker_orig, ticker, nome, info):
             fd = t.funds_data
             desc = fd.description
             th = fd.top_holdings
-        except Exception:
-            pass
+        except Exception as e:
+            if type(e).__name__ != "YFDataException":     # V485: o Yahoo não respondeu (não é «não tem»): tenta-se outra vez
+                out["ok"] = False
         if desc and not out["desc"] and px is None:
             out["desc"] = desc
         if sem_acoes or th is None or not len(th):
@@ -6752,6 +6755,64 @@ def composicao(yf, tk, ticker_orig, ticker, nome, info):
         dd = re.split(r"(?<=[.!?])\s", out["desc"].strip())[0]
         out["desc"] = dd if len(dd) <= 220 else dd[:217].rsplit(" ", 1)[0] + "…"
     return out
+
+
+COMP_DIAS, COMP_AUTO = 14, 60      # V485: um ETF sem composição volta a pedir-se ao fim de 14 dias; ações novas sem perguntar
+
+
+def _comp_juntar():
+    """V485: junta ao ficheiro as composições acabadas de chegar (COMPOSICAO). Uma resposta vazia nunca apaga uma composição que
+    já havia, e uma falha do Yahoo não fica como «não tem». -> o ficheiro todo"""
+    comp = _ler_json(FICH_COMP, {}) or {}
+    muda = False
+    for t, c in list(COMPOSICAO.items()):
+        a = comp.get(t) or {}
+        if c.get("hold") or not a.get("hold"):
+            if not c.get("hold") and a.get("desc") and not c.get("desc"):
+                c = dict(c, desc=a["desc"])
+            if comp.get(t) != c:
+                comp[t], muda = c, True
+    if muda:
+        _gravar_json(FICH_COMP, comp)
+    return comp
+
+
+def _comp_falta(e, comp):
+    """O ETF ainda não tem composição e vale a pena pedi-la agora?"""
+    if any(x in txt(e.get("nome")).lower() for x in SEM_ACOES):
+        return False
+    c = comp.get(txt(e.get("ticker"))) or comp.get(txt(e.get("_orig"))) or {}
+    return not c.get("hold") and not (c.get("ok") and time.time() - (c.get("q") or 0) < COMP_DIAS * 86400)
+
+
+def completar_composicoes(etfs):
+    """V485: as composições dos ETFs que ainda não as têm (os acrescentados pelas folhas Proc e os aproveitados de uma atualização
+    interrompida ficavam sem elas), só as que cabem no limite de pedidos ao Yahoo: primeiro os que tens, os que cumprem os
+    critérios e os de maior Rentabilidade; os outros no ▶ ATUALIZAR seguinte."""
+    comp = _comp_juntar()
+    falta = [e for e in etfs if txt(e.get("ticker")) and _comp_falta(e, comp)]
+    if not falta:
+        return
+    falta.sort(key=lambda e: (not e_detido(e.get("det")), not txt(e.get("entra")).startswith("✔"),
+                              -(e["rentab"] if isinstance(e.get("rentab"), (int, float)) else -9)))
+    cabem = max(0, int((_quota()["lim"] - _quota_usados() - 100) / 1.5))      # alguns levam 2 pedidos (o ETF do mesmo índice)
+    agora = falta[:cabem]
+    print(f"Composição dos ETFs: {len(falta)} sem composição; a pedir {len(agora)} agora"
+          + (" (os outros no próximo ▶ ATUALIZAR, para o Yahoo não recusar)..." if len(agora) < len(falta) else "..."))
+    if not agora:
+        return
+    yf = _yf()
+
+    def um(e):
+        t = txt(e.get("ticker"))
+        COMPOSICAO[t] = composicao(yf, yf.Ticker(t), t, t, txt(_nome_de(e.get("nome"))), {})
+    _varios(um, agora)
+    com = sum(1 for e in agora if (COMPOSICAO.get(txt(e.get("ticker"))) or {}).get("hold"))
+    mal = sum(1 for e in agora if not (COMPOSICAO.get(txt(e.get("ticker"))) or {"ok": False}).get("ok"))
+    _comp_juntar()
+    m_ = f"composições: {com} encontradas em {len(agora)} pedidas ({mal} sem resposta); ficam {len(falta) - len(agora)} para a próxima"
+    print("   " + m_ + ".")
+    registo(m_)
 
 
 def _chaves_acao(d):
@@ -7294,7 +7355,7 @@ def incluir_novos(novos, trocas=None):
     carregar_pesos(ex)                                    # V247: as Ponderações como estão (antes ficavam as de omissão)
     carregar_simulador(ex)                                # V213: o que está escrito no Simulador e no Histórico
     try:                                                  # V469: Rentabilidade e nota pelos ganhos logo (só cotações dos novos)
-        ponderar_etfs(folhas[1], folhas[2], _ler_json(FICH_COMP, {}))
+        ponderar_etfs(folhas[1], folhas[2], _comp_juntar())        # V485: com as composições dos novos
         tp_ = {d.get("tipo") == "ETF" for d in linhas}
         g_no_atualizar(folhas[1], folhas[2], estado, None if len(tp_) == 2 else "etfs" if tp_ == {True} else "acoes", 15)
     except Exception as e:
@@ -8696,6 +8757,199 @@ def _marcar_por(idx, escolher, o_que):
         print("Revê os x e carrega em ✖ APAGAR MARCADOS.")
 
 
+# ---------------------------------------------------------------- V486: ETFs praticamente repetidos (o mesmo índice)
+_IDX_GESTORAS = ("state street spdr", "bnp paribas easy", "goldman sachs", "j.p. morgan", "jpmorgan", "first trust", "franklin templeton",
+                 "leverage shares", "global x", "ishares", "xtrackers", "amundi", "lyxor", "invesco", "ubs", "hsbc", "vanguard", "spdr",
+                 "wisdomtree", "vaneck", "franklin", "l&g", "legal & general", "deka", "ossiam", "fidelity", "janus henderson",
+                 "finanzen.net", "granite shares", "graniteshares", "21shares", "coreshares", "hanetf", "rize", "abrdn", "pimco",
+                 "robeco", "dws", "schroder", "dimensional", "avantis", "etf icav -", "etf icav", "global funds icav -", "axa im",
+                 "tabula", "scalable", "market access")
+_IDX_SINONIMOS = ((r"\bnasdaq[- ]?100\b", "nasdaq100"), (r"\bs&p\b", "sp"), (r"\bu\.?s\.?a?\.?(?=\s|$)", "us"),
+                  (r"\binformation technology\b|\binfo tech\b", "technology"),
+                  (r"\ball[- ]country world\b|\bac world\b", "acwi"), (r"\bem\b", "emerging markets"),
+                  (r"\beuro stoxx\b", "eurostoxx"), (r"\bstoxx europe 600\b", "stoxx600"),
+                  (r"\btreasuries\b|\btreasury bonds?\b", "treasury"), (r"\bcorporates?\b", "corp"),
+                  (r"\bgovernments?\b|\bgovt\b", "government"), (r"\bunited kingdom\b", "uk"),
+                  (r"\bsemiconductors?\b", "semiconductor"), (r"\bbonds\b", "bond"), (r"\bparis[- ]aligned\b", "pab"),
+                  (r"\bsocially responsible\b", "sri"), (r"\bx(\d)\b|\b(\d)x\b", r"\1\2x"))
+_IDX_FORA = set("ucits etf etc etp acc dist dr swap core ii iii iv 1c 1d 2c 2d class fund index r u the of and daily sector usd eur "
+                "physical new units capitalisation distributing accumulating".split())
+_IDX_NOMES = {"msci", "sp", "nasdaq100", "ftse", "eurostoxx", "stoxx600", "stoxx", "dax", "russell", "topix", "jpx-nikkei", "nikkei", "cac",
+              "aex", "ibex", "smi", "omxs30", "csi300", "csi500", "treasury", "mdax", "atx"}
+
+
+def indice_etf(nome):
+    """V486: o índice que um ETF segue, tirado do nome (sem a gestora, a classe nem Swap / Core): todas as outras palavras contam,
+    por isso S&P 500, S&P 500 Information Technology, S&P 500 Equal Weight e S&P 500 EUR Hedged são índices diferentes.
+    -> (chave, True se o nome tem um índice conhecido)"""
+    s_ = re.sub(r"\([^)]*\)", lambda m: " " + m.group(0)[1:-1] + " " if re.search(r"\d|hedg", m.group(0).lower()) else " ", nome).lower()
+    s_ = re.sub(r"\bu\.etf\b", " ", s_)
+    cob = re.search(r"(eur|gbp|usd|chf)[- ]?hedged|hedged (?:to )?(eur|gbp|usd|chf)", s_)
+    cob = (cob.group(1) or cob.group(2)) if cob else "?" if "hedged" in s_ else ""
+    for _ in range(2):
+        for e in sorted(_IDX_GESTORAS, key=len, reverse=True):
+            if s_.strip().startswith(e):
+                s_ = s_.strip()[len(e):]
+                break
+    moeda = re.search(r"\b(usd|eur|gbp)\b", s_) if re.search(r"bond|treasur|corp|government|aggregate|yield|overnight|\bclo\b|cash|€", s_) else None
+    for a, b in _IDX_SINONIMOS:
+        s_ = re.sub(a, b, s_)
+    t = {x.strip("-.") for x in re.findall(r"[a-z0-9+.\-]+", s_)} - _IDX_FORA - {"", "hedged"}
+    if not t:
+        return None, False
+    return " ".join(sorted(t)) + (f" |cob {cob}" if cob else "") + (f" |{moeda.group(1)}" if moeda else ""), bool(t & _IDX_NOMES)
+
+
+def _colados(cot, a, b):
+    """V486: os dois títulos andam colados (cotações semanais em euros, até 3 anos)? True / False; None sem cotações para ver."""
+    try:
+        q = cot[[a, b]].dropna().iloc[-760:]
+        r = q.iloc[::5].pct_change().dropna()
+        if len(r) < 26:
+            return None
+        dif = float((r[a] - r[b]).std() * 52 ** 0.5)
+        return bool(float(r[a].corr(r[b])) >= 0.985 or dif <= 0.02), float(r[a].corr(r[b])), dif
+    except Exception:
+        return None
+
+
+def _comum(ca, cb):
+    """V486: parte comum das maiores posições de dois ETFs (0 a 1; pequenas diferenças de peso quase não contam). None se faltar
+    uma das composições, se for a de outro ETF (aproximada) ou se as maiores posições pesarem pouco (índices muito repartidos)."""
+    if not ca or not cb or not ca.get("hold") or not cb.get("hold") or ca.get("proxy") or cb.get("proxy"):
+        return None
+
+    def pesos(c):
+        o = {}
+        for sym, nm, w in c["hold"]:
+            k = re.sub(r"[^a-z0-9]", "", re.sub(r"\b(inc|corp|co|ltd|plc|sa|ag|nv|se|class|ordinary|shares|registered|adr|[abc])\b", " ",
+                                                 txt(nm).lower())) or txt(sym).upper()
+            o[k] = o.get(k, 0) + w
+        return o
+    a, b = pesos(ca), pesos(cb)
+    if min(sum(a.values()), sum(b.values())) < 0.12:
+        return None
+    return sum(min(w, b.get(k, 0)) for k, w in a.items()) / max(sum(a.values()), sum(b.values()))
+
+
+def _mesma_carteira(conhecido, colado, comum):
+    """V486: (True / False, porquê). colado = _colados(...) ou None; comum = _comum(...) ou None."""
+    if colado and colado[0]:
+        return True, "cotações"
+    longe = bool(colado and colado[1] < 0.90 and colado[2] > 0.08)
+    if comum is not None and comum >= 0.75 and not longe:
+        return True, "composição"
+    if longe:
+        return False, "as cotações não andam juntas"
+    if comum is not None and comum < 0.55:
+        return False, f"só {comum:.0%} das maiores posições em comum"
+    return (True, "nome") if conhecido else (False, "sem dados que confirmem")
+
+
+TXT_REPETIDOS = "☑ MARCAR (x) ETFs REPETIDOS (MESMO ÍNDICE)"
+
+
+def marcar_etfs_repetidos():
+    """V486: ☑ MARCAR (x) ETFs REPETIDOS: de cada grupo de ETFs do mesmo índice fica um: primeiro os em euros e, entre esses, o de maior
+    Rentabilidade (col. T). Os outros ficam com x na coluna A (não se apaga nada). Nunca marca (nem escolhe para ficar) os que têm
+    menos de 5 anos; nunca marca os que tens nem os «.». O grupo vem do nome do índice; as cotações e as composições confirmam: um
+    índice conhecido só deixa de se marcar se elas o desmentirem, um tema (cibersegurança...) só se marca se elas o confirmarem."""
+    ex = Excel(FICHEIRO)
+    ultima = get_column_letter(len(COLS))
+
+    def ler_():
+        return ex.ops([{"op": "ler", "folha": 2, "rng": f"A{L0}:{ultima}{L0 + MAX_LINHAS}"}])[0]
+    por_tk = {txt(d.get("ticker")).upper(): d for d in linhas_por_cabecalho(ler_(), 2) if txt(d.get("ticker"))}
+    n_ = lambda d, k: d.get(k) if isinstance(d.get(k), (int, float)) else None
+    grupos, n_nov = {}, 0
+    for t, d in por_tk.items():
+        k, conhecido = indice_etf(txt(_nome_de(d.get("nome"))))
+        if k:
+            grupos.setdefault((k, conhecido), []).append(t)
+    for g_ in [g_ for g_, ts in grupos.items() if len(ts) < 2]:
+        del grupos[g_]
+    for g_, ts in grupos.items():
+        n_nov += sum(n_(por_tk[t], "val5") is None for t in ts)
+        grupos[g_] = [t for t in ts if n_(por_tk[t], "val5") is not None]
+    grupos = {g_: ts for g_, ts in grupos.items() if len(ts) > 1}
+    comp = {}
+    try:                                             # as composições que faltam aos ETFs destes grupos
+        completar_composicoes([por_tk[t] for ts in grupos.values() for t in ts])
+        comp = _comp_juntar()
+    except Exception as e_:
+        print("   aviso: composições:", e_)
+        comp = _ler_json(FICH_COMP, {}) or {}
+    comp = {txt(t).upper(): c for t, c in comp.items()}
+    nd = _t212_nao_disp([{**por_tk[t], "tipo": "ETF"} for ts in grupos.values() for t in ts]) or set()
+    cot, prin = None, {}
+    for f_ in (FICH_G_COT[True], FICH_G_COT_ANT[True]):
+        try:
+            import pickle
+            with open(f_, "rb") as f:
+                g_ = pickle.load(f)
+            cot, prin = g_["eur"], dict(g_.get("hist") or {})
+            break
+        except Exception:
+            continue
+
+    def na_cot(t):
+        return next((x for x in (prin.get(t), t) if x and cot is not None and x in cot.columns), None)
+
+    def media(d):
+        v = [x for x in (n_(d, k) for k in ("val1", "val5", "val10")) if x is not None]
+        return sum(v) / len(v) if v else -9
+
+    def ordem(t):
+        d = por_tk[t]
+        r_ = n_(d, "rentab")
+        return txt(d.get("moeda")).upper() != "EUR", r_ is None, -(r_ or 0), -media(d), t
+    alvo, linhas_txt, fora, n_tem, porq = set(), [], [], 0, {}
+    for (k, conhecido), ts in sorted(grupos.items(), key=lambda x: (-len(x[1]), x[0])):
+        resto = sorted((t for t in ts if txt(por_tk[t].get("sel")).lower() != "x"), key=ordem)    # um com x não pode ser o que fica
+        while len(resto) > 1:
+            fica, sai, outros = resto[0], [], []
+            for t in resto[1:]:
+                d = por_tk[t]
+                a, b = na_cot(fica), na_cot(t)
+                igual, m_ = _mesma_carteira(conhecido, _colados(cot, a, b) if a and b and a != b else None,
+                                            None if re.search(r"swap", (txt(d.get("nome")) + txt(por_tk[fica].get("nome"))).lower())
+                                            else _comum(comp.get(fica), comp.get(t)))
+                if not igual:
+                    outros.append(t)
+                    fora.append(f"{txt(_nome_de(d.get('nome')))} ({t}) ≠ {fica}: {m_}")
+                elif e_detido(d.get("det")) or e_ponto(d):
+                    n_tem += 1
+                else:
+                    sai.append(t)
+                    porq[m_] = porq.get(m_, 0) + 1
+            if sai:
+                alvo |= set(sai)
+                r_ = n_(por_tk[fica], "rentab")
+                linhas_txt.append(f"   · FICA {txt(_nome_de(por_tk[fica].get('nome')))} ({fica}, {txt(por_tk[fica].get('moeda'))}"
+                                  + (f", {r_:.1%}" if r_ is not None else "") + (", NÃO está na Trading 212" if fica in nd else "")
+                                  + f") ← x em {len(sai)}: " + ", ".join(sai))
+            resto = outros                           # os que não são iguais ao que ficou comparam-se entre si
+    it = COL["ticker"] - 1
+    col_a = [["x" if len(l) > it and txt(l[it]).upper() in alvo else (l[0] if l else None)] for l in ler_()[1:]]
+    _botoes_novos(ex)
+    ex.ops([{"op": "mostrar_tudo", "folha": 2},
+            {"op": "escrever", "folha": 2, "rng": f"A{L0 + 1}:A{L0 + len(col_a)}", "valores": col_a}], guardar=True)
+    if linhas_txt:
+        print("\n".join(linhas_txt))
+    if fora:
+        print(f"   Mesmo nome mas não confirmados como iguais ({len(fora)}, não marcados):")
+        print("\n".join("     " + x for x in fora[:15]) + ("\n     …" if len(fora) > 15 else ""))
+    print(f"{len(alvo)} ETFs repetidos marcados com x na coluna A, em {len(linhas_txt)} grupos; de cada grupo fica um (não se apagou nada)."
+          + (f" Não marcados: {n_nov} sem valorização a 5 anos." if n_nov else "")
+          + (f" {n_tem} que tens ou «.»." if n_tem else ""))
+    if porq:
+        print("   Confirmados por: " + ", ".join(f"{a} {b}" for a, b in sorted(porq.items())) + ".")
+    registo(f"ETFs repetidos: {len(alvo)} marcados em {len(linhas_txt)} grupos ({n_nov} com < 5 anos): "
+            + " | ".join(x.strip(" ·") for x in linhas_txt))
+    if alvo:
+        print("Revê os x e carrega em ✖ APAGAR MARCADOS.")
+
+
 def marcar_outras_moedas(idx):
     """V455 (V450 apagava): ☑ MARCAR (x) OUTRAS MOEDAS: os títulos cuja moeda não é o euro nem o dólar."""
     _marcar_por(idx, lambda ls: {txt(d.get("ticker")).upper() for d in ls
@@ -9487,7 +9741,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -9545,6 +9799,9 @@ def _dados_varios(yf, pedidos, linha):
         v_ = ant.get(_retoma_chave(p[2], (p[6] or {}).get(p[2]), p[4]))
         if v_:
             reusar[i_] = dict(v_[1])
+            c_ = reusar[i_].pop("_comp", None)         # V485: a composição do ETF também se aproveita
+            if c_:
+                COMPOSICAO[p[2]] = COMPOSICAO[txt(reusar[i_].get("ticker")) or p[2]] = c_
     if reusar:
         try:                                           # com os preços de agora
             pr_ = precos_agora(sorted({txt(d["ticker"]) for d in reusar.values()}))
@@ -9583,7 +9840,8 @@ def _dados_varios(yf, pedidos, linha):
             d.update(nome=p[0], codigo=p[1], ticker=(p[6] or {}).get(p[2]) or p[2], bolsa=p[3],
                      tipo="ETF" if p[4] else "Ação", moeda="", notas="sem dados no Yahoo", _info_vazia=True)
         if _retoma_ligada() and d.get("dt_ext"):        # completo: fica guardado já
-            _retoma_guardar(_retoma_chave(p[2], (p[6] or {}).get(p[2]), p[4]), time.time(), d)
+            _retoma_guardar(_retoma_chave(p[2], (p[6] or {}).get(p[2]), p[4]), time.time(),
+                            dict(d, _comp=COMPOSICAO.get(p[2])) if p[4] and COMPOSICAO.get(p[2]) else d)      # V485
         time.sleep(0.3)
         return d
     out, t0 = [], time.time()
@@ -10800,7 +11058,7 @@ BOT_T212 = {3: "⬇ LISTA DA TRADING 212 (todas as ações em € e $ que não t
 def _botoes_novos(ex):
     """V455: põe no livro aberto os botões desta versão, sem ser preciso um ▶ ATUALIZAR."""
     try:
-        cs = ((1, "R3"), (2, "R3"), (1, "W3"), (2, "W3"), (FOLHA_PROC, "D7"), (FOLHA_PROC_ETF, "D7"))
+        cs = ((1, "R3"), (2, "R3"), (1, "W3"), (2, "W3"), (2, "AA2"), (FOLHA_PROC, "D7"), (FOLHA_PROC_ETF, "D7"))
         r = ex.ops([{"op": "ler", "folha": f_, "rng": c_} for f_, c_ in cs])
         if ex.modo != "pywin32":
             return
@@ -10813,6 +11071,9 @@ def _botoes_novos(ex):
             elif c_ == "W3" and not t_:
                 ops.append({"op": "botao", "folha": f_, "rng": "W3:Y3", "texto": TXT_FORA_T212, "cor": "7F7F7F",
                             "tam": 9, "url": f"{PROTOCOLO}://foratrading/{f_}"})
+            elif c_ == "AA2" and not t_:               # V486
+                ops.append({"op": "botao", "folha": f_, "rng": "AA2:AD2", "texto": TXT_REPETIDOS, "cor": "BF8F00",
+                            "tam": 9, "url": f"{PROTOCOLO}://repetidos"})
             elif c_ == "D7" and not t_:
                 ops.append({"op": "botao", "folha": f_, "rng": "D7:I7", "texto": BOT_T212[f_], "cor": "0070C0", "tam": 10,
                             "url": f"{PROTOCOLO}://listat212/{'etfs' if f_ == FOLHA_PROC_ETF else 'acoes'}"})
@@ -14607,6 +14868,8 @@ def main():
     elif "reclassificar" in arg:             # folha Ponderações: ↻ RECLASSIFICAR E REORDENAR
         atualizar_precos(reclassificar=True, ganhos=True)      # V248: com as notas dos ganhos recalculadas
         reordenar_folhas()
+    elif "://repetidos" in arg:              # V486: ☑ MARCAR (x) ETFs REPETIDOS (folha ETFs)
+        marcar_etfs_repetidos()
     elif "://trocarcot" in arg:              # V478: ⇄ TROCAR COTAÇÕES PARADAS (folha Ações)
         trocar_cotacoes()
         reordenar_folhas((1,))
@@ -14918,6 +15181,8 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                     ja_ = {x[2].upper() for x in dos_etfs}
                     novas_ = [x for x in acoes_em_falta(ant[1], ant[2], comp0)
                               if x[2].upper() not in ap_m_ and txt(x[1]).upper() not in ap_m_ and x[2].upper() not in ja_]
+                    if len(novas_) > COMP_AUTO:            # V485
+                        novas_ = []
                     if novas_:
                         dos_etfs += [tuple(x) for x in novas_]
                         _gravar_json(FICH_ACOES_ETF, [list(x) for x in dos_etfs])
@@ -15025,11 +15290,20 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             except Exception as e:
                 print("   aviso: valorizações dos apagados:", e)
             _crono("valorizações dos apagados")
-        comp = _ler_json(FICH_COMP, {})
+        if servidor is None and so != "acoes" and REF_E is None:
+            try:
+                completar_composicoes(etfs)            # V485
+            except Exception as e:
+                print("   aviso: composições dos ETFs:", e)
+                registo(f"composições: {type(e).__name__}: {e}")
+            _crono("composições que faltavam")
+        comp = _comp_juntar()
         if so != "acoes":                       # composições novas; ações que faltam na folha Ações -> acrescentam-se
-            comp.update(COMPOSICAO)
-            _gravar_json(FICH_COMP, comp)
             falta = acoes_em_falta(linhas, etfs, comp)
+            if len(falta) > COMP_AUTO and servidor is None:      # V485: muitas de uma vez: decides tu
+                print(f"\n{len(falta)} ações das composições dos ETFs não estão na folha Ações. São muitas para entrarem sozinhas: "
+                      "se as quiseres, carrega em ➕ AÇÕES DOS ETFs QUE FALTAM (folha ETFs).")
+                falta = []
             if falta:
                 print(f"\n{len(falta)} ação(ões) das composições dos ETFs não estão na folha Ações: a acrescentar...")
                 novas, _ = recolher((), "acoes", apenas=falta)
@@ -24584,7 +24858,7 @@ def acao_do_botao(arg):
     for chave, padrao, txt_ in (
             ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("ganhos", "://ganhos", "Recalcular notas dos ganhos"), ("moedas", "://moedas", "Moedas"), 
             ("ordenar", "ordenar", "Ordenar"),
-            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("trocarcot", "://trocarcot", "Trocar cotações paradas"), ("apagmarcar", "://apagmarcar", "Marcar apagados"), ("apagrest", "://apagrest", "Restaurar apagados"), ("apagval", "://apagval", "Valorizações dos apagados"), ("procapagar", "://procapagar", "Mover para Apagados"), ("valores", "://valores", "Calcular valorizações"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
+            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("trocarcot", "://trocarcot", "Trocar cotações paradas"), ("repetidos", "://repetidos", "Marcar ETFs repetidos"), ("apagmarcar", "://apagmarcar", "Marcar apagados"), ("apagrest", "://apagrest", "Restaurar apagados"), ("apagval", "://apagval", "Valorizações dos apagados"), ("procapagar", "://procapagar", "Mover para Apagados"), ("valores", "://valores", "Calcular valorizações"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
             ("procurar", "procurar", "Procurar"), ("top", "://listat212", "Lista da Trading 212"), ("top", "://top", "Mais significativas"),
             ("base", "://base", "Lista base"), ("acrescentar", "acrescentar", "Acrescentar marcados"),
             ("precos", "precos", "Atualizar preços"), ("modo", "://modo", "Mudar de bolsa e atualizar tudo"),
