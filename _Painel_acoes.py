@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V489", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V492", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1114,6 +1114,7 @@ def folha_carteira(wb, linhas, etfs):
         if k_:
             ws.cell(r0 + 5, 1, f"Depositado € {f_(k_['dep'])}{_base_txt(k_)} − levantado € {f_(k_['lev'])} − despesas € {f_(k_['desp'])}"
                                f" = capital líquido investido € {f_(k_['cap'])} · dinheiro na conta € {f_(k_['saldo'])}"
+                               + (f" · acerto com a Trading 212 € {f_(acerto_atual(), '+')}" if "rend" in k_ and acerto_atual() is not None else "")
                     ).font = Font(italic=True, size=9, color="595959")
     except Exception:
         pass
@@ -1380,6 +1381,100 @@ def conta_resumo(movs):
             "saldo": round(cap - comp + vend, 2)}
 
 
+# V490: «Acerto total com Trading212»: total da conta na Trading 212 − (dinheiro + títulos pelas contas do painel). Fica guardado um
+# valor por dia, para o gráfico (cada dia com o seu; antes do 1.º dia não há acerto).
+FICH_ACERTO = os.path.join(PASTA_AUX, BASE + "_cart_acerto.json")
+TXT_ACERTO = "Acerto total com Trading212"
+_ACERTO = {"importou": False}
+
+
+def acerto_atual():
+    """O acerto em vigor em € (None se nunca foi lido)."""
+    v = (_ler_json(FICH_ACERTO, {}) or {}).get("acerto")
+    return float(v) if isinstance(v, (int, float)) else None
+
+
+def acerto_no_dia(dia):
+    """O acerto que valia nesse dia (o do próprio dia ou o do último dia antes); 0 antes do primeiro."""
+    ds = (_ler_json(FICH_ACERTO, {}) or {}).get("dias") or {}
+    k_ = max((x for x in ds if x <= dia), default=None)
+    return float(ds[k_]) if k_ else 0.0
+
+
+def _t212_total():
+    """Total da conta agora na Trading 212 (dinheiro livre, reservado e nas pies + investimentos), em €. Só lê."""
+    r = _t212("GET", "/equity/account/summary") or {}
+    c_, i_ = r.get("cash") or {}, r.get("investments") or {}
+    ps = [c_.get("availableToTrade"), c_.get("reservedForOrders"), c_.get("inPies"), i_.get("currentValue")]
+    if isinstance(ps[0], (int, float)) and isinstance(ps[3], (int, float)):
+        t = sum(x for x in ps if isinstance(x, (int, float)))
+        if isinstance(r.get("totalValue"), (int, float)) and abs(r["totalValue"] - t) > 0.05:
+            registo(f"Trading 212: total {r['totalValue']:.2f}, soma das parcelas {t:.2f} (conta o total)")
+            t = r["totalValue"]
+        return float(t)
+    if isinstance(r.get("totalValue"), (int, float)):
+        return float(r["totalValue"])
+    raise ValueError(f"resposta sem o total da conta ({', '.join(sorted(r))[:80]})")
+
+
+def acertar_t212(linhas, etfs):
+    """V490 (↻ PREÇOS, ▶ ATUALIZAR e ⬇ IMPORTAR): lê o total da conta e guarda a diferença para as contas do painel. Uma diferença
+    grande (mais de 2% da conta) sem importação costuma ser um depósito ou levantamento por importar: contava como ganho ou
+    perda, por isso fica o acerto anterior e avisa-se. Depois de importar aplica-se sempre. Nunca faz parar a atualização."""
+    imp, _ACERTO["importou"] = _ACERTO["importou"], False
+    try:
+        if os.environ.get("PAINEL_SERVIDOR") or not _t212_tem_chave():
+            return
+        k = conta_resumo(mov_guardados() or [])
+        if not k or "rend" not in k:
+            return
+        g = _ler_json(FICH_ACERTO, {}) or {}
+        nosso = totais_carteira(linhas, etfs)["total"][1] + k["saldo"]
+        t = _t212_total()
+        dif = round(t - nosso, 2)
+        g.update(t212=round(t, 2), quando=f"{datetime.now():%d/%m/%Y %H:%M}", grande=None)
+        if abs(dif) > max(0.02 * abs(t), 25.0) and not imp:
+            g["grande"] = dif
+            m_ = (f"acerto com a Trading 212: diferença grande ({fmt_eur(dif, True)}): pode haver um depósito ou levantamento por "
+                  "importar. Fica o acerto anterior; carrega em ⬇ IMPORTAR DA TRADING 212 (folha Cart-Res)")
+        else:
+            g["acerto"] = dif
+            g.setdefault("dias", {})[datetime.now().date().isoformat()] = dif
+            m_ = f"acerto com a Trading 212: {fmt_eur(dif, True)} (total na Trading 212 {fmt_eur(t)}; pelas contas {fmt_eur(nosso)})"
+        _gravar_json(FICH_ACERTO, g)
+        print("   " + m_ + ".")
+        registo(m_)
+    except BaseException as e_:
+        if isinstance(e_, KeyboardInterrupt):
+            raise
+        t_ = str(e_)
+        if "(403)" in t_:
+            t_ = ("a chave não deixa ler o total da conta: na Trading 212 (Definições > API) a chave precisa também da permissão "
+                  "de leitura da conta («Account data»)")
+        try:
+            g = _ler_json(FICH_ACERTO, {}) or {}
+            g["quando"], g["t212"], g["grande"] = f"{datetime.now():%d/%m/%Y %H:%M}", None, None
+            _gravar_json(FICH_ACERTO, g)
+        except Exception:
+            pass
+        print("   aviso: acerto com a Trading 212 não atualizado:", t_[:300])
+        registo("aviso: acerto com a Trading 212 não atualizado: " + t_[:200])
+
+
+def _acerto_celulas(soma):
+    """(valor ou fórmula do acerto, nota ao lado) para a folha Cart-Res; soma = a fórmula do património pelas contas."""
+    g = _ler_json(FICH_ACERTO, {}) or {}
+    v = g.get("acerto")
+    if not g or (v is None and not g.get("grande")):
+        return 0, ("ainda não lido (↻ PREÇOS, ▶ ATUALIZAR ou ⬇ IMPORTAR)" if not g else f"não lido em {g.get('quando')} (ver a janela preta)")
+    if g.get("grande"):
+        return v or 0, (f"Trading 212: {fmt_eur(g['t212'])} em {g['quando']}. Diferença grande ({fmt_eur(g['grande'], True)}): "
+                        "depósito ou levantamento por importar? Carrega em ⬇ IMPORTAR")
+    if g.get("t212") is None:
+        return v, f"não lido em {g.get('quando')}: fica o anterior"
+    return f"=ROUND({g['t212']:.2f}-({soma}),2)", f"Trading 212: {fmt_eur(g['t212'])} em {g['quando']}"
+
+
 def _base_txt(k):
     """V487: « (com a base de 7 899,29 € em 29/12/2026)» quando a carteira recomeçou; senão nada."""
     if not (k or {}).get("base_d"):
@@ -1489,6 +1584,7 @@ def pos_serie(movs, moedas):
                 continue
             px = lin.iloc[-1]
             val = sum(qq * float(px[t]) for t, qq in q.items() if t in px.index and pd.notna(px[t]))
+        cash += acerto_no_dia(dia.date().isoformat())         # V490: acerto com a Trading 212
         tir = _xirr(fl + [(dia.to_pydatetime(), val + cash)]) if (dia - pd.Timestamp(ini.date())).days >= 60 else None
         out.append([dia.date().isoformat(), round((val + cash - cap) / cap, 4),
                     round(tir, 4) if isinstance(tir, (int, float)) else None])
@@ -1735,6 +1831,8 @@ def dados_posicao(linhas, etfs):
     serie, tirs = [], {}
     try:
         conta_ = conta_resumo(mov_guardados() or [])
+        if conta_ and "rend" in conta_ and acerto_atual() is not None:       # V490
+            conta_["acerto"] = acerto_atual()
     except Exception:
         conta_ = None
     try:                                               # V237: Resultado e TIR ao longo do tempo (folha Ordens)
@@ -1762,7 +1860,8 @@ def dados_posicao(linhas, etfs):
             if conta_ and "rend" in conta_:              # V347: Trading 212: investido = custo das posições (como
                 for k_ in ("acoes", "etfs"):                  # na Trading 212); total = capital líquido investido e o
                     tot[k_] = totais_carteira(linhas, etfs)[k_]   # valor atual = títulos + dinheiro na conta
-                tot["total"] = (conta_["cap"], tot["acoes"][1] + tot["etfs"][1] + conta_["saldo"])
+                tot["total"] = (conta_["cap"], tot["acoes"][1] + tot["etfs"][1] + conta_["saldo"]
+                                + (conta_.get("acerto") or 0.0))
             if serie and tot["total"][0] and tot["total"][1] > 0 and not falta_:
                 serie[-1][1] = round((tot["total"][1] - tot["total"][0]) / tot["total"][0], 4)
             elif falta_:
@@ -1785,10 +1884,11 @@ def _conta_txt(dp):
     if "rend" in k:                                     # V347: Trading 212 (o total já inclui o dinheiro na conta)
         return (f"Capital líquido investido: depositado {fmt_eur(k['dep'])}{_base_txt(k)} − levantado {fmt_eur(k['lev'])} − despesas dos "
                 f"depósitos {fmt_eur(k['desp'])} = {fmt_eur(k['cap'])}.   Dinheiro na conta: {fmt_eur(k['saldo'])}.\n"
-                f"Valor da conta (títulos + dinheiro): {fmt_eur(dp['total'][1])} · lucro/prejuízo {fmt_eur(l_, True)}"
+                f"Valor da conta (títulos + dinheiro{' + acerto' if k.get('acerto') else ''}): {fmt_eur(dp['total'][1])} · lucro/prejuízo {fmt_eur(l_, True)}"
                 + (f" ({l_ / k['cap']:+.2%} sobre o capital)".replace(".", ",") if k["cap"] > 0 else "")
                 + f" = realizado nas vendas {fmt_eur(k['real'], True)} + latente + juros e dividendos "
-                  f"{fmt_eur(k['rend'], True)} − taxas de câmbio {fmt_eur(k['taxas'])}.\n")
+                  f"{fmt_eur(k['rend'], True)} − taxas de câmbio {fmt_eur(k['taxas'])}"
+                + (f" + acerto com a Trading 212 {fmt_eur(k['acerto'], True)}" if k.get("acerto") else "") + ".\n")
     vc = dp["total"][1] + k["saldo"]
     return (f"Depositado {fmt_eur(k['dep'])} − levantado {fmt_eur(k['lev'])} − despesas {fmt_eur(k['desp'])} = "
             f"capital posto {fmt_eur(k['cap'])}.   Dinheiro na conta: {fmt_eur(k['saldo'])}.\n"
@@ -1863,10 +1963,11 @@ def janela_posicao():
             ttk.Label(res, text=h, font=("Segoe UI", 9, "bold"), anchor="e" if j else "w").grid(row=0, column=j, sticky="ew", padx=6)
             res.columnconfigure(j, weight=1)
         linhas_r = (("Ações", "acoes"), ("ETFs", "etfs")) + ((("Dinheiro na conta", "caixa"),) if k212_ else ()) + \
+            (((TXT_ACERTO, "acerto"),) if k212_ and dp["conta"].get("acerto") is not None else ()) + \
             (("Total", "total"),)
         for i, (nome, k) in enumerate(linhas_r, 1):
-            if k == "caixa":                             # V347: só o valor (o dinheiro não tem lucro)
-                sx_ = dp["conta"]["saldo"]
+            if k in ("caixa", "acerto"):                 # V347: só o valor (o dinheiro não tem lucro); V490: o acerto
+                sx_ = dp["conta"]["saldo" if k == "caixa" else "acerto"]
                 for j, v in enumerate((nome, "", f"{sx_ / at_:.1%}".replace(".", ","), fmt_eur(sx_), "", "", "", "")):
                     ttk.Label(res, text=v, font=("Segoe UI", 10), anchor="e" if j else "w").grid(
                         row=i, column=j, sticky="ew", padx=6, pady=1)
@@ -2611,6 +2712,8 @@ def folha_cart(wb):
         wsR[f"A{i}"].font = fn(size=10)
     KF, KH = f"{K}!$F$2:$F${LAST}", f"{K}!$H$2:$H${LAST}"
     PR = lambda c_: f"'{FOLHA_CP}'!${c_}${P0}:${c_}${PL}"
+    soma_ = f'B22+B25+SUMIFS({PR("E")},{PR("H")},"",{PR("Q")},"Aberta")'
+    ac_v, ac_n = _acerto_celulas(soma_)                   # V490
     itens = [
         ("Movimentos de dinheiro", None, None),
         (f"Base em {ate_d}{f' ({ate_nm})' if ate_nm else ''} + depósitos desde então" if ate else "Depósitos",
@@ -2631,16 +2734,16 @@ def folha_cart(wb):
         ("Valor atual das posições (com preço)", f'=SUM({PR("I")})', EUR),                    # 25
         ("Posições abertas sem preço atual", f'=COUNTIFS({PR("Q")},"Aberta",{PR("H")},"")', "0"),   # 26
         ("Lucro / prejuízo latente", f'=SUM({PR("J")})', EUR),                                # 27
-        ("Património (dinheiro + posições)*",
-         f'=B22+B25+SUMIFS({PR("E")},{PR("H")},"",{PR("Q")},"Aberta")', EUR),               # 28
-        ("Ganho total face ao capital investido", "=B28-B13", EUR),                           # 29
-        ("Rentabilidade total", '=IF(B13=0,"",B29/B13)', PCT),                                # 30
+        (TXT_ACERTO, ac_v, EUR),                                                              # 28 (V490)
+        ("Património (dinheiro + posições + acerto)*", f"={soma_}+B28", EUR),                 # 29
+        ("Ganho total face ao capital investido", "=B29-B13", EUR),                           # 30
+        ("Rentabilidade total", '=IF(B13=0,"",B30/B13)', PCT),                                # 31
         ("Verificações", None, None),                                                         # 31
         (f'="Linhas que contam (mais "&COUNTIF({K}!$X$2:$X${LAST},TRUE)&" anteriores a {ate_d}, a vermelho na {FOLHA_CD})"'
          if ate else "Linhas importadas", f'=COUNTIF({K}!$A$2:$A${LAST},"?*")', "0"),                     # 32
         ("Linhas de outro tipo (entram no dinheiro pelo total)", f'=COUNTIF({KF},"Outro")', "0"),   # 33
         ("Linhas repetidas (mesmo ID)", f'=COUNTIF({K}!$P$2:$P${LAST},">1")', "0"),           # 34
-        ("Colunas essenciais não encontradas", f'=COUNTIF({K}!$U$2:$U$9,"")', "0"),           # 35
+        ("Colunas essenciais não encontradas", f'=COUNTIF({K}!$U$2:$U$9,"")', "0"),           # 36
     ]
     r = 10
     for lab, fo, nf in itens:
@@ -2655,14 +2758,15 @@ def folha_cart(wb):
             wsR[f"B{r}"].font = fn(size=10, bold=True)
             wsR[f"A{r}"].border = wsR[f"B{r}"].border = caixa
         r += 1
-    for c_ in ("B13", "B20", "B28", "B29", "B30"):
+    for c_ in ("B13", "B20", "B28", "B29", "B30", "B31"):
         wsR[c_].fill = fl("FFF2CC")
-    for c_ in ("B26", "B34", "B35"):
+    wsR["C28"], wsR["C28"].font = ac_n, fn(italic=True, size=9, color="595959")
+    for c_ in ("B26", "B35", "B36"):
         wsR.conditional_formatting.add(c_, FormulaRule(formula=[f"{c_}>0"], fill=fl("F8CBAD"),
                                                        font=Font(color="9C0006", bold=True)))
     wsR[f"A{r + 1}"] = ("* Posições sem preço atual entram pelo custo. O dinheiro disponível é estimado pelos movimentos "
-                        "colados: compara com a app; se não bater, falta histórico anterior ou há linhas de tipo "
-                        "desconhecido.")
+                        "colados. O acerto é a diferença para o total da conta na Trading 212 (lido em cada ▶ ATUALIZAR, "
+                        "↻ PREÇOS e ⬇ IMPORTAR): preços de horas ou bolsas diferentes, câmbio, ordens ainda por importar.")
     wsR[f"A{r + 1}"].font = fn(italic=True, size=9, color="595959")
     wsR.column_dimensions["A"].width = 52
     wsR.column_dimensions["B"].width = 16
@@ -7139,6 +7243,16 @@ def ponderar_etfs(linhas, etfs, comp):
             e["coment"] = (base + " · " if base else "") + mc.replace(".", ",") + " (só aviso: a azul)"
 
 
+def _seis_meses(d, lp):
+    """V492: sem 6 meses de cotações nesta bolsa: a subida de 6 meses da história mensal (a da bolsa principal, como as outras
+    valorizações). Guarda o preço de há 6 meses equivalente, para o ↻ PREÇOS a manter em dia."""
+    p, r = d.get("preco"), d.get("ref6m")
+    m6 = lp[8] if lp and len(lp) > 8 else None
+    if isinstance(r, (int, float)) or not isinstance(m6, (int, float)) or not isinstance(p, (int, float)) or p <= 0 or m6 <= -1:
+        return
+    d["ref6m"], d["mom6"] = p / (1 + m6), m6
+
+
 def _por_longo(d, lp, etf=False, fonte=None):
     """As subidas de longo prazo (tuplo de longo_prazo) nas colunas da linha. fonte: ticker de onde vem a história."""
     f = lambda v: f"{v:+.1%}".replace(".", ",")
@@ -7777,6 +7891,7 @@ def importar_t212():
     ex.ops([{"op": "escrever", "folha": FOLHA_CD, "rng": f"A1:AZ{nlin}", "valores": vals}], guardar=True)
     print(f"Cart-Dados: {len(dados) - 1} linha(s) ({n_api} da Trading 212, sem repetidas).")
     try:
+        _ACERTO["importou"] = True                 # V490: com tudo importado o acerto aplica-se sempre
         atualizar_precos()                         # as posições, o detido e a app com o histórico novo
     except SystemExit:
         raise
@@ -9993,6 +10108,7 @@ def completar_longo(linhas, procurar=True, forcar=False):
                 n_f += 1
             if falhou and sum(v is not None for v in (lp or [])[2:7]) < sum(num(d.get(k)) for k in ("val_sempre", "val5", "val1", "val10", "val3")):
                 continue                               # não perde o que já tinha
+            _seis_meses(d, lp)                         # V492
             if not lp or (d.get("val1") == lp[4] and d.get("val5") == lp[3] and d.get("val_sempre") == lp[2]):
                 continue
             _por_longo(d, lp, txt(d.get("tipo")) == "ETF", fonte)
@@ -10201,7 +10317,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -11395,8 +11511,17 @@ def link_nome(nome, r):
     ticker da própria linha, por isso continua certa depois de ordenar."""
     if not isinstance(nome, str) or not nome.strip() or nome.startswith("="):
         return nome
-    tl = get_column_letter(COL["ticker"])
-    return f'=HYPERLINK("{URL_GRAFICO}"&${tl}{r}&"/","{nome[:250].replace(chr(34), chr(34) * 2)}")'
+    tl, ll = get_column_letter(COL["ticker"]), get_column_letter(COL["lp_txt"])
+    # V491: cotação europeia listada há pouco: abre a bolsa de onde vem a história («(história da BONEX.ST)» no Longo prazo)
+    h_ = f'FIND("(história da ",${ll}{r})'
+    tk_ = f'IF(ISNUMBER(FIND(".",${tl}{r})),IFERROR(MID(${ll}{r},{h_}+13,FIND(")",${ll}{r},{h_})-{h_}-13),${tl}{r}),${tl}{r})'
+    return f'=HYPERLINK("{URL_GRAFICO}"&{tk_}&"/","{nome[:250].replace(chr(34), chr(34) * 2)}")'
+
+
+def ticker_historia(d):
+    """V491: o ticker da bolsa de onde vem a história (cotação europeia listada há pouco); senão None."""
+    m_ = re.search(r"\(história da ([^()\s]+)\)", txt(d.get("lp_txt")))
+    return m_.group(1) if m_ and "." in txt(d.get("ticker")) else None
 
 
 from openpyxl.styles import Font as _FontL
@@ -12383,6 +12508,15 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True, long
         ops += _carteira_ops(folhas[1][1], folhas[2][1], ex)
     except Exception as e:
         print("   aviso: folha Carteira:", e)
+    try:                                          # V490: o acerto com o total da Trading 212
+        if not reclassificar and not passada[1] and not passada[2]:
+            acertar_t212(folhas[1][1], folhas[2][1])
+            if txt(ex.ops([{"op": "ler", "folha": FOLHA_CR, "rng": "A28"}])[0][0][0]) == TXT_ACERTO:
+                PC_ = lambda c_: f"'{FOLHA_CP}'!${c_}${CART_P0}:${c_}${CART_P0 + CART_NPOS - 1}"
+                v_, n_ = _acerto_celulas(f'B22+B25+SUMIFS({PC_("E")},{PC_("H")},"",{PC_("Q")},"Aberta")')
+                ops.append({"op": "escrever", "folha": FOLHA_CR, "rng": "B28:C28", "valores": [[v_, n_]]})
+    except Exception as e:
+        print("   aviso: acerto na folha Cart-Res:", e)
     try:                                          # V436: o dinheiro na conta (Q6:U6) também no ↻ PREÇOS
         k_cx = conta_resumo(mov_guardados() or [])
         if k_cx and "saldo" in k_cx:
@@ -12527,12 +12661,12 @@ async function verNovos(){
 verNovos();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')verNovos();});
 setTimeout(()=>{const t=D.a.concat(D.e).filter(d=>d.ce!=null&&d.vd!=null);if(!t.length)return;
-  const I=(D.ps&&D.ps.i)||null,K=(D.ps&&D.ps.k)||null,T2=!!(K&&K.rend!=null),c=T2?K.cap:(I?(I.a||0)+(I.e||0):t.reduce((s,d)=>s+d.ce,0)),v=t.reduce((s,d)=>s+d.vd,0)+(T2?K.saldo:0),l=v-c,cor=l>=0?'#1e8e3e':'#d93025';
+  const I=(D.ps&&D.ps.i)||null,K=(D.ps&&D.ps.k)||null,T2=!!(K&&K.rend!=null),c=T2?K.cap:(I?(I.a||0)+(I.e||0):t.reduce((s,d)=>s+d.ce,0)),v=t.reduce((s,d)=>s+d.vd,0)+(T2?K.saldo+(K.acerto||0):0),l=v-c,cor=l>=0?'#1e8e3e':'#d93025';
   const g=document.getElementById('glob');g.style.display='block';
   const sub=(l,k)=>{const t=l.filter(d=>d.ce!=null&&d.vd!=null);return [I?(I[k]||0):t.reduce((s,d)=>s+d.ce,0),t.reduce((s,d)=>s+d.vd,0)];};
   const bm=l=>{const t=l.filter(d=>d.vd>0&&d.be!=null),w=t.reduce((s,d)=>s+d.vd,0);return w?t.reduce((s,d)=>s+d.vd*d.be,0)/w:null;};
   const [ca,va]=sub(D.a,'a'),[ce,ve]=sub(D.e,'e'),lin=(n,cc,vv,q,b)=>`<b>${n}:</b> investido ${eur(cc)}${q?` (${num(cc/c*100,0)}%/carteira)`:''} / atual ${eur(vv)} <b style="color:${vv>=cc?'#1e8e3e':'#d93025'}">(${pct2(cc?vv/cc-1:0)})</b>${b!=null?` · beta <b>${num(b,2)}</b>`:''}`;
-  document.getElementById('qdt').innerHTML=[lin('Ações',ca,va,1,bm(D.a)),lin('ETFs',ce,ve,1,bm(D.e))].concat(T2?[`<b>Dinheiro na conta:</b> ${eur(K.saldo)}`]:[]).concat([lin(T2?'Total (capital líquido investido / títulos + dinheiro)':'Total',c,v,0,bm(D.a.concat(D.e)))]).join('<br>')
+  document.getElementById('qdt').innerHTML=[lin('Ações',ca,va,1,bm(D.a)),lin('ETFs',ce,ve,1,bm(D.e))].concat(T2?[`<b>Dinheiro na conta:</b> ${eur(K.saldo)}`].concat(K.acerto?[`<b>Acerto total com Trading212:</b> ${K.acerto<0?'−':'+'}${eur(Math.abs(K.acerto))}`]:[]):[]).concat([lin(T2?'Total (capital líquido investido / títulos + dinheiro)':'Total',c,v,0,bm(D.a.concat(D.e)))]).join('<br>')
     +'<div style="font-size:11px;color:#666;margin-top:4px">Beta = volatilidade comparada com o mercado (S&amp;P 500): 1 = oscila como o mercado; 1,3 = oscila 30% mais; 0,7 = 30% menos. Médias ponderadas pelo valor atual.</div>';
   document.getElementById('qdx').onclick=e=>{e.stopPropagation();document.getElementById('qd').style.display='none';};
   g.style.cursor='pointer';
@@ -12621,7 +12755,7 @@ function cartao(d){
   const G5=d.g5, GL=d.gl!=null?d.gl:NG;   // V221: em grande a Nota Global; em baixo Ganhos e Negócio/Preço
   const pq=(t,v,c)=>`<small style="display:block;font-size:9.5px;font-weight:700;margin-top:2px;border-radius:4px;padding:0 2px;background:${c}">${t} ${num(v,2)}</small>`;
   let h=`<div class="card${d.ds?' ds':''}"><div class="top"><div class="nota" style="background:${corR(d.rb)};color:#1c1e21;font-size:15px" title="Rentabilidade (%/ano; a que ordena e escolhe) · em baixo: Nota Global e Nota pelos Ganhos">${d.rb==null?'–':(d.rb>=0?'+':'')+num(d.rb*100,1)+'%'}${GL!=null?pq('global',GL,corGL(GL,d.lf)):''}${G5!=null?pq('ganhos',G5,corG5(G5,d.lf)):''}</div>
-  <div class="nm"><b>${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/quote/${encodeURIComponent(d.t)}/" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}${tvU(d.t)?` <a href="${tvU(d.t)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="TradingView" style="text-decoration:none;font-size:11px;font-weight:400;color:#2962FF;border:1px solid #2962FF;border-radius:4px;padding:0 3px">TV</a>`:''}</b><span>${esc(d.c)} · ${esc(d.t)}</span></div>
+  <div class="nm"><b>${d.x?'<span class="det">★ </span>':''}${d.t?`<a href="https://finance.yahoo.com/quote/${encodeURIComponent(d.th||d.t)}/" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#000;text-decoration:none">${esc(d.n)}</a>`:esc(d.n)}${tvU(d.t)?` <a href="${tvU(d.t)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="TradingView" style="text-decoration:none;font-size:11px;font-weight:400;color:#2962FF;border:1px solid #2962FF;border-radius:4px;padding:0 3px">TV</a>`:''}</b><span>${esc(d.c)} · ${esc(d.t)}</span></div>
   <div class="px">${pr(d.p)} ${esc(d.m)}<span>sinal ${d.pt==null?'–':num(d.pt,d.pt%1?1:0)}</span></div></div>
   ${(d.be!=null||(d.pr!=null&&d.pr>0))?`<span style="float:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px;margin-left:4px">${d.pr!=null&&d.pr>0?`<span class="dec" title="PER (preço / lucro dos últimos 12 meses)" style="background:${d.pr<=15?'#C6E5B3':d.pr>40?'#F8A5A6':d.pr>25?'#FCE4D6':'#eceff3'};color:#1c1e21">PE ${num(d.pr,d.pr>=100?0:1)}</span>`:''}${d.be!=null?`<span class="dec" title="Beta: volatilidade face ao S&amp;P 500" style="background:${d.be<0.8?'#C6E5B3':d.be>1.5?'#F8A5A6':d.be>1.2?'#FCE4D6':'#eceff3'};color:#1c1e21">β ${num(d.be,2)}</span>`:''}</span>`:''}<span class="dec" title="✔ cumpre os critérios da folha Critérios" style="background:${d.ok?'#C6EFCE':'#FFC7CE'};color:${d.ok?'#006100':'#9C0006'};font-weight:700">${d.ok?'✔ critérios':'✘ critérios'}</span>${d.pj!=null?` <span class="dec" title="Preço / valor justo (ETFs: das suas ações ou pela tendência de 5 anos)" style="background:${d.pj<=1?'#C6EFCE':'#FCE4D6'};color:#1c1e21">preço/justo ${num(d.pj*100,0)}%</span>`:''}${d.t2?` <span class="dec" title="Não disponível na Trading212" style="background:#C00000;color:#fff;font-weight:700">Não Disp. Trading212</span>`:''} <span class="dec" style="background:${corDec};${dc.includes(': esperar')?'color:#7030A0;font-weight:700':''}">${esc(dc)}</span>${d.gn!=null?` <span class="dec" style="background:#eceff3" title="Rentabilidade anual da base da nota pelos ganhos (sem os fatores preço e volatilidade)">ganhos <small>${d.gn>=0?'+':''}${num(d.gn*100,1)}%/ano</small></span>`:''}${d.np!=null?` <span class="dec" style="background:${d.nc||'#eceff3'};color:${/muito/.test(d.nr||'')?'#fff':'#1c1e21'}">${num(d.np,2)} ${esc(d.nr||'')}</span>`:''}${d.qn!=null?`<div class="pos"><div>Nº${d.br?' · '+d.br:''}<b>${num(d.qn,2)}</b></div><div>Preço médio<b>${d.pc!=null?pr(d.pc):'–'}</b></div>
   <div>Valor total<b>${d.vd!=null?eur(d.vd):'–'}${d.lpp!=null?` <span style="color:${d.lpp>=0?'#1e8e3e':'#d93025'}">(${pct2(d.lpp)})</span>`:''}</b></div>
@@ -12834,7 +12968,7 @@ function evolucao(){                           // V243: Resultado e TIR da folha
   const P=D.ps;if(!P||!P.s||P.s.length<2)return '';
   const S=P.s.slice();
   const K2=P.k&&P.k.rend!=null?P.k:null;     // V347: Trading 212: (títulos + dinheiro − capital) ÷ capital
-  if(K2&&K2.cap>0){const t=D.a.concat(D.e).filter(d=>d.vd!=null),v=t.reduce((s,d)=>s+d.vd,0)+K2.saldo;
+  if(K2&&K2.cap>0){const t=D.a.concat(D.e).filter(d=>d.vd!=null),v=t.reduce((s,d)=>s+d.vd,0)+K2.saldo+(K2.acerto||0);
     if(v>0){const hj=new Date().toISOString().slice(0,10),r=+(v/K2.cap-1).toFixed(4),u=S[S.length-1];
       if(u[0]>=hj)S[S.length-1]=[u[0],r,u[2]];else S.push([hj,r,null]);}}
   else if(P.i){const t=D.a.concat(D.e).filter(d=>d.vd!=null),v=t.reduce((s,d)=>s+d.vd,0),c=(P.i.a||0)+(P.i.e||0);
@@ -12876,13 +13010,13 @@ function graficos(){
   if(!t.length)return ev_+'<p class="vazio">Cola a exportação da Trading 212 na folha Cart-Dados do Excel para ver os gráficos.</p>';
   const ca=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.c,0), ce=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.c,0);
   const va=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.a,0), ve=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.a,0);
-  const K_=(D.ps&&D.ps.k)||null,sx_=K_&&K_.saldo>0.5?K_.saldo:0,  // V432: até ao capital posto (7 802 €…)
+  const K_=(D.ps&&D.ps.k)||null,sx_=K_&&K_.saldo>0.5?K_.saldo:0,sa_=K_&&K_.rend!=null?(K_.acerto||0):0,  // V432: até ao capital posto (7 802 €…)
     pd_=K_&&K_.cap?K_.cap-ca-ce-(K_.saldo||0):0,
     ext_=[].concat(pd_>0.5?[{n:'Perdido em vendas',v:pd_,cor:'#bdbdbd'}]:[]).concat(sx_?[{n:'Dinheiro na conta',v:sx_,cor:'#9ccc65'}]:[]),
     tc_=ext_.length?' · total = capital posto '+eur(K_.cap):'';
   return ev_+tarte(t.map(x=>({n:x.n,v:x.c})).concat(ext_),'Carteira por valor de compra (€ e %)'+tc_)
     +tarte([{n:'Ações',v:ca,cor:'#4e79a7'},{n:'ETFs',v:ce,cor:'#f28e2b'}].concat(ext_).filter(x=>x.v),'Ações vs ETFs (valor de compra)'+tc_)
-    +tarte([{n:'Ações',v:va,cor:'#4e79a7'},{n:'ETFs',v:ve,cor:'#f28e2b'}].concat(sx_?[{n:'Dinheiro na conta',v:sx_,cor:'#bdbdbd'}]:[]).filter(x=>x.v),'Ações vs ETFs (valor atual)')
+    +tarte([{n:'Ações',v:va,cor:'#4e79a7'},{n:'ETFs',v:ve,cor:'#f28e2b'}].concat(sx_+sa_>0.5?[{n:sa_?'Dinheiro na conta e acerto':'Dinheiro na conta',v:sx_+sa_,cor:'#bdbdbd'}]:[]).filter(x=>x.v),'Ações vs ETFs (valor atual)'+(sa_?' · total = Trading 212':''))
     +tarte(lucros(t),'Lucros (verde) e prejuízos (vermelho) por título',true)
     +barras(t);
 }
@@ -13556,7 +13690,7 @@ def pagina_html(linhas, etfs, texto):
         return {"rb": num(d.get("rentab")), "t2": 1 if txt(d.get("ticker")).upper() in nd_t2 else 0, "ok": 1 if txt(d.get("entra")).startswith("✔") else 0,
                 "pj": num(d.get("preco_justo")), "m6": num(d.get("mom6")), "vo": num(d.get("vol1a")),
                 "dt": 1 if e_ponto(d) else 0,
-                "n": txt(d.get("nome")), "c": txt(d.get("codigo")), "t": txt(d.get("ticker")), "m": txt(d.get("moeda")),
+                "n": txt(d.get("nome")), "c": txt(d.get("codigo")), "t": txt(d.get("ticker")), "th": ticker_historia(d), "m": txt(d.get("moeda")),
                 "p": num(d.get("preco")), "nt": num(d.get("nota")), "ng": num(d.get("nota_geral")), "dc": txt(d.get("decisao")), "pt": num(d.get("pont")),
                 "gn": num(d.get("g_nota")), "g5": num(d.get("g_n5")), "gl": num(d.get("nota_glob")), "lf": lim_forte(e_etf(d)),
                 "np": num(d.get("nivel_preco")), "be": num(d.get("beta")), "pr": num(d.get("pe")), "ca": 1 if d.get("so_caro") == 1 else 0,
@@ -15813,6 +15947,9 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                 aplicar_corr(d, estado.get("corr") or {})
             return linhas, etfs, texto
         global QUADRO
+        sit_ = _ler_json(FICH_SIT, {}) or {}       # V490: só com as duas folhas na situação atual
+        if REF_A is None and REF_E is None and not any(sit_.get(k_) for k_ in ((["2"] if so == "acoes" else ["1"]) if so else [])):
+            acertar_t212(linhas, etfs)
         QUADRO = dados_posicao(linhas, etfs)
         gravar_posicao(QUADRO)
         if (QUADRO or {}).get("serie"):            # V243: para o gráfico da app nas atualizações automáticas
