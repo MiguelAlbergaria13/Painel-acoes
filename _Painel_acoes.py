@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V487", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V488", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2985,6 +2985,14 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
                       f"(não estão na Trading 212).")
     except Exception as e_:
         print("   aviso: plataforma automática:", e_)
+    try:                                          # V488: a bolsa onde se compra mesmo
+        n_b = bolsas_certas(linhas, False) + bolsas_certas(etfs or [], True)
+        if n_b:
+            print(f"   Bolsa: {n_b} título(s) com a bolsa onde a Trading 212 compra.")
+    except BaseException as e_:
+        if isinstance(e_, KeyboardInterrupt):
+            raise
+        print("   aviso: bolsas:", e_)
     wb = Workbook()
     folha(wb.active, FOLHA_A2, "Painel de ações: nota geral (sinal das médias, valor justo e analistas + qualidade e saúde financeira)",
           sorted(linhas, key=chave_ordem(criterios[1])), at_a, True, criterios[1], 1, estado)
@@ -3315,6 +3323,7 @@ def folha(ws, nome, titulo, linhas, atualizado, ranking, criterio, idx, estado=N
     except Exception:
         pass
     botao_junto(ws, "R3:T3", TXT_OUTRAS_MOEDAS, f"{PROTOCOLO}://outrasmoedas/{idx}", "7F7F7F", "404040", 9)
+    botao_junto(ws, "AA3:AD3", TXT_NEM, f"{PROTOCOLO}://nemetf/{idx}", "7F7F7F", "404040", 9)      # V488
     botao_junto(ws, "W3:Y3", TXT_FORA_T212, f"{PROTOCOLO}://foratrading/{idx}", "7F7F7F", "404040", 9)
     botao(ws, "R4", f"☑ MARCAR (x) {'AÇÕES' if idx == 1 else 'ETFs'} SEM INTERESSE", f"{PROTOCOLO}://semint/{idx}",
           "BF8F00", "7F6000", 9)                   # V334
@@ -7958,9 +7967,9 @@ def _id_motivo(tk):
     return f"preço {v['dif']:+.0%} da bolsa principal ({v['main']})" if v.get("main") else "por confirmar"
 
 
-def confirmar_titulos(linhas, etfs, max_pedidos=20):
+def confirmar_titulos(linhas, etfs, max_pedidos=20, so=None):
     """V478: em cada ▶ ATUALIZAR confirma noutro site (OpenFIGI) e na bolsa principal os títulos que estão na Trading 212 (é de
-    lá o ISIN). Primeiro os que cumprem os critérios e os que tens; os outros, até 200 novos de cada vez. 1 vez por dia cada."""
+    lá o ISIN). V488: também em cada ▶ CALCULAR COMPRA, só os que se podem comprar (so = tickers). Primeiro os que cumprem os critérios e os que tens; os outros, até 200 novos de cada vez. 1 vez por dia cada."""
     try:
         insts = _t212_instrumentos() if _t212_tem_chave() else None
     except BaseException as e:
@@ -7980,6 +7989,8 @@ def confirmar_titulos(linhas, etfs, max_pedidos=20):
         pares, novos = [], 0
         for d in todos:
             v_ = g.get(txt(d["ticker"]).upper()) or {}
+            if so is not None and txt(d["ticker"]).upper() not in so:
+                continue
             if v_.get("dia") == hoje and (v_.get("pp") or v_.get("ok") is not None):     # V480: sem preço, tenta outra vez
                 continue
             c = por_t.get(_t212_ticker(d, insts, por_curto) or "")
@@ -8117,7 +8128,126 @@ def trocar_cotacoes():
     incluir_novos(novos, {v["main"].upper(): txt(d.get("ticker")).upper() for d, v in trocas})
 
 
+_T212_EUR = {"id": None, "l": {}}
+
+
 def _t212_ticker(d, insts, por_curto):
+    """O ticker da Trading 212 de um título do painel (_t212_ticker_base). V488: se não for em euros e a Trading 212 tiver o mesmo título
+    (o mesmo ISIN) numa bolsa europeia em euros, fica esse: sem taxa de câmbio e com o horário europeu."""
+    t = _t212_ticker_base(d, insts, por_curto)
+    if not t:
+        return t
+    if _T212_EUR["id"] is not insts:
+        por_t, por_i = {}, {}
+        for c in insts:
+            por_t[c.get("ticker")] = c
+            if txt(c.get("currencyCode")).upper() == "EUR" and txt(c.get("isin")):
+                por_i.setdefault(txt(c.get("isin")).upper(), []).append(c)
+        _T212_EUR.update(id=insts, t=por_t, i=por_i)
+    c = _T212_EUR["t"].get(t) or {}
+    if txt(c.get("currencyCode")).upper() == "EUR":
+        return t
+    eu = [x for x in _T212_EUR["i"].get(txt(c.get("isin")).upper(), []) if txt(x.get("type")) == txt(c.get("type"))]
+    ordem = {k_: i_ for i_, k_ in enumerate(("d", "a", "p", "m", "e", "_BE", "_PT", "_AT", "l"))}
+    return min(eu, key=lambda x: ordem.get(_t212_letra(txt(x.get("ticker"))), 9))["ticker"] if eu else t
+
+
+_BOLSA_US = {56: "NYSE", 57: "NYSE", 108: "NYSE Arca", 71: "Nasdaq", 109: "Nasdaq", 110: "Nasdaq", 107: "NYSE American", 85: "OTC (EUA)"}
+_BOLSA_LETRA = {"d": "Xetra", "l": "Londres", "p": "Euronext Paris", "a": "Euronext Amesterdão", "m": "Borsa Italiana", "e": "Bolsa de Madrid",
+                "s": "SIX Zurique", "_AT": "Viena", "_BE": "Euronext Bruxelas", "_BB": "Euronext Bruxelas", "_PT": "Euronext Lisboa",
+                "_FR": "Euronext Paris", "_CA": "Toronto", "_DE": "Xetra"}
+_BOLSA_SEM_LETRA = {54: "Xetra", 166: "Xetra", 172: "Xetra", 125: "Xetra", 55: "Londres", 70: "Londres", 101: "Londres", 95: "Londres",
+                    100: "Londres", 151: "Londres", 153: "Londres", 154: "Londres", 57: "Euronext Amesterdão", 164: "Euronext Amesterdão",
+                    74: "Bolsa de Madrid", 75: "Borsa Italiana", 84: "SIX Zurique", 158: "SIX Zurique", 56: "NYSE", 71: "Nasdaq",
+                    108: "NYSE Arca", 109: "Nasdaq"}
+_BOLSA_SUF = {**SUF_EUR, ".L": "Londres", ".IL": "Londres (internacional)", ".SW": "SIX Zurique", ".TO": "Toronto", ".ST": "Estocolmo",
+              ".OL": "Oslo", ".CO": "Copenhaga"}
+
+
+FICH_BOL = os.path.join(PASTA_AUX, BASE + "_t212_bolsas.json")
+_BOL = {"g": None}
+_BOLSA_NOMES = (("gettex", "gettex (Munique)"), ("xetra", "Xetra"), ("nyse arca", "NYSE Arca"), ("nyse american", "NYSE American"), ("new york", "NYSE"),
+                ("nyse", "NYSE"), ("nasdaq", "Nasdaq"), ("otc", "OTC (EUA)"), ("london", "Londres"), ("amsterdam", "Euronext Amesterdão"),
+                ("brussels", "Euronext Bruxelas"), ("lisbon", "Euronext Lisboa"), ("paris", "Euronext Paris"), ("madrid", "Bolsa de Madrid"),
+                ("ital", "Borsa Italiana"), ("milan", "Borsa Italiana"), ("swiss", "SIX Zurique"), ("vienna", "Viena"), ("wiener", "Viena"),
+                ("toronto", "Toronto"))
+
+
+def _bolsas_t212():
+    """V488: {nº do horário: nome da bolsa} da lista oficial da Trading 212 (guardada 7 dias); {} se não responder (usa-se o ticker)."""
+    if _BOL["g"] is None:
+        g = _ler_json(FICH_BOL, {}) or {}
+        if time.time() - (g.get("q") or 0) > 7 * 86400 and _t212_tem_chave():
+            try:
+                m = {}
+                for b in _t212("GET", "/equity/metadata/exchanges") or []:
+                    nm = txt(b.get("name"))
+                    nome = next((p_ for k_, p_ in _BOLSA_NOMES if k_ in nm.lower()), nm)
+                    for h in b.get("workingSchedules") or []:
+                        if h.get("id") is not None and nome:
+                            m[str(h["id"])] = nome
+                if m:
+                    g = {"q": time.time(), "m": m}
+                    _gravar_json(FICH_BOL, g)
+                    registo("bolsas da Trading 212: " + ", ".join(f"{k_}={v_}" for k_, v_ in sorted(m.items())))
+            except BaseException as e_:
+                if isinstance(e_, KeyboardInterrupt):
+                    raise
+                registo(f"bolsas da Trading 212: {e_}")
+        _BOL["g"] = g.get("m") or {}
+    return _BOL["g"]
+
+
+def _bolsa_t212(c):
+    """V488: a bolsa onde a Trading 212 negoceia o instrumento c (pelo ticker dela e, nos EUA, pelo horário); "" se não se souber."""
+    if not c:
+        return ""
+    le, h = _t212_letra(txt(c.get("ticker"))), c.get("workingScheduleId")
+    oficial = _bolsas_t212().get(str(h))
+    if oficial:
+        return oficial
+    if le == "_US" or txt(c.get("ticker")).endswith("_US"):
+        return _BOLSA_US.get(h, "EUA")
+    return _BOLSA_LETRA.get(le) or (_BOLSA_SEM_LETRA.get(h, "") if le is None else "")
+
+
+def bolsas_certas(linhas, etf):
+    """V488: coluna Bolsa = a bolsa onde a Trading 212 compra mesmo o título; se o preço do painel vier de outra (prioridade às cotações
+    europeias em euros), diz qual: «NYSE · preço: Estugarda (EUR)». O fim («· principal: ... XXX») fica como estava: é usado nas contas.
+    Os títulos com a Bolsa começada por «.» não se tocam. Não muda preços, tickers nem ordens."""
+    insts = _t212_instrumentos() or []
+    pc, pt = {}, {}
+    for x in insts:
+        pc.setdefault(txt(x.get("shortName")).upper(), []).append(x)
+        pt[txt(x.get("ticker"))] = x
+    n = 0
+    for d in linhas:
+        velha, tk = txt(d.get("bolsa")), txt(d.get("ticker")).upper()
+        if not tk or velha.startswith(".") or tk.startswith("."):
+            continue
+        m = re.search(r"principal: .*$", velha)
+        cauda = " · " + m.group(0) if m else ""
+        suf = "." + tk.split(".")[-1] if "." in tk else ""
+        cabeca = velha.split(" · principal:")[0].split("preço: ")[-1]
+        c = pt.get((_t212_ticker({**d, "tipo": "ETF" if etf else "Ação"}, insts, pc) if insts else None) or "")
+        x = _bolsa_t212(c)
+        if suf:
+            y = _BOLSA_SUF.get(suf) or re.sub(r" \([A-Za-z]{3}\)$", "", cabeca) or suf
+        elif "OTC" in cabeca:
+            y = "OTC (EUA)"                                # a cotação do painel é a do mercado de balcão
+        elif x and _t212_letra(txt(c.get("ticker"))) == "_US":
+            y = x                                          # cotação americana e compra-se nos EUA: a mesma
+        else:
+            y = re.sub(r" \([A-Za-z]{3}\)$", "", cabeca) or "EUA"
+        moe = txt(d.get("moeda")) or "?"
+        nova = (f"{x} · preço: {y} ({moe})" if x and x != y and not (x == "Londres" and y.startswith("Londres"))
+                else f"{y} ({moe})" if cauda else y) + cauda
+        if nova != velha:
+            d["bolsa"], n = nova, n + 1
+    return n
+
+
+def _t212_ticker_base(d, insts, por_curto):
     """Ticker da Trading 212 de um título do painel: pelo ticker Yahoo sem a bolsa (V360; era o código) + moeda; senão
     por esse ticker (se for único); senão pelo nome."""
     tk = txt(d.get("ticker")).upper()
@@ -8847,7 +8977,7 @@ def _ligadas_seguras(ex, idx, linhas):
     return _acoes_ligadas_etfs(linhas, linhas_por_cabecalho(r2, 2))
 
 
-def _marcar_por(idx, escolher, o_que):
+def _marcar_por(idx, escolher, o_que, tambem_novos=False):
     """V457: x na coluna A dos títulos de escolher(linhas) -> conjunto de tickers. Não apaga nada. Nunca marca as ações
     dos ETFs (e tira-lhes um x antigo), os que tens, os «.» nem os que não têm valorização a 5 anos."""
     ex = Excel(FICHEIRO)
@@ -8868,7 +8998,7 @@ def _marcar_por(idx, escolher, o_que):
         elif d is not None and tk in alvo:
             if e_detido(d.get("det")) or e_ponto(d):
                 n_tem += 1
-            elif _num_ou(d.get("val5")) is None:
+            elif _num_ou(d.get("val5")) is None and not tambem_novos:
                 n_nov += 1
             else:
                 a0, n = "x", n + 1
@@ -9074,6 +9204,124 @@ def marcar_etfs_repetidos():
             + " | ".join(x.strip(" ·") for x in linhas_txt))
     if alvo:
         print("Revê os x e carrega em ✖ APAGAR MARCADOS.")
+
+
+# ---------------------------------------------------------------- V488: nem ações nem ETFs
+_NAO_MARCA = re.compile(r"\b(leverage ?shares|granite ?shares|income ?shares|21 ?shares|coreshares|etf securities|boost|valour|bitwise|"
+                        r"hashdex|virtune|sg issuer|nxtassets|etc group)\b", re.I)
+_NAO_TIPO = re.compile(r"\b(etc|etp|etn|etcs|etps|warrants?|certificates?|certificados?|turbo|cfd|rights|physical (gold|silver|platinum|palladium|"
+                       r"copper|bitcoin|ethereum|swiss gold|metals?|uranium)|xetra[- ]?gold|euwax gold|(gold|silver|bitcoin|ether(eum)?) trust)\b", re.I)
+_NAO_CRIPTO = re.compile(r"\b(bitcoin|ethereum|ether|tron|solana|polkadot|avalanche|polygon|cardano|ripple|xrp|litecoin|chainlink|algorand|"
+                         r"stellar|uniswap|near protocol|toncoin|dogecoin|sui|hyperliquid|aave|binance|crypto)\b", re.I)
+_SIM_FUNDO = re.compile(r"\bucits\b|miners?|mining|producers", re.I)
+
+
+_IND_TIPOS = (("alavancado ou inverso", re.compile(r"(?<![\w.])[-+]?\d(\.\d)?\s?x(?![\w])|\bx[2-9]\b|leveraged?\b|levdax|shortdax|\binverse\b|\bultrapro\b|"
+                                                  r"\bbull\b|\bbear\b|\bshort daily\b|super short", re.I)),
+              ("com opções", re.compile(r"covered call|buy-?write|put-?write|\boptions?\b|\bbuffer(ed)?\b|premium income|autocall|yieldmax|0dte|"
+                                        r"defined outcome|equity income & growth|target income|income advantage|tail hedge|\bcollar\b", re.I)),
+              ("com futuros ou matérias-primas", re.compile(r"\bvix\b|managed futures|long/short|market neutral|\bcommodit(y|ies)\b|\bfutures\b|"
+                                                            r"enhanced roll|absolute return", re.I)))
+_IND_NAO = re.compile(r"commodit(y|ies) (producers|equit)|producers|miners?\b|mining|leveraged loans?", re.I)
+
+
+def nao_acao_nem_etf(nome, etf, isin="", tipo_t212=""):
+    """V488: porque é que um título não é nem ação nem ETF direto (None = é). Um ETF é um fundo (ISIN da Irlanda, Luxemburgo...); os
+    produtos alavancados, de matérias-primas, moedas e cripto (Leverage Shares, WisdomTree 3x, ouro físico, 21Shares...) são títulos
+    de dívida, quase sempre com ISIN XS, JE, GB ou CH. Os ETFs que não investem diretamente (alavancados, inversos, com opções ou com
+    futuros) também não servem (pedido do Miguel); os que seguem o índice por swap, 1 para 1, contam como ETFs."""
+    isin, nome = (isin or "").upper(), nome or ""
+    if tipo_t212 and tipo_t212 not in ("STOCK", "ETF"):
+        return "warrant" if tipo_t212 == "WARRANT" else tipo_t212.lower()
+    if not etf:
+        m = re.search(r"\b(warrants?|etc|etp|etn|certificates?)\b|\bfuture\b.*\d", nome, re.I)
+        return m.group(0).lower() if m else None
+    if isin[:2] in ("XS", "JE", "GB", "SE", "GG") or isin[:2] == "CH" and (
+            _NAO_MARCA.search(nome) or re.search(r"\b(cmci|spgsci|bcom)\b", nome, re.I)):   # na Suíça também há ETFs verdadeiros
+        return "ETP / ETC (título de dívida)"
+    if not _SIM_FUNDO.search(nome) and (
+            _NAO_MARCA.search(nome) or _NAO_TIPO.search(nome) or isin[:2] == "DE" and _NAO_CRIPTO.search(nome)
+            or "wisdomtree" in nome.lower() and re.search(r"\b-?\d(\.\d)?x\b|\b(crude oil|natural gas|gasoline|heating oil|petroleum)\b", nome, re.I)):
+        return "ETP / ETC"
+    return None if _IND_NAO.search(nome) else next((k_ for k_, r_ in _IND_TIPOS if r_.search(nome)), None)
+
+
+def _nem_acoes_nem_etfs(lst):
+    """V488: [dados do título (ticker, codigo, moeda, nome, tipo)] -> tickers dos que não são nem ações nem ETFs. O ISIN e o tipo vêm da
+    lista da Trading 212; sem ela (ou se o título lá não está), da confirmação guardada ou só do nome."""
+    insts = []
+    try:
+        insts = _t212_instrumentos() or []
+    except BaseException as e_:
+        if isinstance(e_, KeyboardInterrupt):
+            raise
+        print("   aviso: sem a lista da Trading 212; vejo só pelo nome:", e_)
+    _DIR["sem"] = not insts
+    pc, pt = {}, {}
+    for x in insts:
+        pc.setdefault(txt(x.get("shortName")).upper(), []).append(x)
+        pt[txt(x.get("ticker"))] = x
+    conf, fora = _ler_json(FICH_ID, {}) or {}, {}
+    for d in lst:
+        tk = txt(d.get("ticker")).upper()
+        x = pt.get((_t212_ticker(d, insts, pc) if insts else None) or "") or {}
+        isin = txt(x.get("isin")) or txt((conf.get(tk) or {}).get("isin"))
+        mot = nao_acao_nem_etf(txt(_nome_de(d.get("nome"))) + " | " + txt(x.get("name")), txt(d.get("tipo")) == "ETF", isin, txt(x.get("type")))
+        if tk and mot:
+            fora[tk] = mot
+    return fora
+
+
+FICH_DIR = os.path.join(PASTA_AUX, BASE + "_nao_diretos.json")     # V488: {"t": {TICKER: [nome, motivo ou ""]}, "dia"}
+_DIR = {"g": None, "c": {}}
+
+
+def motivo_indireto(d):
+    """V488: porque é que o título não é uma ação nem um ETF direto (None = é): o que ficou guardado na última verificação; um título
+    novo, só pelo nome (e pelo ISIN, se já se souber)."""
+    tk, nome = txt(d.get("ticker")).upper(), txt(_nome_de(d.get("nome")))
+    if not tk:
+        return None
+    if _DIR["g"] is None:
+        _DIR["g"] = (_ler_json(FICH_DIR, {}) or {}).get("t") or {}
+    v = _DIR["g"].get(tk)
+    if v and v[0] == nome:
+        return v[1] or None
+    ch = (tk, nome, txt(d.get("tipo")) == "ETF")
+    if ch not in _DIR["c"]:
+        _DIR["c"][ch] = nao_acao_nem_etf(nome, ch[2], txt((_id_guardados().get(tk) or {}).get("isin")))
+    return _DIR["c"][ch]
+
+
+def verificar_diretos(linhas, etfs):
+    """V488: em cada ▶ ATUALIZAR e em cada ▶ CALCULAR COMPRA: que títulos não são ações nem ETFs diretos. Esses deixam de cumprir os
+    critérios (✘ «Não é direto») e por isso nunca se compram. Não põe x nem apaga nada."""
+    try:
+        lst = [{**d, "tipo": "ETF" if e else "Ação"} for e, ls in ((0, linhas), (1, etfs or [])) for d in ls if txt(d.get("ticker"))]
+        mot = _nem_acoes_nem_etfs(lst)
+        if _DIR.get("sem"):                             # sem a lista da Trading 212: não se esquece o que já se sabia
+            ant = (_ler_json(FICH_DIR, {}) or {}).get("t") or {}
+            for d in lst:
+                v = ant.get(txt(d["ticker"]).upper())
+                if v and v[1] and v[0] == txt(_nome_de(d.get("nome"))):
+                    mot.setdefault(txt(d["ticker"]).upper(), v[1])
+        g = {txt(d["ticker"]).upper(): [txt(_nome_de(d.get("nome"))), mot.get(txt(d["ticker"]).upper(), "")] for d in lst}
+        _DIR.update(g=g, c={})
+        _gravar_json(FICH_DIR, {"t": g, "dia": f"{datetime.now():%d/%m/%Y %H:%M}"})
+        tenho = [txt(_nome_de(d.get("nome"))) for d in lst if e_detido(d.get("det")) and mot.get(txt(d["ticker"]).upper())]
+        m_ = f"verificação: {len(mot)} título(s) não são ações nem ETFs diretos (não se compram)" + (
+            "; tens: " + ", ".join(tenho[:6]) if tenho else "")
+        print("   " + m_ + ".")
+        registo(m_)
+    except Exception as e:
+        print("   aviso: verificação dos títulos diretos:", e)
+        registo(f"verificação dos diretos: {type(e).__name__}: {e}")
+
+
+def marcar_nem_acoes_nem_etfs(idx):
+    """V488: ☑ MARCAR (x) O QUE NÃO É AÇÃO NEM ETF (folhas Ações / ETFs): também os que têm menos de 5 anos."""
+    _marcar_por(idx, lambda ls: _nem_acoes_nem_etfs([{**d, "tipo": "ETF" if idx == 2 else "Ação"} for d in ls]),
+                "que não são ações nem ETFs diretos", tambem_novos=True)
 
 
 def marcar_outras_moedas(idx):
@@ -9867,7 +10115,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -11176,6 +11424,7 @@ def _plataforma(linhas, idx):
 
 
 TXT_OUTRAS_MOEDAS = "☑ MARCAR (x) OUTRAS MOEDAS (não € nem $)"
+TXT_NEM = "☑ MARCAR (x) O QUE NÃO É AÇÃO NEM ETF DIRETO"     # V488
 TXT_FORA_T212 = "☑ MARCAR (x) NÃO ESTÃO NA TRADING 212"
 BOT_T212 = {3: "⬇ LISTA DA TRADING 212 (todas as ações em € e $ que não tens)",
             4: "⬇ LISTA DA TRADING 212 (todos os ETFs em € e $ que não tens)"}
@@ -11184,7 +11433,7 @@ BOT_T212 = {3: "⬇ LISTA DA TRADING 212 (todas as ações em € e $ que não t
 def _botoes_novos(ex):
     """V455: põe no livro aberto os botões desta versão, sem ser preciso um ▶ ATUALIZAR."""
     try:
-        cs = ((1, "R3"), (2, "R3"), (1, "W3"), (2, "W3"), (2, "AA2"), (FOLHA_PROC, "D7"), (FOLHA_PROC_ETF, "D7"))
+        cs = ((1, "R3"), (2, "R3"), (1, "W3"), (2, "W3"), (2, "AA2"), (1, "AA3"), (2, "AA3"), (FOLHA_PROC, "J7"), (FOLHA_PROC_ETF, "J7"), (FOLHA_PROC, "D7"), (FOLHA_PROC_ETF, "D7"))
         r = ex.ops([{"op": "ler", "folha": f_, "rng": c_} for f_, c_ in cs])
         if ex.modo != "pywin32":
             return
@@ -11197,6 +11446,12 @@ def _botoes_novos(ex):
             elif c_ == "W3" and not t_:
                 ops.append({"op": "botao", "folha": f_, "rng": "W3:Y3", "texto": TXT_FORA_T212, "cor": "7F7F7F",
                             "tam": 9, "url": f"{PROTOCOLO}://foratrading/{f_}"})
+            elif c_ == "AA3" and not t_:               # V488
+                ops.append({"op": "botao", "folha": f_, "rng": "AA3:AD3", "texto": TXT_NEM, "cor": "7F7F7F",
+                            "tam": 9, "url": f"{PROTOCOLO}://nemetf/{f_}"})
+            elif c_ == "J7" and not t_:
+                ops.append({"op": "botao", "folha": f_, "rng": "J7", "texto": TXT_TIRAR["nem"], "cor": "7F7F7F", "tam": 8,
+                            "url": f"{PROTOCOLO}://proctirar/nem/{'etfs' if f_ == FOLHA_PROC_ETF else 'acoes'}"})
             elif c_ == "AA2" and not t_:               # V486
                 ops.append({"op": "botao", "folha": f_, "rng": "AA2:AD2", "texto": TXT_REPETIDOS, "cor": "BF8F00",
                             "tam": 9, "url": f"{PROTOCOLO}://repetidos"})
@@ -13586,6 +13841,7 @@ def folha_procurar(wb, pf):
     ws.merge_cells("K3:Q3")
     botao_junto(ws, "K4:Q4", TXT_TIRAR["semint"], f"{PROTOCOLO}://proctirar/semint/{qual}", "BF8F00", "7F6000", 9)
     botao_junto(ws, "K6:Q6", TXT_TIRAR["moedas"], f"{PROTOCOLO}://proctirar/moedas/{qual}", "7F7F7F", "404040", 9)
+    botao(ws, "J7", TXT_TIRAR["nem"], f"{PROTOCOLO}://proctirar/nem/{qual}", "7F7F7F", "404040", 8)            # V488
     botao_junto(ws, "K7:Q7", TXT_TIRAR["fora"], f"{PROTOCOLO}://proctirar/fora/{qual}", "7F7F7F", "404040", 9)
     botao_junto(ws, "K8:Q8", "↻ CALCULAR VALORIZAÇÕES DESTA LISTA", f"{PROTOCOLO}://procvalores/{qual}", "2E75B6", "1F4E79", 9)
     botao_junto(ws, "K9:Q9", "✖ MOVER A LISTA PARA APAGADOS (exceto os que já estão no painel) E LIMPAR", f"{PROTOCOLO}://procapagar/{qual}",
@@ -13709,7 +13965,8 @@ def _agrupar(yf, quotes, ja, nomes):
     return out
 
 
-TXT_TIRAR = {"semint": "☐ TIRAR x: SEM INTERESSE (abaixo dos valores aqui por baixo)", "moedas": "☐ TIRAR x: OUTRAS MOEDAS (nem € nem $)",
+TXT_TIRAR = {"nem": "☐ TIRAR x: NEM AÇÕES NEM ETFs DIRETOS",  # V488
+             "semint": "☐ TIRAR x: SEM INTERESSE (abaixo dos valores aqui por baixo)", "moedas": "☐ TIRAR x: OUTRAS MOEDAS (nem € nem $)",
              "fora": "☐ TIRAR x: NÃO ESTÃO NA TRADING 212"}
 
 
@@ -13873,7 +14130,7 @@ def proc_tirar(pf, que):
     com_x = [l for l in linhas if txt(l[0]).lower() == "x" and txt(l[4])]
     if not com_x:
         raise SystemExit(f"Nenhum título com x na folha {NOME_PROC[pf]}.")
-    if not any(_num_ou(l[NC_P0 + 1]) is not None for l in linhas):
+    if que != "nem" and not any(_num_ou(l[NC_P0 + 1]) is not None for l in linhas):
         raise SystemExit("Esta lista ainda não tem as valorizações: carrega primeiro em ↻ CALCULAR VALORIZAÇÕES DESTA LISTA.")
     if que == "semint":
         lim, limp = _limite_pct(r[1][0][0]), _limite_pct(r[2][0][0])
@@ -13887,6 +14144,10 @@ def proc_tirar(pf, que):
         alvo = {txt(l[4]).upper() for l in com_x
                 if (txt(l[7]) or txt(moeda_prevista(txt(l[4])))).upper() not in ("", "EUR", "USD")}
         o_que = "em moedas que não são euros nem dólares"
+    elif que == "nem":                                    # V488
+        alvo = _nem_acoes_nem_etfs([{"ticker": txt(l[4]), "nome": txt(l[1]), "codigo": txt(l[3]), "tipo": txt(l[2]) or "Ação",
+                                     "moeda": txt(l[7]) or txt(moeda_prevista(txt(l[4])))} for l in com_x])
+        o_que = "que não são ações nem ETFs diretos"
     else:
         alvo = _t212_nao_disp([{"ticker": txt(l[4]), "nome": txt(l[1]), "codigo": txt(l[3]), "tipo": txt(l[2]) or "Ação",
                                 "moeda": txt(l[7]) or txt(moeda_prevista(txt(l[4])))} for l in com_x])
@@ -13896,7 +14157,7 @@ def proc_tirar(pf, que):
     n = novos = 0
     for l in com_x:
         if txt(l[4]).upper() in alvo:
-            if _num_ou(l[NC_P0 + 4]) is None and not (que == "semint" and (txt(l[4]).upper() in novas1 or _nova_negativa(_num_ou(l[NC_P0]), limp))):
+            if que != "nem" and _num_ou(l[NC_P0 + 4]) is None and not (que == "semint" and (txt(l[4]).upper() in novas1 or _nova_negativa(_num_ou(l[NC_P0]), limp))):
                 novos += 1
             else:
                 l[0], n = None, n + 1
@@ -14722,6 +14983,7 @@ def atualizar_servidor(tipo):
     guardar_modo(cfg.get("modo", "eur"))
     _HIST_PRINC["d"] = dict(cfg.get("hist_longa") or {})   # V469
     _ID["g"] = dict(cfg.get("id_maus") or {})              # V478
+    _DIR.update(g=dict(cfg.get("nao_dir") or {}), c={})    # V488
     if cfg.get("pos") and cfg["pos"].get("serie"):   # V243: evolução da posição (gráfico da app)
         gravar_posicao(cfg["pos"])
     if cfg.get("compra"):                          # escolhas da folha Compra do PC (separador Compra da app)
@@ -15016,6 +15278,8 @@ def main():
         recuperar_apagados("e" if arg.rstrip("/").endswith("e") else "a")
     elif "://outrasmoedas" in arg:           # V450: ✖ APAGAR OUTRAS MOEDAS (folhas Ações / ETFs)
         marcar_outras_moedas(2 if arg.rstrip("/").endswith("2") else 1)
+    elif "://nemetf" in arg:                 # V488: ☑ MARCAR (x) O QUE NÃO É AÇÃO NEM ETF (folhas Ações / ETFs)
+        marcar_nem_acoes_nem_etfs(2 if arg.rstrip("/").endswith("2") else 1)
     elif "://foratrading" in arg:            # V457: ☑ MARCAR (x) NÃO ESTÃO NA TRADING 212 (folhas Ações / ETFs)
         marcar_fora_t212(2 if arg.rstrip("/").endswith("2") else 1)
     elif "://apagar" in arg:                 # V302: ✖ APAGAR MARCADOS (folhas Ações / ETFs)
@@ -15409,6 +15673,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                 REF = g_ref
         _crono("valorizações")
         if servidor is None and REF_A is None and REF_E is None:
+            verificar_diretos(linhas, etfs)            # V488
             confirmar_titulos(linhas, etfs)            # V478
             _crono("confirmação dos títulos")
             try:                                       # V481/V482: só os que nunca se calcularam (os outros: no ☑ MARCAR e no ↻)
@@ -15471,7 +15736,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         SYNC.update(universo=sorted(estado.get("universo") or []), assinalados=sorted(assin))
         SYNC.update(acrescentados=[list(a) for a in acrescentados], det=sorted(x for x in (estado.get("det") or set()) if x),
                     qtd=estado.get("qtd", {}), pcompra=estado.get("pcompra", {}), corr=estado.get("corr", {}),
-                    modo=modo_atual(), hist_longa=dict(_hist_princ()), id_maus={k: v for k, v in _id_guardados().items() if v.get("ok") is False}, lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []),
+                    modo=modo_atual(), hist_longa=dict(_hist_princ()), nao_dir={k: v for k, v in (_DIR["g"] or {}).items() if v[1]}, id_maus={k: v for k, v in _id_guardados().items() if v.get("ok") is False}, lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []),
                     par=json.loads(json.dumps(PAR)), apag_mao=dict(apag_mao()),       # V302: critérios e apagados
                     t212=_ler_json(FICH_T212, {}) if e_dono() else {},                 # V308: para a app (cifrada)
                     ncomp=sorted({txt(d.get("ticker")).upper() for ls in estado.get("linhas_ant", {}).values()
@@ -16957,6 +17222,8 @@ def calcular_compra():
     for d in acoes:
         if not txt(d.get("tipo")):
             d["tipo"] = "Ação"
+    verificar_diretos(acoes, etfs)                # V488: só ações e ETFs diretos; e a empresa e o preço dos que se podem comprar
+    confirmar_titulos(acoes, etfs, so={txt(d.get("ticker")).upper() for d in acoes + etfs if d["_entra_f"].startswith("✔")})
     ok_par = [f"{nm_}: " + ", ".join(f"{rot.split(':')[0]} {'≤' if k in PAR_MAX else '≥'} "
                                      f"{(f'{v:.0%}' if pct else f'{v:g}')}"
                                      for k, _, rot, pct in PAR_LINHAS
@@ -17039,6 +17306,9 @@ def calcular_compra():
                 continue
             if txt(d_.get("ncomp")):                    # V302: x em «Não comprar / Repetido»: nunca
                 avisos.append(f"{nome_g}: o fixo {tk_} tem x em «Não comprar / Repetido»; fica de fora.")
+                continue
+            if motivo_indireto(d_):                     # V488
+                avisos.append(f"{nome_g}: o fixo {tk_} não é ação nem ETF direto ({motivo_indireto(d_)}); fica de fora.")
                 continue
             if not _cumpre_c(d_):                       # V292: os fixos compram-se sempre (só um aviso)
                 avisos.append(f"{nome_g}: o fixo {tk_} não cumpre os critérios (folha Critérios), mas é fixo: compra-se.")
@@ -20306,6 +20576,10 @@ def rentab_calc(d):
     elif num("val5") is None:                    # V457 (V458: também ETFs): sem valorização a 5 anos: reprovadas (não se compram)
         ok = False
         falhas.append("Sem valorização a 5 anos")
+    mi_ = motivo_indireto(d)                     # V488: só ações e ETFs diretos
+    if mi_:
+        ok = False
+        falhas.append("Não é direto: " + mi_)
     if REF is None and _id_motivo(d.get("ticker")):      # V478: mais de 10% de diferença para a bolsa principal, ou outra empresa
         ok = False
         falhas.append("Por confirmar: " + _id_motivo(d.get("ticker")))
@@ -24043,8 +24317,11 @@ def simular():
     n0_ = len(acoes) + len(etfs)
     ocu_ |= {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ncomp")).lower() == "x"}   # V262
     nc_sim = {txt(d.get("ticker")).upper() for d in acoes + etfs if txt(d.get("ncomp"))}   # V302: x na coluna B: nunca
+    nd_sim = {txt(d.get("ticker")).upper() for d in acoes + etfs if motivo_indireto(d)}    # V488: nem ações nem ETFs diretos
+    ocu_ |= nd_sim
+    nc_sim |= nd_sim
     for t_ in nc_sim & set(forc_sim):
-        print(f"   a forçada {t_} tem x em «Não comprar / Repetido»: fica de fora")
+        print(f"   a forçada {t_} tem x em «Não comprar / Repetido» ou não é ação nem ETF direto: fica de fora")
         forc_sim.pop(t_, None)
     ocu_ -= set(forc_sim)                                # V294: as forçadas nunca ficam de fora
     acoes = [d for d in acoes if txt(d.get("ticker")).upper() in forc_sim or
@@ -24984,7 +25261,7 @@ def acao_do_botao(arg):
     for chave, padrao, txt_ in (
             ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("ganhos", "://ganhos", "Recalcular notas dos ganhos"), ("moedas", "://moedas", "Moedas"), 
             ("ordenar", "ordenar", "Ordenar"),
-            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("trocarcot", "://trocarcot", "Trocar cotações paradas"), ("repetidos", "://repetidos", "Marcar ETFs repetidos"), ("apagmarcar", "://apagmarcar", "Marcar apagados"), ("apagrest", "://apagrest", "Restaurar apagados"), ("apagval", "://apagval", "Valorizações dos apagados"), ("procapagar", "://procapagar", "Mover para Apagados"), ("valores", "://valores", "Calcular valorizações"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
+            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("trocarcot", "://trocarcot", "Trocar cotações paradas"), ("nemetf", "://nemetf", "Marcar o que não é ação nem ETF"), ("repetidos", "://repetidos", "Marcar ETFs repetidos"), ("apagmarcar", "://apagmarcar", "Marcar apagados"), ("apagrest", "://apagrest", "Restaurar apagados"), ("apagval", "://apagval", "Valorizações dos apagados"), ("procapagar", "://procapagar", "Mover para Apagados"), ("valores", "://valores", "Calcular valorizações"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
             ("procurar", "procurar", "Procurar"), ("top", "://listat212", "Lista da Trading 212"), ("top", "://top", "Mais significativas"),
             ("base", "://base", "Lista base"), ("acrescentar", "acrescentar", "Acrescentar marcados"),
             ("precos", "precos", "Atualizar preços"), ("modo", "://modo", "Mudar de bolsa e atualizar tudo"),
