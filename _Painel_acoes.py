@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V481", "28/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V482", "28/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -8236,20 +8236,21 @@ def _apag_valores():
     return _ler_json(FICH_APAG_V, {}) or {}
 
 
-def apag_calcular(forcar=False):
+def apag_calcular(forcar=False, so_novos=False):
     """V481: as valorizações dos apagados (as 7 colunas das folhas Proc), com a história mensal pedida em conjunto. Só os que
-    faltam ou têm mais de 7 dias (forcar: todos). -> {TICKER: {"v", "dia"}}"""
+    faltam ou têm mais de 7 dias (forcar: todos; so_novos, no ▶ ATUALIZAR: só os que nunca se calcularam). -> {TICKER: {"v", "dia"}}"""
     g, hoje = _apag_valores(), datetime.now()
     lim = (hoje - timedelta(days=APAG_DIAS)).strftime("%Y-%m-%d")
     ap = apag_mao()
     falta = [(t, txt((v or [None])[0]), txt((list(v or []) + [None] * 2)[1]) or "Ação", "") for t, v in ap.items()
-             if forcar or txt((g.get(t.upper()) or {}).get("dia")) < lim]
+             if forcar or (txt((g.get(t.upper()) or {}).get("dia")) < lim and not (
+                 so_novos and ((g.get(t.upper()) or {}).get("v") or txt((g.get(t.upper()) or {}).get("tent")) >= lim)))]
     if falta:
         r = _valores_proc(falta, False)
         for t, *_ in falta:
             v = r.get(t.upper())
             if v or t.upper() not in g:                # sem resposta: fica o que havia e tenta-se outra vez da próxima
-                g[t.upper()] = {"v": v or [], "dia": hoje.strftime("%Y-%m-%d") if v else ""}
+                g[t.upper()] = {"v": v or [], "dia": hoje.strftime("%Y-%m-%d") if v else "", "tent": hoje.strftime("%Y-%m-%d")}
         for t in [t for t in g if t not in {x.upper() for x in ap}]:
             del g[t]
         _gravar_json(FICH_APAG_V, g)
@@ -9486,7 +9487,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -13200,6 +13201,9 @@ def folha_procurar(wb, pf):
     botao_junto(ws, "K6:Q6", TXT_TIRAR["moedas"], f"{PROTOCOLO}://proctirar/moedas/{qual}", "7F7F7F", "404040", 9)
     botao_junto(ws, "K7:Q7", TXT_TIRAR["fora"], f"{PROTOCOLO}://proctirar/fora/{qual}", "7F7F7F", "404040", 9)
     botao_junto(ws, "K8:Q8", "↻ CALCULAR VALORIZAÇÕES DESTA LISTA", f"{PROTOCOLO}://procvalores/{qual}", "2E75B6", "1F4E79", 9)
+    botao_junto(ws, "K9:Q9", "✖ MOVER A LISTA PARA APAGADOS (exceto os que já estão no painel) E LIMPAR", f"{PROTOCOLO}://procapagar/{qual}",
+                "C00000", "800000", 9)            # V482
+    ws.row_dimensions[9].height = 24
     campo_minimo(ws, "K5:L5", "Média rentabilidades (col. M a P) <", P_MINM, 0.05)
     campo_minimo(ws, "N5:P5", f"{TXT_MINP} (col. K) <", P_MINP, None)
     for l_, h_ in ((4, 20), (5, 30), (6, 24)):
@@ -13398,6 +13402,72 @@ def proc_valores(pf):
     if not linhas:
         raise SystemExit(f"A folha {NOME_PROC[pf]} não tem resultados: procura primeiro.")
     _proc_por_valores(ex, pf, linhas, txt(r[1][0][0]))
+    time.sleep(2)
+
+
+def proc_mover_apagados(pf):
+    """V482: ✖ MOVER A LISTA PARA APAGADOS E LIMPAR (folhas Proc): todos os títulos da lista (com ou sem x) passam para a folha
+    Apagados, exceto os que já estão nas folhas Ações / ETFs ou Acrescentados (o ticker ou a mesma empresa noutra bolsa); depois a
+    lista fica vazia. As valorizações já calculadas vão com eles. Pede confirmação."""
+    ex = Excel(FICHEIRO)
+    _procurar_formato_ok(ex, pf)
+    linhas = [(list(l) + [None] * NC_P)[:NC_P] for l in ex.ops([{"op": "ler", "folha": pf, "rng": P_TAB}])[0] if l and txt(list(l)[4])]
+    if not linhas:
+        raise SystemExit(f"A folha {NOME_PROC[pf]} já está vazia.")
+    lin = _apag_ler(ex)
+    if lin is None:
+        raise SystemExit("A folha Apagados é de outra versão: carrega primeiro em ▶ ATUALIZAR.")
+    if _nas_folhas(ex) is None:                    # sem saber o que está no painel não se apaga nada
+        raise SystemExit("Não consegui ler as folhas Ações / ETFs: não movi nada.")
+    ja, nomes = _ja_no_painel(ex)
+    ap = {t for _, t, *_ in lin}
+    fica, mover = [], {}
+    for l in linhas:
+        t = txt(l[4]).upper()
+        outras = [o.strip().upper() for o in txt(l[9]).split(",") if o.strip()]
+        if t in ja or any(o in ja for o in outras) or nome_norm(txt(l[1])) in nomes:
+            fica.append(l)
+        elif t not in ap:
+            mover.setdefault(t, l)
+    if len(lin) + len(mover) > APAG_MAX:
+        raise SystemExit(f"Não cabem na folha Apagados (máximo {APAG_MAX}).")
+    n_x = sum(txt(l[0]).lower() == "x" for l in mover.values())
+    try:
+        from tkinter import Tk, messagebox
+        w = Tk()
+        w.withdraw()
+        w.attributes("-topmost", True)
+        ok = messagebox.askyesno("Mover para Apagados", f"Mover {len(mover)} título(s) da folha {NOME_PROC[pf]} para a folha Apagados e limpar a lista?\n\n"
+                                 + (f"ATENÇÃO: {n_x} deles ainda têm x (por acrescentar) e também vão para os Apagados.\n\n" if n_x else "")
+                                 + f"{len(fica)} já estão no painel ou na folha Acrescentados: não são apagados, só saem desta lista.\n\n"
+                                 "Para voltarem: folha Apagados, x e ↩ RESTAURAR MARCADOS.", parent=w)
+        w.destroy()
+    except Exception:
+        ok = False
+        print("Não consegui mostrar a janela de confirmação: nada foi movido.")
+    if not ok:
+        print("Cancelado: nada foi movido.")
+        return
+    hoje = datetime.now()
+    g = _apag_valores()
+    for t, l in mover.items():
+        v = [_num_ou(x) for x in l[NC_P0:NC_P]]
+        if any(x is not None for x in v):
+            g[t] = {"v": v, "dia": hoje.strftime("%Y-%m-%d")}
+    _gravar_json(FICH_APAG_V, g)
+    novas = [(False, t, txt(l[1]), "ETF" if txt(l[2]).upper() == "ETF" else "Ação", hoje.strftime("%d/%m/%Y")) for t, l in mover.items()]
+    todas = sorted(list(lin) + novas, key=lambda x: x[1])
+    if mover:
+        _apag_escrever(ex, todas)                  # primeiro a folha: quem não está lá volta ao painel (ler_apagados_folha)
+        d_ = dict(apag_mao())
+        d_.update({t: [n, tp, d] for _, t, n, tp, d in novas})
+        apag_mao_gravar(d_)
+    msg = (f"{hoje:%d/%m/%Y %H:%M} · {len(mover)} título(s) movidos para a folha Apagados; {len(fica)} já estavam no painel "
+           "(não se apagaram). Lista limpa.")
+    com_filtros(ex, [{"op": "escrever", "folha": pf, "rng": P_TAB, "valores": [[None] * NC_P] * MAXP},
+                     {"op": "escrever", "folha": pf, "rng": C_ESTADO, "valores": [[msg]]}], [pf])
+    print(msg)
+    registo(msg)
     time.sleep(2)
 
 
@@ -14521,6 +14591,8 @@ def main():
     elif "://proctirar" in arg:              # V470: folhas Proc: ☐ TIRAR x
         proc_tirar(FOLHA_PROC_ETF if arg.rstrip("/").endswith("etfs") else FOLHA_PROC,
                    next(k for k in TXT_TIRAR if f"/{k}" in arg))
+    elif "://procapagar" in arg:             # V482: folhas Proc: ✖ MOVER A LISTA PARA APAGADOS E LIMPAR
+        proc_mover_apagados(FOLHA_PROC_ETF if arg.rstrip("/").endswith("etfs") else FOLHA_PROC)
     elif "://procvalores" in arg:            # V470: folhas Proc: ↻ CALCULAR VALORIZAÇÕES
         proc_valores(FOLHA_PROC_ETF if arg.rstrip("/").endswith("etfs") else FOLHA_PROC)
     elif "://listat212" in arg:              # V455: folhas Procurar: ⬇ LISTA DA TRADING 212
@@ -14901,8 +14973,8 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         if servidor is None and REF_A is None and REF_E is None:
             confirmar_titulos(linhas, etfs)            # V478
             _crono("confirmação dos títulos")
-            try:                                       # V481: só os que faltam ou têm mais de 7 dias
-                apag_calcular()
+            try:                                       # V481/V482: só os que nunca se calcularam (os outros: no ☑ MARCAR e no ↻)
+                apag_calcular(so_novos=True)
             except Exception as e:
                 print("   aviso: valorizações dos apagados:", e)
             _crono("valorizações dos apagados")
@@ -24399,7 +24471,7 @@ def acao_do_botao(arg):
     for chave, padrao, txt_ in (
             ("reclassificar", "reclassificar", "Reclassificar e reordenar"), ("simular", "simular", "Simulador"), ("compra", "://compra", "Calcular compra"), ("comprent", "://comprent", "Comparar rentabilidade"), ("cfalt", "://cfalt", "Classificação alternativa"), ("ganhos", "://ganhos", "Recalcular notas dos ganhos"), ("moedas", "://moedas", "Moedas"), 
             ("ordenar", "ordenar", "Ordenar"),
-            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("trocarcot", "://trocarcot", "Trocar cotações paradas"), ("apagmarcar", "://apagmarcar", "Marcar apagados"), ("apagrest", "://apagrest", "Restaurar apagados"), ("apagval", "://apagval", "Valorizações dos apagados"), ("valores", "://valores", "Calcular valorizações"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
+            ("proctirar", "://proctirar", "Tirar x (folha Proc)"), ("trocarcot", "://trocarcot", "Trocar cotações paradas"), ("apagmarcar", "://apagmarcar", "Marcar apagados"), ("apagrest", "://apagrest", "Restaurar apagados"), ("apagval", "://apagval", "Valorizações dos apagados"), ("procapagar", "://procapagar", "Mover para Apagados"), ("valores", "://valores", "Calcular valorizações"), ("procvalores", "://procvalores", "Calcular valorizações da lista"),
             ("procurar", "procurar", "Procurar"), ("top", "://listat212", "Lista da Trading 212"), ("top", "://top", "Mais significativas"),
             ("base", "://base", "Lista base"), ("acrescentar", "acrescentar", "Acrescentar marcados"),
             ("precos", "precos", "Atualizar preços"), ("modo", "://modo", "Mudar de bolsa e atualizar tudo"),
