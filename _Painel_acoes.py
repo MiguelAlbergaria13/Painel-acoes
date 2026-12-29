@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V496", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V498", "29/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1495,6 +1495,28 @@ def t212_precos_detidos(linhas, precos):
     return n
 
 
+def _t212_no_servidor(linhas, etfs):
+    """V498 (app): em cada atualização automática, os títulos que ele tem com o preço da Trading 212 e o acerto com o total da
+    conta, como no Excel. O registo do GitHub é público: não se escrevem valores nem nomes."""
+    if not (T212_SRV.get("id") and T212_MAPA_SRV):
+        return
+    try:
+        t212_precos_nas_linhas(list(linhas) + list(etfs))
+        p = _ler_json(FICH_POS, {}) or {}
+        k = p.get("conta") or {}
+        if k.get("rend") is None:
+            return
+        t = _t212_total()
+        dif = t - totais_carteira(linhas, etfs)["total"][1] - k["saldo"]
+        if abs(dif) <= max(0.02 * abs(t), 25.0):
+            k["acerto"] = round(dif, 2)
+            gravar_posicao(p)
+    except BaseException as e_:
+        if isinstance(e_, KeyboardInterrupt):
+            raise
+        print("   aviso: total da Trading 212 não lido; fica o último do PC.")
+
+
 def t212_precos_nas_linhas(linhas):
     """V495: o mesmo no ▶ ATUALIZAR (as linhas já têm o preço do Yahoo)."""
     num = lambda v: v if isinstance(v, (int, float)) else None
@@ -1647,6 +1669,48 @@ def _pos_precos_validar(tab, ms, ini, fim):
     return pd.DataFrame(out, index=idx) if out else tab
 
 
+def _sp500_eur(ini, fim):
+    """V498: cotação em euros de um ETF do S&P 500 que reinveste os dividendos (SXR8; de reserva, VUAA e CSSPX), ou None."""
+    for t in ("SXR8.DE", "VUAA.MI", "CSSPX.MI"):
+        try:
+            x, _ = _sim_cotacoes_eur([t], {t: "EUR"}, ini - timedelta(days=10), fim, ajustado=False)
+            if x is not None and t in x.columns and x[t].notna().any():
+                return x[t].dropna()
+        except Exception as e_:
+            registo(f"gráfico da posição: S&P 500 ({t}): {e_}")
+    return None
+
+
+def _sp500_res(cxs, sp, dia, cap, extra=0.0):
+    """V498: o resultado da conta nesse dia se cada compra tivesse sido do S&P 500 (o mesmo valor em €, no mesmo dia) e cada venda
+    tirasse o mesmo valor. Depósitos, levantamentos e juros iguais; os dividendos do S&P 500 já estão na cotação."""
+    import pandas as pd
+    u = cash = 0.0
+    def preco(d_):
+        i = int(sp.index.searchsorted(d_, side="right"))
+        return float(sp.iloc[i - 1]) if i else None
+    for m in cxs:
+        d_ = pd.Timestamp(m["data"])
+        if d_ > dia:
+            break
+        v, op = m.get("caixa") or 0.0, m.get("op")
+        if op in ("Compra", "Venda") and m.get("ticker") and m.get("qtd"):
+            px = preco(d_)
+            if not px:
+                return None
+            if op == "Compra":
+                u += -v / px
+                cash += v
+            else:
+                v = min(v, u * px)
+                u -= v / px
+                cash += v
+        elif op != "Dividendo":
+            cash += v
+    px = preco(dia)
+    return round((cash + u * px + extra - cap) / cap, 4) if px and cap > 0 else None
+
+
 def pos_serie(movs, moedas):
     """V347: com a exportação da Trading 212 (há depósitos): Resultado = (títulos + dinheiro − capital líquido
     investido) ÷ capital líquido investido, dia a dia (o capital é o depositado − levantado até esse dia); TIR da conta
@@ -1683,6 +1747,7 @@ def pos_serie(movs, moedas):
         dias.append(hoje)
     cxs = sorted(cxs, key=lambda m: m["data"])
     out = []
+    sp = _sp500_eur(ini, fim) if ms else None              # V498
     tot_t212 = (_ler_json(FICH_ACERTO, {}) or {}).get("totais") or {}        # V495
     for dia in dias:
         q, cash, cap, fl = {}, 0.0, 0.0, []
@@ -1711,8 +1776,10 @@ def pos_serie(movs, moedas):
         tir = _xirr(fl + [(dia.to_pydatetime(), val + cash)]) if (dia - pd.Timestamp(ini.date())).days >= 60 else None
         out.append([dia.date().isoformat(), round((val + cash - cap) / cap, 4),
                     round(tir, 4) if isinstance(tir, (int, float)) else None])
+        if sp is not None:                                 # V498
+            out[-1].append(_sp500_res(cxs, sp, dia, cap, acerto_no_dia(dia.date().isoformat())))
     if out and any(m.get("inicio") for m in cxs):         # V487: o ponto de partida (0%)
-        out.insert(0, [ini.date().isoformat(), 0.0, None])
+        out.insert(0, [ini.date().isoformat(), 0.0, None] + ([0.0] if sp is not None else []))
     tirs = {}
     if out and isinstance(out[-1][2], (int, float)):
         tirs["total"] = out[-1][2]
@@ -2169,15 +2236,16 @@ def janela_posicao():
             ESC_TXT = ("Escala: automática", "Escala: −50% / +50%", "Escala: −100% / +100%")
             bt_esc = ttk.Button(fb, text=ESC_TXT[0])
             bt_esc.pack(side="right")
-            cv = tk.Canvas(raiz, height=210, bg="white", highlightthickness=1, highlightbackground="#d0d0d0")
+            cv = tk.Canvas(raiz, height=226, bg="white", highlightthickness=1, highlightbackground="#d0d0d0")
             cv.pack(fill="x", padx=12, pady=(4, 0))
 
             def desenhar(_e=None):
                 import math
                 cv.delete("all")
                 W, H = max(cv.winfo_width(), 300), max(cv.winfo_height(), 120)
-                x0, x1, y0, y1 = 54, W - 12, 26, H - 22
-                vs = [p[k_] for p in serie for k_ in (1, 2) if isinstance(p[k_], (int, float))] + [0.0]
+                tem_sp = any(len(p) > 3 and isinstance(p[3], (int, float)) for p in serie)       # V498
+                x0, x1, y0, y1 = 54, W - 12, 42 if tem_sp else 26, H - 22
+                vs = [p[k_] for p in serie for k_ in (1, 2, 3) if k_ < len(p) and isinstance(p[k_], (int, float))] + [0.0]
                 lo, hi = min(vs), max(vs)
                 if esc_[0]:
                     lo, hi = (-0.5, 0.5) if esc_[0] == 1 else (-1.0, 1.0)
@@ -2197,6 +2265,12 @@ def janela_posicao():
                     k_ += passo
                 n = len(serie)
                 xv = lambda i: x0 + (x1 - x0) * i / max(1, n - 1)
+                if tem_sp:                                 # V498: S&P 500 com os mesmos valores nos mesmos dias
+                    ps_ = [(xv(i), yv(p[3])) for i, p in enumerate(serie) if len(p) > 3 and isinstance(p[3], (int, float))]
+                    for (xa, ya), (xb, yb) in zip(ps_, ps_[1:]):
+                        cv.create_line(xa, ya, xb, yb, fill="#f28c00", width=2, dash=(6, 4))
+                    cv.create_text(x0 + 2, 23, text="╍ S&P 500 (comprando os mesmos valores nos mesmos dias)", fill="#f28c00",
+                                   anchor="nw", font=("Segoe UI", 9, "bold"))
                 VERDE_, VERM_ = "#2e7d32", "#c62828"      # V242: positivos a verde, negativos a vermelho
                 for kk, larg_, tr_ in ((1, 3, None), (2, 2, (5, 3))):   # Resultado: cheio, mais grosso; TIR: tracejado
                     pts = [(xv(i), p[kk]) for i, p in enumerate(serie) if isinstance(p[kk], (int, float))]
@@ -8633,7 +8707,10 @@ def _t212_ticker_base(d, insts, por_curto):
     if len(cands) == 1:
         return cands[0]["ticker"]
     if _T212_NOMES.get("id") is not insts:         # V311/V316: nomes normalizados uma só vez
-        _T212_NOMES.update(id=insts, l=[(_t212_nome_norm(c.get("name")), c) for c in insts])
+        _T212_NOMES.update(id=insts, l=[(_t212_nome_norm(c.get("name")), c) for c in insts], p={})
+        for n_, c in _T212_NOMES["l"]:             # V497: pela 1.ª palavra (só esses podem servir): muito mais rápido
+            if n_:
+                _T212_NOMES["p"].setdefault(n_.split()[0], []).append((n_, c))
     nm = _t212_nome_norm(d.get("nome"))           # V316: pelo nome sem «Inc», «Corporation», «SA»... (ex.: MSF.DE -> MSFT)
     if len(nm.replace(" ", "")) < 3:
         return None
@@ -8649,7 +8726,7 @@ def _t212_ticker_base(d, insts, por_curto):
             return 0
         curto, longo = (t2_, tw_) if len(t2_) <= len(tw_) else (tw_, t2_)
         return 1 if longo[:len(curto)] == curto else 0
-    pn = [(nivel(n_), c) for n_, c in _T212_NOMES["l"]]
+    pn = [(nivel(n_), c) for n_, c in _T212_NOMES["p"].get(tw_[0], ())]
     pn = [(v, c) for v, c in pn if v]
     if etf_:
         pn = [(v, c) for v, c in pn if txt(c.get("type")).upper() == "ETF"]
@@ -10510,7 +10587,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -11000,6 +11077,28 @@ def _ler_com(sh, rg):
     return _como_linhas(rg.Value2)
 
 
+def _ocultos_rapido(sh, col):
+    """V497: os tickers das linhas escondidas, lendo a coluna de uma vez e as zonas visíveis (em vez de linha a linha).
+    None = não deu (p. ex. nenhuma linha visível): faz-se como antes."""
+    try:
+        v = _ler_com(sh, sh.Range(sh.Cells(L0 + 1, col), sh.Cells(L0 + MAX_LINHAS, col)))
+        tks = []
+        for r in v:
+            if not r[0]:
+                break
+            tks.append(str(r[0]))
+        if len(tks) < 2:
+            return None
+        vis = set()
+        zonas = sh.Range(sh.Cells(L0 + 1, col), sh.Cells(L0 + len(tks), col)).SpecialCells(12).Areas      # 12 = visíveis
+        for k in range(1, zonas.Count + 1):
+            z = zonas.Item(k)
+            vis.update(range(z.Row, z.Row + z.Rows.Count))
+        return [t for i, t in enumerate(tks) if L0 + 1 + i not in vis] if vis else None
+    except Exception:
+        return None
+
+
 def _ops_pywin32(livro, ops, guardar):
     import win32com.client
     wb = None
@@ -11127,6 +11226,10 @@ def _ops_com(wb, ops, app_man=None):
             continue
         if o["op"] == "ocultos":                    # tickers das linhas escondidas (pelo filtro) na folha
             sh, oc = wb.Worksheets(o["folha"]), []
+            rap = _ocultos_rapido(sh, o["col"])         # V497: em 3 pedidos ao Excel (antes eram 2 por linha)
+            if rap is not None:
+                res.append(rap)
+                continue
             for r in range(L0 + 1, L0 + 1 + MAX_LINHAS):
                 v = sh.Cells(r, o["col"]).Value
                 if not v:
@@ -11664,8 +11767,8 @@ class Excel:
                     return r
             except SystemExit:
                 raise
-            except Exception:
-                pass
+            except Exception as e_:                      # V497: fica escrito porquê (passa ao modo de reserva)
+                registo(f"aviso: Excel (pywin32): {type(e_).__name__}: {str(e_)[:160]} · {[o['op'] for o in ops][:6]}")
         if os.name == "nt" and self.modo in (None, "ps"):
             r = _ops_powershell(self.livro, ops, guardar)
             if r is not None:
@@ -13209,12 +13312,12 @@ function evolucao(){                           // V243: Resultado e TIR da folha
   const K2=P.k&&P.k.rend!=null?P.k:null;     // V347: Trading 212: (títulos + dinheiro − capital) ÷ capital
   if(K2&&K2.cap>0){const t=D.a.concat(D.e).filter(d=>d.vd!=null),v=t.reduce((s,d)=>s+d.vd,0)+K2.saldo+(K2.acerto||0);
     if(v>0){const hj=new Date().toISOString().slice(0,10),r=+(v/K2.cap-1).toFixed(4),u=S[S.length-1];
-      if(u[0]>=hj)S[S.length-1]=[u[0],r,u[2]];else S.push([hj,r,null]);}}
+      if(u[0]>=hj)S[S.length-1]=[u[0],r,u[2],u[3]];else S.push([hj,r,null,u[3]]);}}
   else if(P.i){const t=D.a.concat(D.e).filter(d=>d.vd!=null),v=t.reduce((s,d)=>s+d.vd,0),c=(P.i.a||0)+(P.i.e||0);
     if(c>0&&v>0){const hj=new Date().toISOString().slice(0,10),r=+(v/c-1).toFixed(4),u=S[S.length-1];   // V344: o último ponto com os preços da app
-      if(u[0]>=hj)S[S.length-1]=[u[0],r,u[2]];else S.push([hj,r,null]);}}
+      if(u[0]>=hj)S[S.length-1]=[u[0],r,u[2],u[3]];else S.push([hj,r,null,u[3]]);}}
   const n=S.length,W=360,H=200,x0=40,x1=W-6,y0=22,y1=H-18,VD='#2e7d32',VM='#c62828';
-  let vs=[0];S.forEach(p=>{if(p[1]!=null)vs.push(p[1]);if(p[2]!=null)vs.push(p[2]);});
+  let vs=[0];S.forEach(p=>{if(p[1]!=null)vs.push(p[1]);if(p[2]!=null)vs.push(p[2]);if(p[3]!=null)vs.push(p[3]);});
   let lo=Math.min(...vs),hi=Math.max(...vs);
   if(ESCG===1){lo=-0.5;hi=0.5;}else if(ESCG===2){lo=-1;hi=1;}
   if(hi-lo<0.02){lo-=0.01;hi+=0.01;}
@@ -13223,6 +13326,8 @@ function evolucao(){                           // V243: Resultado e TIR da folha
   const yv=v=>y0+(hi-Math.max(lo,Math.min(hi,v)))/(hi-lo)*(y1-y0),xv=i=>x0+(x1-x0)*i/(n-1);
   let g='';
   for(let k=lo;k<=hi+st/2;k+=st){const z=Math.abs(k)<st/2;g+=`<line x1="${x0}" x2="${x1}" y1="${yv(k)}" y2="${yv(k)}" stroke="${z?'#999':'#e6e6e6'}"/><text x="${x0-3}" y="${yv(k)+3}" font-size="8" text-anchor="end" fill="#595959">${z?'0%':(k>0?'+':'')+num(k*100,st<0.01?1:0)+'%'}</text>`;}
+  const sp_=S.map((p,i)=>[xv(i),p[3]]).filter(p=>p[1]!=null);        // V498: S&P 500 com os mesmos valores nos mesmos dias
+  if(sp_.length>1)g+=`<polyline fill="none" stroke="#f28c00" stroke-width="1.8" stroke-dasharray="6 4" points="${sp_.map(p=>p[0].toFixed(1)+','+yv(p[1]).toFixed(1)).join(' ')}"/>`;
   for(const [kk,lw,da] of [[1,2.6,''],[2,1.6,'4 3']]){
     const pts=S.map((p,i)=>[xv(i),p[kk]]).filter(p=>p[1]!=null);
     for(let i=1;i<pts.length;i++){const [xa,va]=pts[i-1],[xb,vb]=pts[i];let sg=[[xa,va,xb,vb]];
@@ -13239,6 +13344,7 @@ function evolucao(){                           // V243: Resultado e TIR da folha
   return `<div class="card"><b>Evolução: Resultado (━) e TIR por ano (╍)</b>
   <div style="font-size:12px;font-weight:700;margin:4px 0"><span style="color:${cr(ul[1])}">Resultado ${(ul[1]>=0?'+':'')+num(ul[1]*100,2)}%</span>${ul[2]!=null?` · <span style="color:${cr(ul[2])}">TIR ${(ul[2]>=0?'+':'')+num(ul[2]*100,2)}%/ano</span>`:''}</div>
   <div style="font-size:11px;margin-bottom:4px">TIR: ${[lin('ações','acoes'),lin('ETFs','etfs'),lin('total','total')].filter(x=>x).join(' · ')||'–'}</div>
+  ${sp_.length>1?'<div style="font-size:11px;font-weight:700;color:#f28c00;margin-bottom:4px">╍ S&amp;P 500 (comprando os mesmos valores nos mesmos dias)</div>':''}
   <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${g}</svg>
   <div style="display:flex;gap:6px;justify-content:flex-end">${['Automática','±50%','±100%'].map((t,i)=>`<button style="border:1px solid #c9ccd1;border-radius:6px;padding:3px 8px;font-size:12px;background:${ESCG===i?'#1f3b57':'#fff'};color:${ESCG===i?'#fff':'#1f3b57'}" onclick="ESCG=${i};try{localStorage.setItem('escg',${i})}catch(e){};mostrar()">${t}</button>`).join('')}</div></div>`;
 }
@@ -15507,8 +15613,6 @@ def atualizar_servidor(tipo):
             aplicar_corr(d, cfg.get("corr", {}))
         tickers = sorted({txt(d["ticker"]) for d in linhas + etfs if txt(d.get("ticker"))})
         precos = precos_agora(tickers)
-        if T212_SRV.get("id") and T212_MAPA_SRV:       # V495
-            t212_precos_detidos(linhas + etfs, precos)
         for d in linhas + etfs:
             p = precos.get(txt(d.get("ticker")))
             if p:
@@ -15544,6 +15648,7 @@ def atualizar_servidor(tipo):
         texto = texto.replace("Atualizado em", "Atualização automática em") + " (hora UTC)"
         quando = f"{datetime.now():%d/%m/%Y %H:%M} UTC"
     cambios_alt(linhas + etfs)                     # câmbio para euros (valor detido)
+    _t212_no_servidor(linhas, etfs)                # V498
     html, versao = pagina_html(linhas, etfs, texto)
     with open(os.path.join(PASTA, "index.html"), "w", encoding="utf-8") as f:
         f.write(pagina_cifrada(html, senha))
@@ -19275,6 +19380,7 @@ class SecHist:
         self.p = preco_usd.dropna()
         self.fin = financeira
         self._pe_mes = None
+        self._ord = self._pv = None
 
     def _fator(self, desde):
         s = self.splits[self.splits.index > desde] if len(self.splits) else []
@@ -19324,16 +19430,30 @@ class SecHist:
         r = self.registo(dia)
         if not r:
             return {}
-        pr = self.p[self.p.index <= pd.Timestamp(dia)]
-        if not len(pr):
-            return {}
-        preco = float(pr.iloc[-1])
+        ts_ = pd.Timestamp(dia)
+        if getattr(self, "_ord", None) is None:                         # V498: datas por ordem: procura-se a posição (era a série toda de cada vez)
+            self._ord = bool(self.p.index.is_monotonic_increasing)
+            self._pv = self.p.to_numpy(dtype=float)
+        if self._ord:
+            i_ = int(self.p.index.searchsorted(ts_, side="right"))
+            if not i_:
+                return {}
+            preco = float(self._pv[i_ - 1])
+        else:
+            pr = self.p[self.p.index <= ts_]
+            if not len(pr):
+                return {}
+            preco = float(pr.iloc[-1])
         out = _qual_saude(r, self.fin)
         eps = r.get("eps")
         if eps and eps > 0:
             out["pe"] = preco / eps
             pem = self._pe_mensal()
-            pem = pem[(pem.index <= pd.Timestamp(dia)) & (pem.index > pd.Timestamp(dia) - pd.Timedelta(days=3 * 366))]
+            if len(pem) and pem.index.is_monotonic_increasing:       # V498
+                pem = pem.iloc[int(pem.index.searchsorted(ts_ - pd.Timedelta(days=3 * 366), side="right")):
+                               int(pem.index.searchsorted(ts_, side="right"))]
+            else:
+                pem = pem[(pem.index <= ts_) & (pem.index > ts_ - pd.Timedelta(days=3 * 366))]
             if len(pem) >= 12:
                 ph = float(pem.median())
                 out["pe_hab"] = ph
