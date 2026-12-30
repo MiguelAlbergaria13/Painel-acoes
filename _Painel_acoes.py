@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V502", "30/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V503", "30/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2665,11 +2665,47 @@ def _cart_antes(t_, ate):
     return bool(x) and x <= ate
 
 
+CART_DESC = "Cart-Dados: mais recentes primeiro"          # V503: na S1 da Cart-Calc: as fórmulas contam de baixo para cima
+
+
+def _cart_cronologica(linhas):
+    """V503: [cabeçalho] + linhas da mais antiga para a mais recente (é assim que se guardam e se fazem as contas), venham como
+    vierem da folha. Na mesma hora fica a ordem original; uma linha sem hora fica ao lado da vizinha."""
+    if len(linhas) < 3:
+        return linhas
+    cab = [txt(v) for v in linhas[0]]
+    i = next((cab.index(n) for n in ("Time", "Time (UTC)") if n in cab), None)
+    if i is None:
+        return linhas
+
+    def hora(l):
+        v = l[i] if i < len(l) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 20000:
+            v = datetime(1899, 12, 30) + timedelta(days=float(v))
+        t = str(v)[:19].replace("T", " ") if v not in (None, "") else ""
+        return t if re.match(r"\d{4}-\d\d-\d\d", t) else ""
+    corpo = list(linhas[1:])
+    h = [x for x in map(hora, corpo) if x]
+    if sum(b < a for a, b in zip(h, h[1:])) > sum(b > a for a, b in zip(h, h[1:])):
+        corpo.reverse()                                  # estava das mais recentes para as mais antigas
+    ch, ult = [], ""
+    for l in corpo:
+        ult = hora(l) or ult
+        ch.append(ult)
+    return [linhas[0]] + [corpo[j] for j in sorted(range(len(corpo)), key=lambda j: ch[j])]
+
+
+def _cart_mostrar(dados):
+    """V503: como se escreve na folha Cart-Dados: das mais recentes para as mais antigas."""
+    return list(dados[:1]) + list(reversed(dados[1:]))
+
+
 def _cart_aparar(linhas):
     linhas = [[_cart_valor(v) for v in (l or [])] for l in (linhas or [])]
     while linhas and not any(v not in (None, "") for v in linhas[-1]):
         linhas.pop()
     nc = max((max((j + 1 for j, v in enumerate(l) if v not in (None, "")), default=0) for l in linhas), default=0)
+    linhas = _cart_cronologica(linhas)                    # V503 (a normalização conta com a ordem das datas)
     return _cart_normalizar([l[:nc] + [None] * (nc - len(l[:nc])) for l in linhas])   # V393
 
 
@@ -2754,7 +2790,8 @@ def folha_cart(wb):
     ate_d = f"{ate[8:10]}/{ate[5:7]}/{ate[:4]}" if ate else ""
 
     # ---- Cart-Dados: a exportação tal como vem ----
-    for r, l in enumerate(dados, 1):
+    dados = _cart_cronologica(dados)
+    for r, l in enumerate(_cart_mostrar(dados), 1):       # V503: as mais recentes em cima
         for c, v in enumerate(l[:52], 1):
             if v not in (None, ""):
                 wsD.cell(r, c, v)
@@ -2790,6 +2827,7 @@ def folha_cart(wb):
               ("Result", ["Result"]), ("FxFee", ["Currency conversion fee"]), ("Stamp", ["Stamp duty reserve tax"]),
               ("FTT", ["French transaction tax"]), ("TxFee", ["Transaction fee"]), ("Finra", ["Finra fee"]),
               ("ID", ["ID"])]
+    wsK["S1"] = CART_DESC                                 # V503
     wsK["T1"], wsK["U1"], wsK["V1"] = "Campo", "Coluna (nº)", "Cabeçalho procurado"
     idx = {}
     for i, (k, nomes) in enumerate(campos, 2):
@@ -2828,19 +2866,19 @@ def folha_cart(wb):
             "M": (f'=IF(F{n}="Compra",-H{n},IF(F{n}="Venda",H{n},IF(OR(F{n}="Depósito",F{n}="Levantamento",'
                   f'F{n}="Juros",F{n}="Dividendo",F{n}="Outro"),H{n},0)))'),
             "N": (f'=IF(OR(C{n}="",F{n}="Depósito",F{n}="Levantamento"),"",'
-                  f'IF(COUNTIF(C$2:C{n},C{n})=1,MAX(N$1:N{n - 1})+1,""))'),
+                  f'IF(COUNTIF(C{n}:C${LAST},C{n})=1,MAX(N{n + 1}:N${LAST + 1})+1,""))'),   # V503: de baixo (antigas) para cima
             "O": f'=IFERROR({g("ID")}&"","")',
             "P": f'=IF(O{n}="","",COUNTIF(O$2:O${LAST},O{n}))',
             # V438: ações do título depois desta linha; ciclo = nº de vezes que a posição ficou a zero antes desta linha
-            "Q": f'=IF(OR(C{n}="",K{n}=0),"",SUMIFS(K$2:K{n},C$2:C{n},C{n}))',
-            "R": (f'=IF(OR(C{n}="",K{n}=0),"",COUNTIFS(C$2:C{n},C{n},F$2:F{n},"Venda",Q$2:Q{n},"<0.000001",'
-                  f'Q$2:Q{n},">-0.000001")-IF(AND(F{n}="Venda",ABS(N(Q{n}))<0.000001),1,0))'),
+            "Q": f'=IF(OR(C{n}="",K{n}=0),"",SUMIFS(K{n}:K${LAST},C{n}:C${LAST},C{n}))',
+            "R": (f'=IF(OR(C{n}="",K{n}=0),"",COUNTIFS(C{n}:C${LAST},C{n},F{n}:F${LAST},"Venda",Q{n}:Q${LAST},"<0.000001",'
+                  f'Q{n}:Q${LAST},">-0.000001")-IF(AND(F{n}="Venda",ABS(N(Q{n}))<0.000001),1,0))'),
         }
         if ate:                                      # V487: X = antes do recomeço; Y = o dinheiro dessas linhas (a base)
             f_["X"] = (f'=IF({g("Action")}&""="",FALSE,IFERROR(IF(ISNUMBER({t}),{t}<={n_:.6f},'
                        f'SUBSTITUTE(LEFT({t},19),"T"," ")<="{ate}"),FALSE))')
             f_["W"] = f'=IF(X{n},IFERROR({g("ID")}&"",""),"")'
-            f_["Y"] = (f'=IF(X{n},IF(AND(W{n}<>"",COUNTIF(W$2:W{n},W{n})>1),0,IF(ISNUMBER(SEARCH("buy",{g("Action")})),-1,1)'
+            f_["Y"] = (f'=IF(X{n},IF(AND(W{n}<>"",COUNTIF(W{n}:W${LAST},W{n})>1),0,IF(ISNUMBER(SEARCH("buy",{g("Action")})),-1,1)'
                        f'*IFERROR(N({g("Total")}),0)),0)')
             for c_ in "ACDEO":
                 f_[c_] = f'=IF(X{n},"",{f_[c_][1:]})'
@@ -2976,7 +3014,7 @@ def folha_cart(wb):
         f"2. Copia tudo (Ctrl+A, Ctrl+C) e cola na A1 da folha {FOLHA_CD}, com os cabeçalhos. Para manter as cores, "
         "cola só valores (Ctrl+Alt+V › Valores).",
         "3. As colunas podem vir por outra ordem ou com colunas a mais: as fórmulas procuram cada uma pelo nome.",
-        "4. Para juntar períodos, cola as linhas novas por baixo (sem o cabeçalho). Linhas repetidas são assinaladas "
+        "4. Para juntar períodos, cola as linhas novas por baixo (sem o cabeçalho): o ▶ ATUALIZAR TUDO põe as mais recentes em cima. Linhas repetidas são assinaladas "
         "(e contam só uma vez nas Ações / ETFs, no ▣ VER POSIÇÃO e na app).",
         f"5. Preços atuais: das folhas {FOLHA_A2} / {FOLHA_E2} (de cada ▶ ATUALIZAR / ↻ PREÇOS). O que colas fica "
         "guardado de uma atualização para a outra.",
@@ -8241,7 +8279,11 @@ def importar_t212():
     _gravar_json(FICH_CART, st)
     nlin = max(len(dados), len(ant), 2)
     ncol = 52
-    vals = [(list(l) + [None] * ncol)[:ncol] for l in dados] + [[None] * ncol] * (nlin - len(dados))
+    try:                                                 # V503: um livro ainda da versão anterior conta de cima para baixo
+        desc_ = txt(ex.ops([{"op": "ler", "folha": FOLHA_CC, "rng": "S1"}])[0][0][0]) == CART_DESC
+    except Exception:
+        desc_ = False
+    vals = [(list(l) + [None] * ncol)[:ncol] for l in (_cart_mostrar(dados) if desc_ else dados)] + [[None] * ncol] * (nlin - len(dados))
     ex.ops([{"op": "escrever", "folha": FOLHA_CD, "rng": f"A1:AZ{nlin}", "valores": vals}], guardar=True)
     print(f"Cart-Dados: {len(dados) - 1} linha(s) ({n_api} da Trading 212, sem repetidas).")
     try:
@@ -10674,7 +10716,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
