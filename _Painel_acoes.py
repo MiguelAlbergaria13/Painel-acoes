@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V506", "30/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V507", "30/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1587,8 +1587,12 @@ def _acerto_rever(linhas, etfs):
             return
         g = _ler_json(FICH_ACERTO, {}) or {}
         dif = round(t - totais_carteira(linhas, etfs)["total"][1] - k["saldo"], 2)
-        if abs(dif - (g.get("acerto") or 0.0)) < 0.005:
+        if abs(dif) > _ACERTO.get("lim", 0.0):
             return
+        if abs(dif - (g.get("acerto") or 0.0)) < 0.005 and not g.get("grande"):
+            return
+        g["grande"] = None
+        g.setdefault("totais", {})[datetime.now().date().isoformat()] = round(t, 2)
         registo(f"acerto com a Trading 212 revisto: {fmt_eur(g.get('acerto') or 0.0, True)} → {fmt_eur(dif, True)}")
         g["acerto"] = dif
         g.setdefault("dias", {})[datetime.now().date().isoformat()] = dif
@@ -1601,6 +1605,26 @@ def _acerto_rever(linhas, etfs):
             gravar_posicao(q)
     except Exception as e_:
         registo(f"aviso: acerto não revisto: {e_}")
+
+
+def _detidos_nas_linhas(linhas, etfs, estado):
+    """V507: no ▶ ATUALIZAR, o nº de ações e o preço de compra nas linhas acabadas de descarregar, antes de pedir os preços e o total à
+    Trading 212 (só entravam ao construir o livro: até lá esses títulos contavam zero e o acerto saía errado). O mesmo que construir()."""
+    try:
+        mov_tk = estado.get("mov_tk")
+        for d in list(linhas) + list(etfs):
+            if mov_tk:
+                q_, pm_, pl_ = mov_tk.get(txt(d.get("ticker")).upper(), (0, None, ""))
+                if q_ and q_ > 1e-9:
+                    d["det"], d["qtd"], d["pcompra"], d["corr"] = "x", q_, pm_, pl_ or d.get("corr")
+            else:
+                if not e_detido(d.get("det")):
+                    d["det"] = marca_detido(d, estado.get("det") or set(), estado.get("qtd") or {})
+                aplicar_compra(d, estado.get("qtd") or {}, estado.get("pcompra") or {})
+            if e_detido(d.get("det")):
+                carteira(d)
+    except Exception as e_:
+        registo(f"aviso: detidos antes da Trading 212: {type(e_).__name__}: {e_}")
 
 
 def acertar_t212(linhas, etfs):
@@ -1626,7 +1650,9 @@ def acertar_t212(linhas, etfs):
         dif = round(t - nosso, 2)
         g.pop("erro", None)
         g.update(t212=round(t, 2), quando=f"{datetime.now():%d/%m/%Y %H:%M}", grande=None)
+        _ACERTO["lim"] = float("inf") if imp else max(0.02 * abs(t), 25.0)      # V507: para rever com os valores finais
         if abs(dif) > max(0.02 * abs(t), 25.0) and not imp:
+            _ACERTO["vivo"] = float(t)
             g["grande"] = dif
             m_ = (f"acerto com a Trading 212: diferença grande ({fmt_eur(dif, True)}): pode haver um depósito ou levantamento por "
                   "importar. Fica o acerto anterior; carrega em ⬇ IMPORTAR DA TRADING 212 (folha Cart-Res)")
@@ -1679,6 +1705,8 @@ def _t212_total_chave_nova(teste=None, perm="Account data", para="o total da con
 
 def _cr_desce(f):
     """V502: as referências às linhas 12 em diante da própria folha Cart-Res (B12, B22…; não as $B$ das outras) uma linha abaixo."""
+    if not isinstance(f, str):                           # V507: o acerto pode ser um número (total não lido ou diferença grande)
+        return f
     return re.sub(r"(?<![$A-Za-z!'])B(1[2-9]|[23]\d)(?!\d)", lambda m: f"B{int(m.group(1)) + 1}", f)
 
 
@@ -3576,6 +3604,7 @@ def construir(linhas, atualizado, etfs=(), criterios=None, acrescentados=(), est
         import traceback
         traceback.print_exc()
         print("   aviso: folhas Cart-* não criadas:", e)
+        registo(f"aviso: folhas Cart-* incompletas: {type(e).__name__}: {e}")      # V507
     try:                                          # V489: os textos dos botões vêem-se todos
         ajustar_botoes(wb)
     except Exception as e:
@@ -10765,7 +10794,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505", "V506") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -16500,6 +16529,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         sit_ = _ler_json(FICH_SIT, {}) or {}       # V490: só com as duas folhas na situação atual
         if REF_A is None and REF_E is None and not any(sit_.get(k_) for k_ in ((["2"] if so == "acoes" else ["1"]) if so else [])):
             if e_dono():
+                _detidos_nas_linhas(linhas, etfs, estado)               # V507
                 t212_precos_nas_linhas(list(linhas) + list(etfs))       # V495
             acertar_t212(linhas, etfs)
         QUADRO = dados_posicao(linhas, etfs)
