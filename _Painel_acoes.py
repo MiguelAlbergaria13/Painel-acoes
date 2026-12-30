@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V498", "29/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V499", "30/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -10587,7 +10587,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -21062,6 +21062,7 @@ def nglob_todos(*listas):
 # ---------------------------------------------------------------- V276: nova abordagem (Rentabilidade + mínimos)
 FOLHA_PAR = "Critérios"                                # V284 (era «Parâmetros»)
 FICH_PAR = os.path.join(PASTA_AUX, BASE + "_parametros.json")
+FICH_PAR_MUDAR = os.path.join(PASTA_AUX, BASE + "_mudar_criterios.json")   # V499
 PAR_LINHAS = [("m6", "mom6", "Subida em 6 meses: mínimo (%)", True),             # V278
               ("m1", "val1", "Subida em 1 ano: mínimo (%)", True),
               ("m5", "val5", "Subida média por ano em 5 anos: mínimo (%/ano)", True),
@@ -21084,9 +21085,9 @@ PAR_CURTO = {"m6": "Sub 6 meses", "m1": "Sub 1 ano", "m5": "Sub méd 5 anos", "m
              "mh": "Nota Neg./Preço", "mn": "Qualidade", "mq": "Saúde Finan.", "mg": "Nota Global", "mr": "Rentab.",
              "vx": "Volatilidade", "bx": "Beta"}
 PAR_CAMPO_E = {}                                      # V282: (campo diferente nos ETFs, se for preciso)                                      # V279: critérios que são máximos (o valor tem de ser ≤)
-PAR_PADRAO = {   # V487/V494: por defeito = os critérios do Miguel em 29/12/2026 (V494: volatilidade 50% / 35%; antes: os de 04/12/2026)
-    "a": {"m6": -0.15, "m1": -0.075, "m5": 0.15, "m10": 0.12, "ms": 0.11, "mt": 0.8, "mp": 3.5, "pj": 1.10, "mh": 3.5, "mn": 3,
-          "mq": 3.5, "mg": 3, "mr": 0.25, "vx": 0.50, "bx": 2},
+PAR_PADRAO = {   # V499: ações: volatilidade 40% e nível de preço 3,25 (estudo de 30/12/2026, pedido pelo Miguel). V487/V494: por defeito = os critérios do Miguel em 29/12/2026 (V494: volatilidade 50% / 35%; antes: os de 04/12/2026)
+    "a": {"m6": -0.15, "m1": -0.075, "m5": 0.15, "m10": 0.12, "ms": 0.11, "mt": 0.8, "mp": 3.25, "pj": 1.10, "mh": 3.5, "mn": 3,
+          "mq": 3.5, "mg": 3, "mr": 0.25, "vx": 0.40, "bx": 2},
     "e": {"m6": -0.005, "m1": -0.05, "m5": 0.10, "m10": 0.10, "ms": 0.10, "mt": 1.0, "mp": None, "pj": 1.05, "mh": 3, "mn": None,
           "mq": None, "mg": 3, "mr": 0.15, "vx": 0.35, "bx": 2}, "x_tend": ""}
 PAR = json.loads(json.dumps(PAR_PADRAO))
@@ -21105,6 +21106,37 @@ def _par_carregar_json():
         PAR["crit"] = g["crit"]
 
 
+def _par_mudar_uma_vez(ex, r):
+    """V499: mudança pedida dos critérios, uma só vez: {"a": {"vx": [antes, depois]}} no ficheiro FICH_PAR_MUDAR. Só muda a célula
+    que ainda tem o valor de antes; depois de gravar na folha, o ficheiro apaga-se e a folha volta a mandar."""
+    g = _ler_json(FICH_PAR_MUDAR, {}) or {}
+    if not g:
+        return r
+    r, ops, feito = [list(l) for l in r], [], []
+    for i_, lin in enumerate(r):
+        for k, _, rot, _ in PAR_LINHAS:
+            if txt(lin[0]) != rot:
+                continue
+            for j_, t, c_, f_ in ((1, "a", "C", "F"), (2, "e", "D", "G")):
+                m_ = (g.get(t) or {}).get(k)
+                x_ = _num_ou(lin[j_])
+                if m_ and x_ is not None and abs(x_ - m_[0]) < 1e-9:
+                    lin[j_] = m_[1]
+                    ops += [{"op": "escrever", "folha": FOLHA_PAR, "rng": f"{cc_}{5 + i_}", "valores": [[m_[1]]]} for cc_ in (c_, f_)]
+                    feito.append(f"{rot}: {m_[0]:g} → {m_[1]:g}")
+    try:
+        if ops:
+            if getattr(ex, "modo", "") not in ("pywin32", "ps"):
+                return r                                 # livro fechado: já conta; grava-se na folha da próxima vez
+            ex.ops(ops, guardar=True)
+            print("Critérios mudados: " + "; ".join(feito))
+            registo("critérios mudados: " + "; ".join(feito))
+        os.remove(FICH_PAR_MUDAR)
+    except Exception as e_:
+        print("   aviso: folha Critérios:", e_)
+    return r
+
+
 def carregar_par(ex=None):
     """V276: lê os critérios da folha Critérios (vazio = sem mínimo) e guarda-os; sem a folha, ficam os guardados."""
     if _OTIM.get("on") and _OTIM.get("par"):        # V327: otimização: os critérios a experimentar
@@ -21119,6 +21151,7 @@ def carregar_par(ex=None):
     except BaseException:
         return
     lidos = False
+    r = _par_mudar_uma_vez(ex, r)                        # V499
     for i_, lin in enumerate(r):
         nome_ = txt(lin[0])
         if nome_ == PAR_MR_ANT:                      # V472: uma só vez: nome novo e mínimos 20% / 15% (pedido)
