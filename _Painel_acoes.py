@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V501", "30/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V502", "30/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1675,6 +1675,11 @@ def _t212_total_chave_nova(teste=None, perm="Account data", para="o total da con
         if isinstance(e_, KeyboardInterrupt):
             raise
         raise SystemExit(f"a chave nova também não lê {para}: ficou a que estava. {e_}")
+
+
+def _cr_desce(f):
+    """V502: as referências às linhas 12 em diante da própria folha Cart-Res (B12, B22…; não as $B$ das outras) uma linha abaixo."""
+    return re.sub(r"(?<![$A-Za-z!'])B(1[2-9]|[23]\d)(?!\d)", lambda m: f"B{int(m.group(1)) + 1}", f)
 
 
 def _acerto_celulas(soma):
@@ -2987,8 +2992,7 @@ def folha_cart(wb):
     ac_v, ac_n = _acerto_celulas(soma_)                   # V490
     itens = [
         ("Movimentos de dinheiro", None, None),
-        (f"Base em {ate_d}{f' ({ate_nm})' if ate_nm else ''} + depósitos desde então" if ate else "Depósitos",
-         f'=SUMIFS({KH},{KF},"Depósito")' + ((f"+{_CART_BASE['v']}" if _CART_BASE["v"] is not None else f"+SUM({K}!$Y$2:$Y${LAST})") if ate else ""), EUR),     # 11
+        ("Depósitos", f'=SUMIFS({KH},{KF},"Depósito")', EUR),                                 # 11
         ("Levantamentos", f'=SUMIFS({KH},{KF},"Levantamento")', EUR),                         # 12
         ("Capital líquido investido", "=B11+B12", EUR),                                       # 13
         ("Juros sobre o dinheiro", f'=SUMIFS({KH},{KF},"Juros")', EUR),                       # 14
@@ -3016,6 +3020,13 @@ def folha_cart(wb):
         ("Linhas repetidas (mesmo ID)", f'=COUNTIF({K}!$P$2:$P${LAST},">1")', "0"),           # 34
         ("Colunas essenciais não encontradas", f'=COUNTIF({K}!$U$2:$U$9,"")', "0"),           # 36
     ]
+    if ate:                                               # V502: a base numa linha e os depósitos desde então noutra (o resto desce 1)
+        itens = [(lab, _cr_desce(fo) if fo else fo, nf) for lab, fo, nf in itens]
+        itens[1:2] = [(f"Base em {ate_d}{f' ({ate_nm})' if ate_nm else ''}",
+                       f"={_CART_BASE['v']}" if _CART_BASE["v"] is not None else f"=SUM({K}!$Y$2:$Y${LAST})", EUR),
+                      (f"Depósitos (desde {ate_d})", itens[1][1], EUR)]
+        itens[4] = (itens[4][0], "=B11+B12+B13", EUR)
+    cr_ = (lambda c_: _cr_desce(c_)) if ate else (lambda c_: c_)
     r = 10
     for lab, fo, nf in itens:
         wsR[f"A{r}"] = lab
@@ -3030,9 +3041,11 @@ def folha_cart(wb):
             wsR[f"A{r}"].border = wsR[f"B{r}"].border = caixa
         r += 1
     for c_ in ("B13", "B20", "B28", "B29", "B30", "B31"):
+        c_ = cr_(c_)
         wsR[c_].fill = fl("FFF2CC")
-    wsR["C28"], wsR["C28"].font = ac_n, fn(italic=True, size=9, color="595959")
+    wsR[f"C{29 if ate else 28}"], wsR[f"C{29 if ate else 28}"].font = ac_n, fn(italic=True, size=9, color="595959")
     for c_ in ("B26", "B35", "B36"):
+        c_ = cr_(c_)
         wsR.conditional_formatting.add(c_, FormulaRule(formula=[f"{c_}>0"], fill=fl("F8CBAD"),
                                                        font=Font(color="9C0006", bold=True)))
     wsR[f"A{r + 1}"] = ("* Posições sem preço atual entram pelo custo. O dinheiro disponível é estimado pelos movimentos "
@@ -10661,7 +10674,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -12923,10 +12936,13 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True, long
     try:                                          # V490: o acerto com o total da Trading 212
         if not reclassificar and not passada[1] and not passada[2]:
             acertar_t212(folhas[1][1], folhas[2][1])
-            if txt(ex.ops([{"op": "ler", "folha": FOLHA_CR, "rng": "A28"}])[0][0][0]) == TXT_ACERTO:
+            cel_ = [txt(l_[0]) if l_ else "" for l_ in ex.ops([{"op": "ler", "folha": FOLHA_CR, "rng": "A28:A29"}])[0]]
+            if TXT_ACERTO in cel_:                 # V502: linha 29 com a base numa linha à parte
+                l_ac = 28 + cel_.index(TXT_ACERTO)
                 PC_ = lambda c_: f"'{FOLHA_CP}'!${c_}${CART_P0}:${c_}${CART_P0 + CART_NPOS - 1}"
-                v_, n_ = _acerto_celulas(f'B22+B25+SUMIFS({PC_("E")},{PC_("H")},"",{PC_("Q")},"Aberta")')
-                ops.append({"op": "escrever", "folha": FOLHA_CR, "rng": "B28:C28", "valores": [[v_, n_]]})
+                so_ = f'B22+B25+SUMIFS({PC_("E")},{PC_("H")},"",{PC_("Q")},"Aberta")'
+                v_, n_ = _acerto_celulas(_cr_desce(so_) if l_ac == 29 else so_)
+                ops.append({"op": "escrever", "folha": FOLHA_CR, "rng": f"B{l_ac}:C{l_ac}", "valores": [[v_, n_]]})
     except Exception as e:
         print("   aviso: acerto na folha Cart-Res:", e)
     try:                                          # V339 (V501: depois do acerto): a folha Carteira também com os preços de agora
