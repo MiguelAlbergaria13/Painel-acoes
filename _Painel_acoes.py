@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V499", "30/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V500", "30/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -988,6 +988,32 @@ def texto_quadro(tot):
     return "\n".join(ls)
 
 
+CART_CAIXA = "Dinheiro na conta e acerto"
+
+
+def _carteira_caixa(tot):
+    """V500: (dinheiro e acerto pelo valor de compra, pelo valor atual, resultado que não está nos títulos), para os totais dos gráficos
+    serem o capital posto e o total da Trading 212; None sem a conta da Trading 212."""
+    try:
+        k = conta_resumo(mov_guardados())
+        if not k or "rend" not in k or not k.get("cap"):
+            return None
+        c, v = k["cap"] - tot["total"][0], k["saldo"] + (acerto_atual() or 0.0)
+        if c < 0 or v < 0:
+            return None
+        return round(c, 2), round(v, 2), round(v - c, 2)
+    except Exception:
+        return None
+
+
+def _carteira_lp(dados, cx):
+    """Os lucros (do maior para o menor) e depois os prejuízos; V500: com o resto do resultado da conta."""
+    ls = list(dados)
+    if cx and abs(cx[2]) >= 0.01:
+        ls.append(("Vendas / juros / acerto", "", 0.0, 0.0, cx[2], None))
+    return sorted([x for x in ls if x[4] > 0], key=lambda x: -x[4]) + sorted([x for x in ls if x[4] < 0], key=lambda x: x[4])
+
+
 def _carteira_ops(linhas, etfs, ex=None):
     """V339/V436: ↻ PREÇOS: escreve na folha Carteira os valores de agora, nas linhas que a folha já tem (os gráficos
     apontam para elas). Se agora houver menos títulos, as linhas a mais ficam vazias; se houver mais, avisa para
@@ -1028,16 +1054,21 @@ def _carteira_ops(linhas, etfs, ex=None):
     else:
         ops.append({"op": "escrever", "folha": "Carteira", "rng": "A2", "valores": [[
             f"A carteira tem agora {n} títulos (a folha tem lugar para {n_old}): carrega em ▶ ATUALIZAR TUDO para a refazer."]]})
-    for i, k in zip((r_tot + 1, r_tot + 2, r_tot + 3), ("acoes", "etfs", "total")):
+    cx = _carteira_caixa(tot) if col_a and r_tot and len(col_a) > r_tot + 2 and col_a[r_tot + 2] == CART_CAIXA else None   # V500
+    tem_cx = bool(col_a and r_tot and len(col_a) > r_tot + 2 and col_a[r_tot + 2] == CART_CAIXA)
+    for i, k in zip((r_tot + 1, r_tot + 2, r_tot + 3 + tem_cx), ("acoes", "etfs", "total")):
+        mais = cx if cx and k == "total" else (0, 0)
         ops.append({"op": "escrever", "folha": "Carteira", "rng": f"C{i}:D{i}",
-                    "valores": [[round(tot[k][0], 2), round(tot[k][1], 2)]]})
+                    "valores": [[round(tot[k][0] + mais[0], 2), round(tot[k][1] + mais[1], 2)]]})
+    if tem_cx:
+        ops.append({"op": "escrever", "folha": "Carteira", "rng": f"C{r_tot + 3}:D{r_tot + 3}", "valores": [list((cx or (0, 0))[:2])]})
     if r_lp and col_a:                             # V436: a tabela dos lucros e prejuízos (gráfico circular)
         n_lp_old = 0
         for v in col_a[r_lp + 1:]:
             if not v:
                 break
             n_lp_old += 1
-        lp = sorted([x for x in dados if x[4] > 0], key=lambda x: -x[4]) + sorted([x for x in dados if x[4] < 0], key=lambda x: x[4])
+        lp = _carteira_lp(dados, cx)
         if len(lp) <= n_lp_old:
             tl_ = sum(abs(x[4]) for x in lp) or 1.0
             v2 = []
@@ -1089,30 +1120,36 @@ def folha_carteira(wb, linhas, etfs):
     n = len(dados)
     # totais ações vs ETFs
     r0 = 4 + n + 2
+    cx = _carteira_caixa(tot)                          # V500: dinheiro e acerto: os totais iguais aos da Trading 212
+    e_ = 1 if cx else 0
+    mais = cx or (0, 0)
     ws.cell(r0, 1, "Totais").font = Font(bold=True)
     ws.cell(r0, 10, "Beta médio").font = Font(bold=True)
-    for i, k in zip((r0 + 1, r0 + 2, r0 + 3), ("acoes", "etfs", "total")):
+    for i, k in zip((r0 + 1, r0 + 2, r0 + 3 + e_), ("acoes", "etfs", "total")):
         ws.cell(i, 10, tot["beta"].get(k)).number_format = "0.00"
-    ws.cell(r0 + 3, 10).font = Font(bold=True)
-    ws.cell(r0 + 5, 1, "Beta = volatilidade comparada com o mercado (S&P 500): 1 = oscila como o mercado; 1,3 = oscila "
+    ws.cell(r0 + 3 + e_, 10).font = Font(bold=True)
+    ws.cell(r0 + 5 + e_, 1, "Beta = volatilidade comparada com o mercado (S&P 500): 1 = oscila como o mercado; 1,3 = oscila "
                        "30% mais; 0,7 = oscila 30% menos. Beta médio: ponderado pelo valor atual.").font = \
         Font(italic=True, color="595959")
     for i, (nome, k) in enumerate((("Ações", "acoes"), ("ETFs", "etfs")), r0 + 1):
         ws.cell(i, 1, nome)
         ws.cell(i, 3, round(tot[k][0], 2)).number_format = '"€"* #,##0.00'
         ws.cell(i, 4, round(tot[k][1], 2)).number_format = '"€"* #,##0.00'
-    ws.cell(r0 + 3, 1, "Total").font = Font(bold=True)
-    ws.cell(r0 + 3, 3, round(tot["total"][0], 2)).number_format = '"€"* #,##0.00'
-    ws.cell(r0 + 3, 4, round(tot["total"][1], 2)).number_format = '"€"* #,##0.00'
+    if cx:
+        ws.cell(r0 + 3, 1, CART_CAIXA)
+        ws.cell(r0 + 3, 3, cx[0]).number_format = ws.cell(r0 + 3, 4, cx[1]).number_format = '"€"* #,##0.00'
+    ws.cell(r0 + 3 + e_, 1, "Total").font = Font(bold=True)
+    ws.cell(r0 + 3 + e_, 3, round(tot["total"][0] + mais[0], 2)).number_format = '"€"* #,##0.00'
+    ws.cell(r0 + 3 + e_, 4, round(tot["total"][1] + mais[1], 2)).number_format = '"€"* #,##0.00'
     try:                                             # V339: o que entrou de dinheiro e o lucro já realizado
         liq_, real_ = mov_resumo(mov_guardados())
         f_ = lambda x, sinal="": f"{x:{sinal},.2f}".replace(",", " ").replace(".", ",")
-        ws.cell(r0 + 4, 1, f"Compras − vendas (Trading 212, folha Cart-Dados): € {f_(liq_)} · lucro já realizado nas "
+        ws.cell(r0 + 4 + e_, 1, f"Compras − vendas (Trading 212, folha Cart-Dados): € {f_(liq_)} · lucro já realizado nas "
                            f"vendas: € {f_(real_, '+')} · «Compra» acima = custo das ações que tens (preço médio × nº)"
                 ).font = Font(italic=True, size=9, color="595959")
         k_ = conta_resumo(mov_guardados())               # V345: depósitos e levantamentos
         if k_:
-            ws.cell(r0 + 5, 1, f"Depositado € {f_(k_['dep'])}{_base_txt(k_)} − levantado € {f_(k_['lev'])} − despesas € {f_(k_['desp'])}"
+            ws.cell(r0 + 5 + e_, 1, f"Depositado € {f_(k_['dep'])}{_base_txt(k_)} − levantado € {f_(k_['lev'])} − despesas € {f_(k_['desp'])}"
                                f" = capital líquido investido € {f_(k_['cap'])} · dinheiro na conta € {f_(k_['saldo'])}"
                                + (f" · acerto com a Trading 212 € {f_(acerto_atual(), '+')}" if "rend" in k_ and acerto_atual() is not None else "")
                     ).font = Font(italic=True, size=9, color="595959")
@@ -1125,23 +1162,23 @@ def folha_carteira(wb, linhas, etfs):
         dl.numFmt = '"€" #,##0'
         return dl
     p1 = PieChart()
-    p1.title = "Carteira por valor de compra (€ e %)"
+    p1.title = "Carteira por valor de compra (€ e %)" + (" · só os títulos" if cx else "")
     p1.add_data(Reference(ws, min_col=3, min_row=3, max_row=3 + n), titles_from_data=True)
     p1.set_categories(Reference(ws, min_col=1, min_row=4, max_row=3 + n))
     p1.dataLabels = rotulos()
     p1.width, p1.height = 18, 11
     ws.add_chart(p1, "K3")
     p2 = PieChart()
-    p2.title = "Ações vs ETFs (valor de compra, € e %)"
-    p2.add_data(Reference(ws, min_col=3, min_row=r0 + 1, max_row=r0 + 2), titles_from_data=False)
-    p2.set_categories(Reference(ws, min_col=1, min_row=r0 + 1, max_row=r0 + 2))
+    p2.title = "Ações vs ETFs (valor de compra, € e %)" + (" · total = capital posto" if cx else "")
+    p2.add_data(Reference(ws, min_col=3, min_row=r0 + 1, max_row=r0 + 2 + e_), titles_from_data=False)
+    p2.set_categories(Reference(ws, min_col=1, min_row=r0 + 1, max_row=r0 + 2 + e_))
     p2.dataLabels = rotulos()
     p2.width, p2.height = 12, 9
     ws.add_chart(p2, "K26")
     p2a = PieChart()                                    # ao lado: a mesma divisão, mas pelo valor atual
-    p2a.title = "Ações vs ETFs (valor atual, € e %)"
-    p2a.add_data(Reference(ws, min_col=4, min_row=r0 + 1, max_row=r0 + 2), titles_from_data=False)
-    p2a.set_categories(Reference(ws, min_col=1, min_row=r0 + 1, max_row=r0 + 2))
+    p2a.title = "Ações vs ETFs (valor atual, € e %)" + (" · total = Trading 212" if cx else "")
+    p2a.add_data(Reference(ws, min_col=4, min_row=r0 + 1, max_row=r0 + 2 + e_), titles_from_data=False)
+    p2a.set_categories(Reference(ws, min_col=1, min_row=r0 + 1, max_row=r0 + 2 + e_))
     p2a.dataLabels = rotulos()
     p2a.width, p2a.height = 12, 9
     ws.add_chart(p2a, "R26")
@@ -1165,9 +1202,9 @@ def folha_carteira(wb, linhas, etfs):
     ws.add_chart(b, "K45")
     # lucros (verdes) e prejuízos (vermelhos): cada fatia = o lucro ou o prejuízo de um título, em valor absoluto
     from openpyxl.chart.series import DataPoint
-    lp = sorted([x for x in dados if x[4] > 0], key=lambda x: -x[4]) + sorted([x for x in dados if x[4] < 0], key=lambda x: x[4])
+    lp = _carteira_lp(dados, cx)
     if lp:
-        r1 = r0 + 7
+        r1 = r0 + 7 + e_
         ws.cell(r1, 1, "Lucros e prejuízos (gráfico circular)").font = Font(bold=True)
         ws.cell(r1 + 1, 1, "Título").font = ws.cell(r1 + 1, 3, "Lucro / prejuízo (€)").font = Font(bold=True)
         ws.cell(r1 + 1, 4, "Tamanho da fatia (€)").font = Font(bold=True)
@@ -10587,7 +10624,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -13357,12 +13394,15 @@ function graficos(){
   const va=t.filter(x=>x.tp==='Ação').reduce((s,x)=>s+x.a,0), ve=t.filter(x=>x.tp==='ETF').reduce((s,x)=>s+x.a,0);
   const K_=(D.ps&&D.ps.k)||null,sx_=K_&&K_.saldo>0.5?K_.saldo:0,sa_=K_&&K_.rend!=null?(K_.acerto||0):0,  // V432: até ao capital posto (7 802 €…)
     pd_=K_&&K_.cap?K_.cap-ca-ce-(K_.saldo||0):0,
-    ext_=[].concat(pd_>0.5?[{n:'Perdido em vendas',v:pd_,cor:'#bdbdbd'}]:[]).concat(sx_?[{n:'Dinheiro na conta',v:sx_,cor:'#9ccc65'}]:[]),
-    tc_=ext_.length?' · total = capital posto '+eur(K_.cap):'';
+    ac_=sx_&&pd_<=0.5&&Math.abs(pd_)>=0.005&&sx_+pd_>0?pd_:0,       // V500: o que falta (ou sobra) para o total ser o capital posto
+    ext_=[].concat(pd_>0.5?[{n:'Perdido em vendas',v:pd_,cor:'#bdbdbd'}]:[]).concat(sx_?[{n:ac_?'Dinheiro na conta e acerto':'Dinheiro na conta',v:sx_+ac_,cor:'#9ccc65'}]:[]),
+    tc_=ext_.length&&Math.abs(ca+ce+ext_.reduce((s,x)=>s+x.v,0)-K_.cap)<0.02?' · total = capital posto '+eur(K_.cap):'',
+    re_=K_&&K_.rend!=null&&K_.cap?+(va+ve+(K_.saldo||0)+(K_.acerto||0)-K_.cap-(va+ve-ca-ce)).toFixed(2):0,   // V500: resultado da conta que não está nos títulos
+    tl_=Math.abs(re_)>=0.01?t.concat([{n:'Vendas / juros / acerto',c:0,a:re_}]):t;
   return ev_+tarte(t.map(x=>({n:x.n,v:x.c})).concat(ext_),'Carteira por valor de compra (€ e %)'+tc_)
     +tarte([{n:'Ações',v:ca,cor:'#4e79a7'},{n:'ETFs',v:ce,cor:'#f28e2b'}].concat(ext_).filter(x=>x.v),'Ações vs ETFs (valor de compra)'+tc_)
     +tarte([{n:'Ações',v:va,cor:'#4e79a7'},{n:'ETFs',v:ve,cor:'#f28e2b'}].concat(sx_+sa_>0.5?[{n:sa_?'Dinheiro na conta e acerto':'Dinheiro na conta',v:sx_+sa_,cor:'#bdbdbd'}]:[]).filter(x=>x.v),'Ações vs ETFs (valor atual)'+(sa_?' · total = Trading 212':''))
-    +tarte(lucros(t),'Lucros (verde) e prejuízos (vermelho) por título',true)
+    +tarte(lucros(tl_),'Lucros (verde) e prejuízos (vermelho) por título'+(tl_!==t?' · saldo = resultado da conta':''),true)
     +barras(t);
 }
 function lucros(t){
