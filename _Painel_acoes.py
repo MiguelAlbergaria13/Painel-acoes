@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V504", "30/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V506", "30/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1790,6 +1790,29 @@ def _sp500_res(cxs, sp, dia, cap, extra=0.0):
     return round((cash + u * px + extra - cap) / cap, 4) if px and cap > 0 else None
 
 
+def _sitio_rotulo(yfim, larg, alt, x_dir, y_min, y_max, caixas, curvas, cima=False, peso=6):
+    """V505: altura (centro) do valor final do S&P 500: o mais perto possível do fim da linha, de preferência por baixo, sem nunca tapar os
+    outros valores (caixas = [(xa, ya, xb, yb)]) e, se houver espaço, sem cortar as linhas (curvas = [[(x, y)…]])."""
+    xa, xb = x_dir - larg, x_dir
+    linhas = []
+    for c in curvas:
+        for (x1, y1), (x2, y2) in zip(c, c[1:]):
+            if x2 >= xa and x1 <= xb:
+                t = lambda x: y1 + (y2 - y1) * ((x - x1) / (x2 - x1) if x2 > x1 else 0)
+                a, b = t(max(xa, x1)), t(min(xb, x2))
+                linhas.append((min(a, b), max(a, b)))
+    melhor, y = None, y_min + alt / 2
+    while y <= y_max - alt / 2 + 1e-9:
+        c0, c1 = y - alt / 2 - 1, y + alt / 2 + 1
+        nota = abs(y - yfim) + (peso if (y > yfim if cima else y < yfim) else 0)      # V506: cima = de preferência por cima
+        nota += 10000 * sum(xa - 3 < q[2] and xb + 3 > q[0] and c0 < q[3] and c1 > q[1] for q in caixas)
+        nota += 200 * sum(c0 < b and c1 > a for a, b in linhas)
+        if melhor is None or nota < melhor[0]:
+            melhor = (nota, y)
+        y += 1
+    return melhor[1] if melhor else yfim
+
+
 def pos_serie(movs, moedas):
     """V347: com a exportação da Trading 212 (há depósitos): Resultado = (títulos + dinheiro − capital líquido
     investido) ÷ capital líquido investido, dia a dia (o capital é o depositado − levantado até esse dia); TIR da conta
@@ -2356,8 +2379,13 @@ def janela_posicao():
                     ps_ = [(xv(i), yv(p[3])) for i, p in enumerate(serie) if len(p) > 3 and isinstance(p[3], (int, float))]
                     for (xa, ya), (xb, yb) in zip(ps_, ps_[1:]):
                         cv.create_line(xa, ya, xb, yb, fill="#f28c00", width=2, dash=(6, 4))
-                    cv.create_text(x0 + 2, 23, text="╍ S&P 500 (comprando os mesmos valores nos mesmos dias)", fill="#f28c00",
-                                   anchor="nw", font=("Segoe UI", 9, "bold"))
+                    leg_ = cv.create_text(x0 + 2, 23, text="╍ S&P 500 (comprando os mesmos valores nos mesmos dias)", fill="#f28c00",
+                                          anchor="nw", font=("Segoe UI", 9, "bold"))
+                rot_cx = []                                # V505: onde ficaram os valores escritos no gráfico
+                curv_ = [[(xv(i), yv(p[kk])) for i, p in enumerate(serie) if len(p) > kk and isinstance(p[kk], (int, float))] for kk in (3, 1, 2)]
+                # V506: linhas perto uma da outra no fim e o S&P 500 acima: o valor dele por cima e o meu por baixo
+                sp_cima = bool(curv_[0] and curv_[1] and -1 <= curv_[1][-1][1] - curv_[0][-1][1] < 34
+                               and [p[3] for p in serie if len(p) > 3 and isinstance(p[3], (int, float))][-1] >= serie[-1][1])
                 VERDE_, VERM_ = "#2e7d32", "#c62828"      # V242: positivos a verde, negativos a vermelho
                 for kk, larg_, tr_ in ((1, 3, None), (2, 2, (5, 3))):   # Resultado: cheio, mais grosso; TIR: tracejado
                     pts = [(xv(i), p[kk]) for i, p in enumerate(serie) if isinstance(p[kk], (int, float))]
@@ -2378,9 +2406,22 @@ def janela_posicao():
                             if (cor_ == VERDE_ and vm > 0) or (cor_ == VERM_ and vm < 0):
                                 cv.create_oval(xm - 4, yv(vm) - 4, xm + 4, yv(vm) + 4, fill=cor_, outline="white")
                                 d_ = serie[[i2 for i2, p in enumerate(serie) if isinstance(p[1], (int, float))][i_]][0]
-                                cv.create_text(min(max(xm, x0 + 60), x1 - 60), yv(vm) + (-11 if vm > 0 else 11),
+                                rot_ = cv.create_text(min(max(xm, x0 + 60), x1 - 60), yv(vm) + (-11 if vm > 0 else 11),
                                                text=f"{vm:+.2%} ({d_[8:10]}/{d_[5:7]}/{d_[2:4]})".replace(".", ","),
                                                fill=cor_, font=("Segoe UI", 8, "bold"))
+                                bx_ = cv.bbox(rot_)
+                                if sp_cima and vm > 0 and bx_[2] > x1 - 130:      # V506
+                                    cv.move(rot_, 0, _sitio_rotulo(yv(vm), bx_[2] - bx_[0], bx_[3] - bx_[1], bx_[2], 22, y1 - 1,
+                                                                   [(xm - 5, yv(vm) - 5, xm + 5, yv(vm) + 5)], curv_, peso=60) - (bx_[1] + bx_[3]) / 2)
+                                rot_cx.append((xm - 5, yv(vm) - 5, xm + 5, yv(vm) + 5))
+                                rot_cx.append(cv.bbox(rot_))
+                if tem_sp and ps_:                         # V505: o valor final do S&P 500, sem tapar os outros
+                    fim_ = [p[3] for p in serie if len(p) > 3 and isinstance(p[3], (int, float))][-1]
+                    t_sp = cv.create_text(x1 - 2, y0, text=f"S&P 500 {fim_:+.2%}".replace(".", ","), anchor="e", fill="#f28c00",
+                                          font=("Segoe UI", 8, "bold"))
+                    b_ = cv.bbox(t_sp)
+                    cv.coords(t_sp, x1 - 2, _sitio_rotulo(ps_[-1][1], b_[2] - b_[0], b_[3] - b_[1], x1 - 2, 22, y1 - 1, rot_cx + [cv.bbox(leg_)], curv_,
+                                                             cima=sp_cima, peso=60 if sp_cima else 6))
                 for i in sorted({0, n // 2, n - 1}):
                     d_ = serie[i][0]
                     cv.create_text(xv(i), y1 + 10, text=f"{d_[8:10]}/{d_[5:7]}/{d_[:4]}", font=("Segoe UI", 8),
@@ -10724,7 +10765,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -13468,15 +13509,31 @@ function evolucao(){                           // V243: Resultado e TIR da folha
   for(let k=lo;k<=hi+st/2;k+=st){const z=Math.abs(k)<st/2;g+=`<line x1="${x0}" x2="${x1}" y1="${yv(k)}" y2="${yv(k)}" stroke="${z?'#999':'#e6e6e6'}"/><text x="${x0-3}" y="${yv(k)+3}" font-size="8" text-anchor="end" fill="#595959">${z?'0%':(k>0?'+':'')+num(k*100,st<0.01?1:0)+'%'}</text>`;}
   const sp_=S.map((p,i)=>[xv(i),p[3]]).filter(p=>p[1]!=null);        // V498: S&P 500 com os mesmos valores nos mesmos dias
   if(sp_.length>1)g+=`<polyline fill="none" stroke="#f28c00" stroke-width="1.8" stroke-dasharray="6 4" points="${sp_.map(p=>p[0].toFixed(1)+','+yv(p[1]).toFixed(1)).join(' ')}"/>`;
+  const cur_=[3,1,2].map(k=>S.map((p,i)=>[xv(i),p[k]]).filter(p=>p[1]!=null).map(p=>[p[0],yv(p[1])]));
+  const sitio=(yf,lg,xd,cxs,cima,peso)=>{const xa=xd-lg,al=10,ls=[];         // V505/V506: altura livre mais perto, sem tapar os outros valores
+    for(const c of cur_)for(let i=1;i<c.length;i++){const [p1,q1]=c[i-1],[p2,q2]=c[i];if(p2<xa||p1>xd)continue;const t=x=>q1+(q2-q1)*(p2>p1?(x-p1)/(p2-p1):0),
+      a=t(Math.max(xa,p1)),b=t(Math.min(xd,p2));ls.push([Math.min(a,b),Math.max(a,b)]);}
+    let mel=null;
+    for(let y=al/2+1;y<=y1-1-al/2;y++){const c0=y-al/2-1,c1=y+al/2+1;let nt=Math.abs(y-yf)+((cima?y>yf:y<yf)?peso:0);
+      cxs.forEach(q=>{if(xa-3<q[2]&&xd+3>q[0]&&c0<q[3]&&c1>q[1])nt+=10000;});ls.forEach(q=>{if(c0<q[1]&&c1>q[0])nt+=200;});
+      if(!mel||nt<mel[0])mel=[nt,y];}
+    return mel?mel[1]:yf;};
+  const dy_=sp_.length>1&&cur_[1].length?cur_[1][cur_[1].length-1][1]-yv(sp_[sp_.length-1][1]):-9,        // V506: perto e o S&P 500 acima
+    spc_=dy_>=-1&&dy_<26&&sp_[sp_.length-1][1]>=S[n-1][1];
+  const cx_=[];                                                       // V505: onde ficam os valores escritos no gráfico
   for(const [kk,lw,da] of [[1,2.6,''],[2,1.6,'4 3']]){
     const pts=S.map((p,i)=>[xv(i),p[kk]]).filter(p=>p[1]!=null);
     for(let i=1;i<pts.length;i++){const [xa,va]=pts[i-1],[xb,vb]=pts[i];let sg=[[xa,va,xb,vb]];
       if((va>=0)!==(vb>=0)){const xz=xa+(xb-xa)*(0-va)/(vb-va);sg=[[xa,va,xz,0],[xz,0,xb,vb]];}
       for(const [p1,v1,p2,v2] of sg)g+=`<line x1="${p1}" y1="${yv(v1)}" x2="${p2}" y2="${yv(v2)}" stroke="${(v1+v2)/2>=0?VD:VM}" stroke-width="${lw}"${da?` stroke-dasharray="${da}"`:''}/>`;}
     if(kk===1&&pts.length){let ip=0,im=0;pts.forEach((p,i)=>{if(p[1]>pts[ip][1])ip=i;if(p[1]<pts[im][1])im=i;});
-      for(const [i,c] of [[ip,VD],[im,VM]]){const [x,v]=pts[i];if((c===VD&&v>0)||(c===VM&&v<0))
-        g+=`<circle cx="${x}" cy="${yv(v)}" r="3.5" fill="${c}" stroke="#fff"/><text x="${Math.min(Math.max(x,x0+30),x1-30)}" y="${yv(v)+(v>0?-6:12)}" font-size="8.5" font-weight="700" text-anchor="middle" fill="${c}">${(v>0?'+':'')+num(v*100,2)}%</text>`;}}
+      for(const [i,c] of [[ip,VD],[im,VM]]){const [x,v]=pts[i];if((c===VD&&v>0)||(c===VM&&v<0)){
+        const xt=Math.min(Math.max(x,x0+30),x1-30),yb=spc_&&v>0&&xt+21>x1-95?sitio(yv(v),42,xt+21,[[x-4,yv(v)-4,x+4,yv(v)+4]],false,60)+3:yv(v)+(v>0?-6:12);cx_.push([xt-21,yb-8,xt+21,yb+2],[x-4,yv(v)-4,x+4,yv(v)+4]);
+        g+=`<circle cx="${x}" cy="${yv(v)}" r="3.5" fill="${c}" stroke="#fff"/><text x="${Math.min(Math.max(x,x0+30),x1-30)}" y="${yb}" font-size="8.5" font-weight="700" text-anchor="middle" fill="${c}" stroke="#fff" stroke-width="2.5" paint-order="stroke">${(v>0?'+':'')+num(v*100,2)}%</text>`;}}}
   }
+  if(sp_.length>1){                          // V505: o valor final do S&P 500: perto do fim da linha, de preferência por baixo, sem tapar os outros
+    const fv=sp_[sp_.length-1][1],yf=yv(fv),tx='S&amp;P 500 '+(fv>=0?'+':'')+num(fv*100,2)+'%',ym=sitio(yf,(tx.length-4)*4.9,x1,cx_,spc_,spc_?60:6);
+    g+=`<text x="${x1}" y="${ym+3}" font-size="8.5" font-weight="700" text-anchor="end" fill="#f28c00" stroke="#fff" stroke-width="2.5" paint-order="stroke">${tx}</text>`;}
   const d0=S[0][0],d1=S[n-1][0],fd=d=>d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(2,4);
   g+=`<text x="${x0}" y="${H-4}" font-size="8" fill="#595959">${fd(d0)}</text><text x="${x1}" y="${H-4}" font-size="8" fill="#595959" text-anchor="end">${fd(d1)}</text>`;
   const ul=S[n-1],cr=v=>v>=0?VD:VM,T=P.t||{};
