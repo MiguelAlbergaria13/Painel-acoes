@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V500", "30/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V501", "30/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1021,6 +1021,7 @@ def _carteira_ops(linhas, etfs, ex=None):
     import copy
     la_, le_ = [copy.copy(d) for d in linhas], [copy.copy(d) for d in etfs]
     ls_ = la_ + le_
+    _acerto_rever(la_, le_)                            # V501
     tot = totais_carteira(la_, le_)
     dados = []
     for d in ls_:
@@ -1097,6 +1098,7 @@ def folha_carteira(wb, linhas, etfs):
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F3B57")
         c.alignment = Alignment(horizontal="center", wrap_text=True)
     dados = []
+    _acerto_rever(linhas, etfs)                         # V501: com os valores que vão mesmo para a folha
     tot = totais_carteira(linhas, etfs)                 # (também completa os betas em falta)
     for d in list(linhas) + list(etfs):
         carteira(d)
@@ -1462,6 +1464,9 @@ def _t212_mapa():
     return T212_MAPA_SRV or _ler_json(FICH_T212_MAPA, {}) or {}
 
 
+_SUF_EURO = (".DE", ".F", ".SG", ".MU", ".BE", ".DU", ".HM", ".HA", ".PA", ".AS", ".BR", ".MI", ".MC", ".LS", ".HE", ".IR", ".VI", ".AT")
+
+
 def t212_precos_detidos(linhas, precos):
     """V495 (pedido do Miguel): os títulos que ele tem passam a ter o preço da Trading 212: o valor de cada posição em euros
     (com o câmbio dela) ÷ nº de ações, na moeda da linha. precos = {ticker: (preço, hora, fecho anterior)}, do Yahoo: muda
@@ -1498,6 +1503,8 @@ def t212_precos_detidos(linhas, precos):
                 continue
             if txt(d.get("moeda")) != "EUR" and not (txt(d.get("moeda_alt")) == "EUR" and d.get("fx_alt")):
                 cambios_alt([d])
+            if not txt(d.get("moeda")) and t.upper().endswith(_SUF_EURO):      # V501: o Yahoo não respondeu a este título
+                d["moeda"] = "EUR"
             fx = 1.0 if txt(d.get("moeda")) == "EUR" else d.get("fx_alt") if txt(d.get("moeda_alt")) == "EUR" else None
             y = p0[0] if p0 else d.get("preco")
             if not isinstance(fx, (int, float)) or fx <= 0:
@@ -1568,11 +1575,40 @@ def t212_precos_nas_linhas(linhas):
                 recalcular(d, *pr[t])
 
 
+def _acerto_rever(linhas, etfs):
+    """V501: a diferença para o total da Trading 212 lido nesta corrida, outra vez, com os valores que vão para a folha e para a app: um
+    título sem preço na altura da leitura (Yahoo sem resposta) que o recebeu depois contava duas vezes. Sem internet."""
+    try:
+        t = _ACERTO.get("vivo")
+        if t is None or os.environ.get("PAINEL_SERVIDOR"):
+            return
+        k = conta_resumo(mov_guardados() or [])
+        if not k or "rend" not in k:
+            return
+        g = _ler_json(FICH_ACERTO, {}) or {}
+        dif = round(t - totais_carteira(linhas, etfs)["total"][1] - k["saldo"], 2)
+        if abs(dif - (g.get("acerto") or 0.0)) < 0.005:
+            return
+        registo(f"acerto com a Trading 212 revisto: {fmt_eur(g.get('acerto') or 0.0, True)} → {fmt_eur(dif, True)}")
+        g["acerto"] = dif
+        g.setdefault("dias", {})[datetime.now().date().isoformat()] = dif
+        _gravar_json(FICH_ACERTO, g)
+        q = QUADRO if isinstance(QUADRO, dict) else None
+        if q and isinstance(q.get("conta"), dict) and "rend" in q["conta"]:      # (o mesmo dicionário vai para a app)
+            ta, te = (totais_carteira(linhas, etfs)[x] for x in ("acoes", "etfs"))
+            q["conta"]["acerto"] = dif
+            q["acoes"], q["etfs"], q["total"] = ta, te, (q["conta"]["cap"], round(t, 2))
+            gravar_posicao(q)
+    except Exception as e_:
+        registo(f"aviso: acerto não revisto: {e_}")
+
+
 def acertar_t212(linhas, etfs):
     """V490 (↻ PREÇOS, ▶ ATUALIZAR e ⬇ IMPORTAR): lê o total da conta e guarda a diferença para as contas do painel. Uma diferença
     grande (mais de 2% da conta) sem importação costuma ser um depósito ou levantamento por importar: contava como ganho ou
     perda, por isso fica o acerto anterior e avisa-se. Depois de importar aplica-se sempre. Nunca faz parar a atualização."""
     imp, _ACERTO["importou"] = _ACERTO["importou"], False
+    _ACERTO["vivo"] = None                               # V501
     try:
         if os.environ.get("PAINEL_SERVIDOR") or not _t212_tem_chave():
             return
@@ -1595,6 +1631,7 @@ def acertar_t212(linhas, etfs):
             m_ = (f"acerto com a Trading 212: diferença grande ({fmt_eur(dif, True)}): pode haver um depósito ou levantamento por "
                   "importar. Fica o acerto anterior; carrega em ⬇ IMPORTAR DA TRADING 212 (folha Cart-Res)")
         else:
+            _ACERTO["vivo"] = float(t)                   # V501: a conta bate: pode rever-se com os valores finais
             g["acerto"] = dif
             g.setdefault("dias", {})[datetime.now().date().isoformat()] = dif
             g.setdefault("totais", {})[datetime.now().date().isoformat()] = round(t, 2)       # V495: para o gráfico
@@ -10624,7 +10661,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -12883,10 +12920,6 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True, long
             ops += _sm_ops(sinal_mercado())
     except Exception as e:
         registo(f"sinal de mercado: {e}")
-    try:                                          # V339: a folha Carteira também com os preços de agora
-        ops += _carteira_ops(folhas[1][1], folhas[2][1], ex)
-    except Exception as e:
-        print("   aviso: folha Carteira:", e)
     try:                                          # V490: o acerto com o total da Trading 212
         if not reclassificar and not passada[1] and not passada[2]:
             acertar_t212(folhas[1][1], folhas[2][1])
@@ -12896,6 +12929,10 @@ def atualizar_precos(reclassificar=False, ganhos=False, aviso_passada=True, long
                 ops.append({"op": "escrever", "folha": FOLHA_CR, "rng": "B28:C28", "valores": [[v_, n_]]})
     except Exception as e:
         print("   aviso: acerto na folha Cart-Res:", e)
+    try:                                          # V339 (V501: depois do acerto): a folha Carteira também com os preços de agora
+        ops += _carteira_ops(folhas[1][1], folhas[2][1], ex)
+    except Exception as e:
+        print("   aviso: folha Carteira:", e)
     try:                                          # V436: o dinheiro na conta (Q6:U6) também no ↻ PREÇOS
         k_cx = conta_resumo(mov_guardados() or [])
         if k_cx and "saldo" in k_cx:
