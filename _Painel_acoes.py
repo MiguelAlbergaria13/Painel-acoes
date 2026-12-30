@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V503", "30/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V504", "30/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -2237,8 +2237,16 @@ def janela_posicao():
         for i, (nome, k) in enumerate(linhas_r, 1):
             if k in ("caixa", "acerto"):                 # V347: só o valor (o dinheiro não tem lucro); V490: o acerto
                 sx_ = dp["conta"]["saldo" if k == "caixa" else "acerto"]
-                for j, v in enumerate((nome, "", f"{sx_ / at_:.1%}".replace(".", ","), fmt_eur(sx_), "", "", "", "")):
-                    ttk.Label(res, text=v, font=("Segoe UI", 10), anchor="e" if j else "w").grid(
+                # V504: também na coluna do investido, para a soma dar o capital: o dinheiro e, no acerto, o que falta (o custo
+                # dos títulos comprados antes do recomeço não é o valor com que entraram na base; vendas, juros…)
+                falta_ = round(round(ct, 2) - sum(round(dp[x][0], 2) for x in ("acoes", "etfs")) - round(dp["conta"]["saldo"], 2), 2) + 0.0
+                tem_ac = dp["conta"].get("acerto") is not None
+                iv_ = round(sx_, 2) + (0 if tem_ac else falta_) if k == "caixa" else falta_
+                l_ = round(sx_ - iv_, 2)
+                for j, v in enumerate((nome, fmt_eur(iv_), f"{sx_ / at_:.1%}".replace(".", ","), fmt_eur(sx_),
+                                       fmt_eur(l_, True) if abs(l_) >= 0.005 else "", "", "", "")):
+                    ttk.Label(res, text=v, font=("Segoe UI", 10), anchor="e" if j else "w",
+                              foreground=(verde if l_ >= 0 else verm) if j == 4 else None).grid(
                         row=i, column=j, sticky="ew", padx=6, pady=1)
                 continue
             c, a = dp[k]
@@ -10716,7 +10724,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
