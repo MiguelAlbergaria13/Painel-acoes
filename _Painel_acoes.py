@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V509", "31/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V510", "31/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1788,34 +1788,61 @@ def _sp500_eur(ini, fim):
     return None
 
 
-def _sp500_res(cxs, sp, dia, cap, extra=0.0):
-    """V498: o resultado da conta nesse dia se cada compra tivesse sido do S&P 500 (o mesmo valor em €, no mesmo dia) e cada venda
-    tirasse o mesmo valor. Depósitos, levantamentos e juros iguais; os dividendos do S&P 500 já estão na cotação."""
+def _sp500_passos(cxs, sp, tab):
+    """V510: [(dia, unidades, dinheiro)] da conta de comparação, toda em S&P 500, com as mesmas decisões em proporção: em cada dia conta o
+    saldo das compras e vendas (trocar um título por outro não mexe no S&P 500). Vender x% dos meus títulos = vender x% do S&P 500; usar y% do
+    meu dinheiro parado = usar y% do dinheiro dela. Depósitos, levantamentos e juros iguais; os dividendos já estão na cotação."""
     import pandas as pd
-    u = cash = 0.0
-    def preco(d_):
-        i = int(sp.index.searchsorted(d_, side="right"))
-        return float(sp.iloc[i - 1]) if i else None
+    por_dia, q, passos = {}, {}, []
     for m in cxs:
-        d_ = pd.Timestamp(m["data"])
-        if d_ > dia:
-            break
-        v, op = m.get("caixa") or 0.0, m.get("op")
-        if op in ("Compra", "Venda") and m.get("ticker") and m.get("qtd"):
-            px = preco(d_)
+        por_dia.setdefault(pd.Timestamp(m["data"]).normalize(), []).append(m)
+    u = cash = meu = 0.0
+    for d_ in sorted(por_dia):
+        liq = 0.0                                      # > 0: comprei mais do que vendi
+        for m in por_dia[d_]:
+            v, op = m.get("caixa") or 0.0, m.get("op")
+            if op in ("Compra", "Venda") and m.get("ticker") and m.get("qtd"):
+                q[m["ticker"]] = q.get(m["ticker"], 0.0) + (-1 if op == "Venda" else 1) * m["qtd"]
+                liq -= v
+            else:
+                meu += v
+                cash += v if op != "Dividendo" else 0.0
+        if abs(liq) > 0.005:
+            i = int(sp.index.searchsorted(d_ + timedelta(days=1), side="left"))
+            px = float(sp.iloc[i - 1]) if i else None
             if not px:
                 return None
-            if op == "Compra":
-                u += -v / px
-                cash += v
+            if liq > 0:
+                tem = max(meu, 0.0)                    # o que faltar no meu dinheiro (depósito registado depois) entra em euros
+                c_ = cash * min(1.0, liq / tem) + max(0.0, liq - tem) if tem > 0 else liq
+                u += c_ / px
+                cash -= c_
             else:
-                v = min(v, u * px)
-                u -= v / px
-                cash += v
-        elif op != "Dividendo":
-            cash += v
-    px = preco(dia)
-    return round((cash + u * px + extra - cap) / cap, 4) if px and cap > 0 else None
+                lin = tab.loc[tab.index <= d_] if tab is not None else ()
+                vivos = {t: x for t, x in q.items() if x > 1e-6}
+                ps_ = {t: float(lin.iloc[-1][t]) for t in vivos if t in tab.columns and pd.notna(lin.iloc[-1][t])} if len(lin) else {}
+                if len(ps_) == len(vivos):
+                    f = min(1.0, -liq / (sum(x * ps_[t] for t, x in vivos.items()) - liq))
+                else:                                  # sem cotação de algum: o mesmo valor em euros
+                    f = min(1.0, -liq / (u * px)) if u > 0 else 0.0
+                cash += u * f * px
+                u -= u * f
+            meu -= liq
+        passos.append((d_, u, cash))
+    return passos
+
+
+def _sp500_res(passos, sp, dia, cap, extra=0.0):
+    """V498/V510: o resultado nesse dia da conta de comparação (S&P 500 com as minhas compras e vendas em proporção)."""
+    if not passos or cap <= 0:
+        return None
+    u = cash = 0.0
+    for d_, u_, c_ in passos:
+        if d_ > dia:
+            break
+        u, cash = u_, c_
+    i = int(sp.index.searchsorted(dia, side="right"))
+    return round((cash + u * float(sp.iloc[i - 1]) + extra - cap) / cap, 4) if i else None
 
 
 def _sitio_rotulo(yfim, larg, alt, x_dir, y_min, y_max, caixas, curvas, cima=False, peso=6):
@@ -1878,6 +1905,7 @@ def pos_serie(movs, moedas):
     cxs = sorted(cxs, key=lambda m: m["data"])
     out = []
     sp = _sp500_eur(ini, fim) if ms else None              # V498
+    sp_p = _sp500_passos(cxs, sp, tab) if sp is not None else None            # V510
     tot_t212 = (_ler_json(FICH_ACERTO, {}) or {}).get("totais") or {}        # V495
     for dia in dias:
         q, cash, cap, fl = {}, 0.0, 0.0, []
@@ -1907,7 +1935,7 @@ def pos_serie(movs, moedas):
         out.append([dia.date().isoformat(), round((val + cash - cap) / cap, 4),
                     round(tir, 4) if isinstance(tir, (int, float)) else None])
         if sp is not None:                                 # V498
-            out[-1].append(_sp500_res(cxs, sp, dia, cap, acerto_no_dia(dia.date().isoformat())))
+            out[-1].append(_sp500_res(sp_p, sp, dia, cap, acerto_no_dia(dia.date().isoformat())))
     if out and any(m.get("inicio") for m in cxs):         # V487: o ponto de partida (0%)
         out.insert(0, [ini.date().isoformat(), 0.0, None] + ([0.0] if sp is not None else []))
     tirs = {}
@@ -2407,7 +2435,7 @@ def janela_posicao():
                     ps_ = [(xv(i), yv(p[3])) for i, p in enumerate(serie) if len(p) > 3 and isinstance(p[3], (int, float))]
                     for (xa, ya), (xb, yb) in zip(ps_, ps_[1:]):
                         cv.create_line(xa, ya, xb, yb, fill="#f28c00", width=2, dash=(6, 4))
-                    leg_ = cv.create_text(x0 + 2, 23, text="╍ S&P 500 (comprando os mesmos valores nos mesmos dias)", fill="#f28c00",
+                    leg_ = cv.create_text(x0 + 2, 23, text="╍ S&P 500 (as mesmas compras e vendas, em proporção)", fill="#f28c00",
                                           anchor="nw", font=("Segoe UI", 9, "bold"))
                 rot_cx = []                                # V505: onde ficaram os valores escritos no gráfico
                 curv_ = [[(xv(i), yv(p[kk])) for i, p in enumerate(serie) if len(p) > kk and isinstance(p[kk], (int, float))] for kk in (3, 1, 2)]
@@ -10801,7 +10829,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505", "V506", "V507", "V508") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505", "V506", "V507", "V508", "V509") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -13747,7 +13775,7 @@ function evolucao(){                           // V243: Resultado e TIR da folha
   return `<div class="card"><b>Evolução: Resultado (━) e TIR por ano (╍)</b>
   <div style="font-size:12px;font-weight:700;margin:4px 0"><span style="color:${cr(ul[1])}">Resultado ${(ul[1]>=0?'+':'')+num(ul[1]*100,2)}%</span>${ul[2]!=null?` · <span style="color:${cr(ul[2])}">TIR ${(ul[2]>=0?'+':'')+num(ul[2]*100,2)}%/ano</span>`:''}</div>
   <div style="font-size:11px;margin-bottom:4px">TIR: ${[lin('ações','acoes'),lin('ETFs','etfs'),lin('total','total')].filter(x=>x).join(' · ')||'–'}</div>
-  ${sp_.length>1?'<div style="font-size:11px;font-weight:700;color:#f28c00;margin-bottom:4px">╍ S&amp;P 500 (comprando os mesmos valores nos mesmos dias)</div>':''}
+  ${sp_.length>1?'<div style="font-size:11px;font-weight:700;color:#f28c00;margin-bottom:4px">╍ S&amp;P 500 (as mesmas compras e vendas, em proporção)</div>':''}
   <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${g}</svg>
   <div style="display:flex;gap:6px;justify-content:flex-end">${['Automática','±50%','±100%'].map((t,i)=>`<button style="border:1px solid #c9ccd1;border-radius:6px;padding:3px 8px;font-size:12px;background:${ESCG===i?'#1f3b57':'#fff'};color:${ESCG===i?'#fff':'#1f3b57'}" onclick="ESCG=${i};try{localStorage.setItem('escg',${i})}catch(e){};mostrar()">${t}</button>`).join('')}</div></div>`;
 }
