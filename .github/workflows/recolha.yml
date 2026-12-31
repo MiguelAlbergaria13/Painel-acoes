@@ -1,0 +1,73 @@
+name: recolha
+
+on:
+  schedule:
+    # 5:30, 11:30 e 22:30 de Lisboa: a 1.a linha vale no inverno, a 2.a no verao (hora UTC)
+    - cron: '30 5,11,22 * * *'
+    - cron: '30 4,10,21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: recolha
+  cancel-in-progress: false
+
+jobs:
+  recolha:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - name: Ver a hora de Lisboa
+        id: hora
+        run: |
+          CERTO='30 5,11,22 * * *'
+          [ "$(TZ=Europe/Lisbon date +%z)" = "+0100" ] && CERTO='30 4,10,21 * * *'
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "${{ github.event.schedule }}" = "$CERTO" ]; then
+            echo "faz=sim" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.hora.outputs.faz == 'sim'
+
+      - name: Recuperar a recolha anterior
+        if: steps.hora.outputs.faz == 'sim'
+        run: |
+          if git fetch -q --depth 1 origin recolha 2>/dev/null; then
+            git show FETCH_HEAD:recolha.enc > recolha.enc 2>/dev/null || rm -f recolha.enc
+          fi
+          if git fetch -q --depth 1 origin gh-pages 2>/dev/null; then
+            for f in _Painel_acoes_bolsas.json _Painel_acoes_composicao_etfs.json _Painel_acoes_acoes_dos_etfs.json; do
+              git show "FETCH_HEAD:$f" > "$f" 2>/dev/null || rm -f "$f"
+            done
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.hora.outputs.faz == 'sim'
+        with:
+          python-version: '3.12'
+
+      - name: Instalar
+        if: steps.hora.outputs.faz == 'sim'
+        run: pip install -q yfinance openpyxl cryptography pandas numpy
+
+      - name: Recolher
+        if: steps.hora.outputs.faz == 'sim'
+        timeout-minutes: 55
+        env:
+          PAINEL_SENHA: ${{ secrets.PAINEL_SENHA }}
+          TZ: Europe/Lisbon
+        run: python _Painel_acoes.py --servidor recolha
+
+      - name: Guardar (cifrado) no ramo recolha, sem historico
+        if: always() && steps.hora.outputs.faz == 'sim'
+        run: |
+          [ -f recolha.enc ] || exit 0
+          mkdir -p /tmp/pub && cp recolha.enc /tmp/pub/ && cd /tmp/pub
+          git init -q -b recolha
+          git config user.name "painel-bot"
+          git config user.email "painel-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "recolha $(date -u +'%d/%m/%Y %H:%M') UTC"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" recolha:recolha
