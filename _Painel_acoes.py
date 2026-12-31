@@ -420,7 +420,7 @@ COLS = _cols + [("moeda_alt", "Moeda alternativa", 6, "txt", "ind"),
                 ("desat", "Não atualizado na última atualização parcial (1)", 5, "geral", "ind"),
                 ("dt_ext", "Atualização extensiva dos dados (data; apagar = atualizar no próximo ▶ ATUALIZAR)", 11, "txt", "ind"),
                 ("dt_res", "Próximos resultados (data)", 11, "txt", "ind")]          # V249
-OCULTAS = ("vis", "pj_tend", "moeda_alt", "fx_alt", "desat", "lp10", "lp5", "val3", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "vol1a", "rec_media", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
+OCULTAS = ("vis", "pj_tend", "moeda_alt", "fx_alt", "desat", "lp10", "lp5", "val3", "inc1a", "r2_1a", "inc6m", "r2_6m", "mm50", "arranque", "sub60", "max1a", "inc60", "rec_a", "rec_e", "rec_media", "so_caro", "nota_sc", "pe_fwd", "etf_caro", "pe_hab",
            "compra", "compra_alt", "compra_pct")     # compra razoável (trigger): já não se usa; fica só a compra máxima   # corr: corretora (escondida por agora; os valores ficam)
 # larguras mais estreitas e letra 9 em algumas colunas
 _LARG = {"decisao": 30, "preco_hora": 10, "pont": 7, "etf_acoes": 7, "etf_desc": 24, "etf_comp": 30, "qual": 6, "saude_n": 6,
@@ -487,7 +487,7 @@ R_COLS = [("p_alvo", "P / P alvo (preço atual ÷ preço-alvo médio dos analist
           ("entra", "Cumpre os critérios (folha Critérios)", 7, "txt", "rent"),
           ("vis", "À vista (filtro da ordenação: sim)", 5, "txt", "rent"),                     # V283 (V325: escondida)
           ("falha", "Critérios que falham (nº da linha na folha Critérios)", 10, "txt", "rent")]   # V325 (V338: 10)
-_mov = ["mom6", "val1", "val5", "val10", "val_sempre", "fator_tend"]   # V278: e os 6 meses
+_mov = ["mom6", "val1", "val5", "val10", "val_sempre", "fator_tend", "vol1a"]   # V508: e a volatilidade do critério   # V278: e os 6 meses
 _movc = [next(c for c in COLS if c[0] == k_) for k_ in _mov]
 _movc = [(k_, h_, 11 if f_ == "pct" else 9, f_, "rent") for k_, h_, w_, f_, g_ in _movc]   # V276: cabem +100%
 _i = [c[0] for c in COLS].index("nota_glob")
@@ -541,7 +541,7 @@ def cambios_alt(linhas):
 assert len({h for _, h, *_ in COLS}) == len(COLS), "há dois cabeçalhos iguais em COLS"
 _v374 = [c for c in COLS if c[0] in ("p_alvo", "pe_v", "pe_rel")]             # V374: as 3 colunas de valorização
 COLS = [c for c in COLS if c[0] not in ("p_alvo", "pe_v", "pe_rel")]           # passam a começar na coluna AY
-COLS = COLS[:50] + _v374 + COLS[50:]
+COLS = COLS[:51] + _v374 + COLS[51:]                                           # V508: AZ (a volatilidade entrou antes)
 COL = {k: j for j, (k, *_) in enumerate(COLS, start=1)}   # chave -> nº da coluna (1 = A)
 # cabeçalhos que mudam na folha ETFs (a mesma coluna, outro texto)
 CAB_ETF = {"nota": "Nota geral ETF (pesos na folha Ponderações)"}
@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V507", "30/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V508", "31/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -10794,7 +10794,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505", "V506") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505", "V506", "V507") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
