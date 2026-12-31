@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V508", "31/12/2026"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V509", "31/12/2026"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -10471,6 +10471,11 @@ def _longo_do_dia(yf, ts, g=None, texto=None):
                     g = {t: v for t, v in pickle.load(f).items() if v.get("dia") == hoje}
             except Exception:
                 g = {}
+        if _RECOLHA["usar"] and REF is None:           # V509: as da recolha automática
+            import numpy as np
+            for t, (h_, lp_, mr_) in _recolha_ler()["lg"].items():
+                if t not in g:
+                    g[t] = {"dia": hoje, "lp": _rec_dec(lp_), "mr": None if mr_ is None else np.array(mr_, dtype="float32")}
         g.update({t: {"dia": hoje, "lp": tuple(v), "mr": LP_MR.get(t)} for t, v in LONGO.items()})     # as pedidas agora mesmo
     ts = [t for t in dict.fromkeys(ts) if t and t not in g]
     if ts:
@@ -10646,6 +10651,8 @@ def _travao_yahoo():
                 with T["lock"]:
                     ag = time.time()
                     falta = max(T["ate"], T["vez"]) - ag
+                    if _RECOLHA["ligada"] and ag > _RECOLHA["fim"]:      # V509: acabou o tempo: não se espera mais
+                        raise YFRateLimitError()
                     if falta <= 0:
                         T["vez"] = ag + T["espaco"]
                         break
@@ -10794,7 +10801,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505", "V506", "V507") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505", "V506", "V507", "V508") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -10815,6 +10822,8 @@ def _retoma_guardar(k, h, d):
                 tmp = _retoma_fich() + ".tmp"
                 with open(tmp, "wb") as f:
                     for k_, (h_, d_) in _retoma_ler().items():
+                        if k_ in _RECOLHA["k"]:        # V509: estes voltam a vir da recolha automática
+                            continue
                         pickle.dump((VERSAO, k_, h_, d_), f, 4)
                 os.replace(tmp, _retoma_fich())
                 _RETOMA["f"] = open(_retoma_fich(), "ab")
@@ -10837,6 +10846,166 @@ def _retoma_fim():
         registo(f"retoma: {e}")
 
 
+# ------------------------------------------------------------------------------------------------ V509: recolha automática
+# O GitHub pede ao Yahoo, às 5:30, 11:30 e 22:30, os dados completos dos títulos e guarda-os cifrados (ramo «recolha»); o
+# ▶ ATUALIZAR TUDO aproveita os que têm menos de RECOLHA_HORAS e só pede os outros. Se não houver nada, tudo como antes.
+RECOLHA_HORAS, RECOLHA_RENOVA, GH_RAMO_RECOLHA = 24, 12, "recolha"
+_RECOLHA = {"d": None, "usar": False, "sem": set(), "fim": 0.0, "ligada": False, "novos": None, "k": set()}
+
+
+def _rec_cod(o):
+    """Valor -> JSON, sem perder datas nem tuplos (e números do numpy como números). Outro tipo: erro (o título não se guarda)."""
+    if o is None or isinstance(o, (bool, int, float, str)) and type(o).__module__ == "builtins":
+        return o
+    if type(o).__module__ == "numpy":
+        return _rec_cod(o.tolist())
+    if isinstance(o, dict):
+        return {str(k): _rec_cod(v) for k, v in o.items()}
+    if isinstance(o, tuple):
+        return {"__t": [_rec_cod(v) for v in o]}
+    if isinstance(o, list):
+        return [_rec_cod(v) for v in o]
+    if isinstance(o, datetime):
+        return {"__d": o.isoformat()}
+    raise TypeError(type(o).__name__)
+
+
+def _rec_dec(o):
+    if isinstance(o, dict):
+        if len(o) == 1 and "__t" in o:
+            return tuple(_rec_dec(v) for v in o["__t"])
+        if len(o) == 1 and "__d" in o:
+            return datetime.fromisoformat(o["__d"])
+        return {k: _rec_dec(v) for k, v in o.items()}
+    return [_rec_dec(v) for v in o] if isinstance(o, list) else o
+
+
+def _recolha_ler():
+    """{"t": {chave: [hora, linha]}, "lg": {ticker: [hora, lp, mr]}} do GitHub, só com menos de RECOLHA_HORAS. Vazio se falhar."""
+    if _RECOLHA["d"] is None:
+        out = {"t": {}, "lg": {}}
+        try:
+            senha = os.environ.get("PAINEL_SENHA", "") if "--servidor" in sys.argv else \
+                (_ler_cfg_gh().get("senha") if e_dono() else "")
+            if senha:
+                import urllib.request
+                url = f"https://raw.githubusercontent.com/{GH_USER}/{GH_REPO}/{GH_RAMO_RECOLHA}/recolha.enc"
+                with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "painel-acoes"}), timeout=60) as r:
+                    g = json.loads(_decifrar(r.read().decode().strip(), senha))
+                ok = lambda h: isinstance(h, (int, float)) and -600 <= time.time() - h < RECOLHA_HORAS * 3600
+                out = {"t": {k: v for k, v in g["t"].items() if ok(v[0])}, "lg": {k: v for k, v in g["lg"].items() if ok(v[0])}}
+        except Exception as e:
+            registo(f"recolha automática não lida: {type(e).__name__}: {e}")
+        _RECOLHA["d"] = out
+        if out["t"]:
+            u_ = max(v[0] for v in out["t"].values())
+            print(f"Recolha automática: há dados de {len(out['t'])} títulos com menos de {RECOLHA_HORAS} horas "
+                  f"(os últimos de {datetime.fromtimestamp(u_):%d/%m %H:%M}).")
+        else:
+            print(f"Recolha automática: sem resultados das últimas {RECOLHA_HORAS} horas; os dados pedem-se ao Yahoo, como antes.")
+        registo(f"recolha automática: {len(out['t'])} títulos, {len(out['lg'])} valorizações")
+    return _RECOLHA["d"]
+
+
+def _recolha_por_ticker():
+    """{TICKER da linha: hora da recolha}, só dos dados pedidos com a bolsa preferida de agora."""
+    out, m_ = {}, modo_atual()
+    for k, (h, d) in _recolha_ler()["t"].items():
+        if k.split("|")[0] == m_:
+            t = txt(d.get("ticker")).upper()
+            out[t] = max(h, out.get(t, 0))
+    return out
+
+
+def _recolha_juntar():
+    """Os títulos recolhidos passam a contar como já pedidos (como na retoma), exceto os que se devem pedir agora."""
+    ant = _retoma_ler()
+    for k, (h, d) in _recolha_ler()["t"].items():
+        ts = {x for x in k.split("|")[1:3] if x} | {txt(d.get("ticker")).upper()}
+        if k not in ant and not (ts & _RECOLHA["sem"]):
+            try:
+                ant[k] = (h, _rec_dec(d))
+                _RECOLHA["k"].add(k)
+            except Exception:
+                pass
+
+
+def _recolha_gravar(fich, g, senha):
+    with open(fich + ".tmp", "w", encoding="utf-8") as f:
+        f.write(_cifrar(json.dumps(g, ensure_ascii=False, separators=(",", ":")), senha, True))
+    os.replace(fich + ".tmp", fich)
+
+
+def _recolha_fazer(cfg, senha):
+    """No GitHub: pede os dados dos títulos com mais de RECOLHA_RENOVA horas (os mais antigos primeiro), em lotes, e guarda cada
+    lote; ao fim do tempo pára e a recolha seguinte continua. O registo do GitHub é público: só se escrevem contagens."""
+    import contextlib
+    import copy
+    from datetime import date as date_
+    fich, t0 = os.path.join(PASTA, "recolha.enc"), time.time()
+    g = {"t": {}, "lg": {}, "ped": {}}
+    try:
+        with open(fich, encoding="utf-8") as f:
+            g.update(json.loads(_decifrar(f.read().strip(), senha)))
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print("Recolha anterior não lida:", type(e).__name__)
+    for x in ("t", "lg"):
+        g[x] = {k: v for k, v in g[x].items() if t0 - v[0] < 48 * 3600}
+    fim = t0 + 60 * float(os.environ.get("PAINEL_RECOLHA_MIN") or 40)
+    _RECOLHA.update(fim=fim, ligada=True, novos=g["t"])
+    univ = set(cfg.get("universo") or [])
+    acr = [tuple(a) for a in cfg.get("acrescentados", [])]
+    ja = {a[2].upper() for a in acr}
+    acr += [(n, c, t, b, "Ação") for n, c, t, b in (tuple(x) for x in _ler_json(FICH_ACOES_ETF, [])) if t.upper() not in ja]
+    lista, vistos = [], set()
+    for n, c, t, b, tp in [(*a, "Ação") for a in ACOES] + [(*a, "ETF") for a in ETFS] + acr:
+        if t.upper() not in vistos and (not univ or n in univ or t.upper() in univ):
+            vistos.add(t.upper())
+            lista.append((n, t, tp == "ETF"))
+    ult, hoje = {}, date_.today()
+    for k, (h, d) in g["t"].items():
+        p = k.split("|")
+        dr = _ler_dia(d.get("dt_res"))
+        if p[0] == modo_atual() and not (dr is not None and date_.fromtimestamp(h) < dr <= hoje):    # resultados entretanto: já
+            ult[p[1]] = max(h, ult.get(p[1], 0))
+    for t, h in g["ped"].items():                      # os que o Yahoo não tem completos também esperam pela sua vez
+        if t not in {k.split("|")[1] for k in g["t"]}:
+            ult[t] = max(h, ult.get(t, 0))
+    faz = sorted((x for x in lista if t0 - ult.get(x[1].upper(), 0) > RECOLHA_RENOVA * 3600), key=lambda x: ult.get(x[1].upper(), 0))
+    print(f"Recolha: {len(lista)} títulos; {len(faz)} por renovar.")
+    vazios, feitos = 0, 0
+    for i in range(0, len(faz), 120):
+        if time.time() > fim or vazios >= 2:
+            break
+        lote, antes = faz[i:i + 120], {k: v[0] for k, v in g["t"].items()}
+        t1 = time.time()
+        try:
+            with open(os.devnull, "w") as nada, contextlib.redirect_stdout(nada), contextlib.redirect_stderr(nada):
+                fa = {t.upper() for _, t, e in lote if not e}
+                fe = {t.upper() for _, t, e in lote if e}
+                a_, e_ = recolher(acr, filtro=(fa, fe))
+                completar_longo(copy.deepcopy(a_ + e_), procurar=False)
+                for t, v in _longo_do_dia(_yf(), []).items():
+                    if v.get("lp") and (g["lg"].get(t) or [0])[0] < t0:
+                        mr = v.get("mr")
+                        g["lg"][t] = [t1, _rec_cod(v["lp"]), None if mr is None else [round(float(x), 6) for x in mr]]
+        except Exception as e:
+            print("   lote falhado:", type(e).__name__)
+        n = sum(1 for k, v in g["t"].items() if v[0] != antes.get(k))
+        feitos += n
+        vazios = 0 if n or len(lote) < 20 else vazios + 1
+        if time.time() < fim + 60:                     # interrompidos a meio não contam como pedidos
+            g["ped"].update({t.upper(): t1 for _, t, _ in lote} if n else {})
+        _recolha_gravar(fich, g, senha)
+        print(f"   lote {i // 120 + 1}: {n} de {len(lote)} em {(time.time() - t1) / 60:.1f} min")
+    rec = sum(1 for v in g["t"].values() if time.time() - v[0] < RECOLHA_HORAS * 3600)
+    print(f"Recolha: {feitos} renovados em {(time.time() - t0) / 60:.0f} min; {rec} com menos de {RECOLHA_HORAS} horas.")
+    if faz and not feitos:
+        raise SystemExit("O Yahoo não deu dados nesta recolha.")
+
+
 def _dados_varios(yf, pedidos, linha):
     """V456: dados_titulo de vários títulos, alguns de cada vez (V462: ver _Ritmo), pela ordem dos pedidos. linha(k, d) escreve o
     andamento. Um que falhe fica vazio (é pedido outra vez na verificação) e não estraga os outros."""
@@ -10847,7 +11016,7 @@ def _dados_varios(yf, pedidos, linha):
         print("   aviso: travão do Yahoo:", e)
 
     ritmo = _novo_ritmo()
-    pedidos, ant, reusar = list(pedidos), _retoma_ler() if _retoma_ligada() else {}, {}
+    pedidos, ant, reusar = list(pedidos), _retoma_ler() if _retoma_ligada() or _RECOLHA["usar"] else {}, {}
     for i_, p in enumerate(pedidos):                   # V474: os que já tinham chegado antes de uma interrupção
         v_ = ant.get(_retoma_chave(p[2], (p[6] or {}).get(p[2]), p[4]))
         if v_:
@@ -10886,6 +11055,8 @@ def _dados_varios(yf, pedidos, linha):
 
     def um_(p):
         try:
+            if _RECOLHA["ligada"] and time.time() > _RECOLHA["fim"]:
+                raise TimeoutError("fim do tempo da recolha")
             d = dados_titulo(yf, *p)
         except Exception as e:
             registo(f"dados de {p[2]}: {e}")
@@ -10895,6 +11066,12 @@ def _dados_varios(yf, pedidos, linha):
         if _retoma_ligada() and d.get("dt_ext"):        # completo: fica guardado já
             _retoma_guardar(_retoma_chave(p[2], (p[6] or {}).get(p[2]), p[4]), time.time(),
                             dict(d, _comp=COMPOSICAO.get(p[2])) if p[4] and COMPOSICAO.get(p[2]) else d)      # V485
+        elif _RECOLHA["ligada"] and d.get("dt_ext"):    # V509: no GitHub, na recolha automática
+            try:
+                c_ = COMPOSICAO.get(p[2]) if p[4] else None
+                _RECOLHA["novos"][_retoma_chave(p[2], (p[6] or {}).get(p[2]), p[4])] = [time.time(), _rec_cod(dict(d, _comp=c_) if c_ else d)]
+            except Exception:
+                pass
         time.sleep(0.3)
         return d
     out, t0 = [], time.time()
@@ -10993,7 +11170,7 @@ def recolher(acrescentados=(), so=None, apenas=None, filtro=(None, None)):
         print("Nenhum título para descarregar por inteiro.")
         return [], []
     _travao_ja()                                # V462: o travão também nas descargas em conjunto
-    ja_ = _retoma_ler() if _retoma_ligada() else {}    # V474: os que já tinham chegado não precisam de história
+    ja_ = _retoma_ler() if _retoma_ligada() or _RECOLHA["usar"] else {}    # V474: os que já tinham chegado não precisam de história
     pedir_ = [k_ for k_ in range(len(todos)) if _retoma_chave(todos[k_][2], alt_de[k_], k_ >= len(lista_a)) not in ja_]
     tickers = sorted({todos[k_][2] for k_ in pedir_} | {alt_de[k_] for k_ in pedir_ if alt_de[k_]})
     if REF is None:                                    # fica guardada durante o dia
@@ -14052,6 +14229,82 @@ def _enviar_github_1(cfg, nome, conteudo, ramo="main"):
 WORKFLOW_YML = 'name: painel\n\non:\n  schedule:\n    # hora UTC (= Lisboa no inverno; no verão é mais 1 hora em Lisboa)\n    - cron: \'30 7 * * 1-5\'            # completa antes da abertura europeia\n    - cron: \'0 14 * * 1-5\'            # completa antes da abertura americana\n    - cron: \'15 22 * * 1-5\'           # completa depois do fecho americano\n    - cron: \'5,20,35,50 8-21 * * 1-5\' # só preços, de 15 em 15 minutos\n  workflow_dispatch:\n    inputs:\n      tipo:\n        description: \'completa ou precos\'\n        required: false\n        default: \'precos\'\n\npermissions:\n  contents: write\n  pages: write\n\nconcurrency:\n  group: painel\n  cancel-in-progress: false\n\njobs:\n  painel:\n    runs-on: ubuntu-latest\n    timeout-minutes: 50\n    steps:\n      - uses: actions/checkout@v4\n\n      - name: Recuperar dados e caches da última atualização (ramo gh-pages)\n        run: |\n          if git fetch -q origin gh-pages 2>/dev/null; then\n            for f in dados.enc _Painel_acoes_bolsas.json _Painel_acoes_composicao_etfs.json _Painel_acoes_acoes_dos_etfs.json; do\n              git show "FETCH_HEAD:$f" > "$f" 2>/dev/null || rm -f "$f"\n            done\n          fi\n\n      - uses: actions/setup-python@v5\n        with:\n          python-version: \'3.12\'\n\n      - name: Instalar\n        run: pip install -q yfinance openpyxl cryptography pandas numpy\n\n      - name: Atualizar\n        env:\n          PAINEL_SENHA: ${{ secrets.PAINEL_SENHA }}\n        run: |\n          TIPO="${{ github.event.inputs.tipo }}"\n          if [ -z "$TIPO" ]; then\n            case "${{ github.event.schedule }}" in\n              "5,20,35,50 8-21 * * 1-5") TIPO=precos ;;\n              *) TIPO=completa ;;\n            esac\n          fi\n          python _Painel_acoes.py --servidor "$TIPO"\n\n      - name: Publicar no ramo gh-pages (sem histórico, para o repositório não crescer)\n        run: |\n          mkdir -p /tmp/pub\n          for f in index.html versao.txt dados.enc _Painel_acoes_bolsas.json _Painel_acoes_composicao_etfs.json _Painel_acoes_acoes_dos_etfs.json; do\n            [ -f "$f" ] && cp "$f" /tmp/pub/\n          done\n          touch /tmp/pub/.nojekyll\n          cd /tmp/pub\n          git init -q -b gh-pages\n          git config user.name "painel-bot"\n          git config user.email "painel-bot@users.noreply.github.com"\n          git add -A\n          git commit -q -m "painel $(date -u +\'%d/%m/%Y %H:%M\') UTC"\n          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages:gh-pages\n\n      - name: Pedir a publicação da página\n        run: |\n          curl -s -o /dev/null -w "pages build: %{http_code}\\n" -X POST \\\n            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -H "Accept: application/vnd.github+json" \\\n            "https://api.github.com/repos/${{ github.repository }}/pages/builds"\n'
 
 
+WORKFLOW_RECOLHA = """name: recolha
+
+on:
+  schedule:
+    # 5:30, 11:30 e 22:30 de Lisboa: a 1.a linha vale no inverno, a 2.a no verao (hora UTC)
+    - cron: '30 5,11,22 * * *'
+    - cron: '30 4,10,21 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: recolha
+  cancel-in-progress: false
+
+jobs:
+  recolha:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - name: Ver a hora de Lisboa
+        id: hora
+        run: |
+          CERTO='30 5,11,22 * * *'
+          [ "$(TZ=Europe/Lisbon date +%z)" = "+0100" ] && CERTO='30 4,10,21 * * *'
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "${{ github.event.schedule }}" = "$CERTO" ]; then
+            echo "faz=sim" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.hora.outputs.faz == 'sim'
+
+      - name: Recuperar a recolha anterior
+        if: steps.hora.outputs.faz == 'sim'
+        run: |
+          if git fetch -q --depth 1 origin recolha 2>/dev/null; then
+            git show FETCH_HEAD:recolha.enc > recolha.enc 2>/dev/null || rm -f recolha.enc
+          fi
+          if git fetch -q --depth 1 origin gh-pages 2>/dev/null; then
+            for f in _Painel_acoes_bolsas.json _Painel_acoes_composicao_etfs.json _Painel_acoes_acoes_dos_etfs.json; do
+              git show "FETCH_HEAD:$f" > "$f" 2>/dev/null || rm -f "$f"
+            done
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.hora.outputs.faz == 'sim'
+        with:
+          python-version: '3.12'
+
+      - name: Instalar
+        if: steps.hora.outputs.faz == 'sim'
+        run: pip install -q yfinance openpyxl cryptography pandas numpy
+
+      - name: Recolher
+        if: steps.hora.outputs.faz == 'sim'
+        timeout-minutes: 55
+        env:
+          PAINEL_SENHA: ${{ secrets.PAINEL_SENHA }}
+          TZ: Europe/Lisbon
+        run: python _Painel_acoes.py --servidor recolha
+
+      - name: Guardar (cifrado) no ramo recolha, sem historico
+        if: always() && steps.hora.outputs.faz == 'sim'
+        run: |
+          [ -f recolha.enc ] || exit 0
+          mkdir -p /tmp/pub && cp recolha.enc /tmp/pub/ && cd /tmp/pub
+          git init -q -b recolha
+          git config user.name "painel-bot"
+          git config user.email "painel-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "recolha $(date -u +'%d/%m/%Y %H:%M') UTC"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" recolha:recolha
+"""
+
+
 def _existe_github(cfg, nome, ramo="main"):
     import urllib.request, urllib.error
     api = f"https://api.github.com/repos/{cfg.get('user', GH_USER)}/{cfg.get('repo', GH_REPO)}/contents/{nome}?ref={ramo}"
@@ -15815,6 +16068,13 @@ def atualizar_servidor(tipo):
         tipo = "precos"                            # e a página continua (preços)
     LP_MIN, REF = cfg.get("lp_min", LP_MIN), None
     usar_pesos(cfg.get("pesos"), "do PC")
+    if tipo == "recolha":                          # V509
+        if cfg.get("dos_etfs"):
+            _gravar_json(FICH_ACOES_ETF, cfg["dos_etfs"])
+        if cfg.get("bolsas"):                      # as mesmas bolsas que o PC escolheu
+            _gravar_json(FICH_EUR, cfg["bolsas"])
+        _recolha_fazer(cfg, senha)
+        return
     if cfg.get("token_botao"):
         BOTAO = {"o": GH_USER, "r": GH_REPO, "t": cfg["token_botao"]}
     fo = os.path.join(PASTA, "ocultos.enc")          # linhas escondidas pelos filtros do Excel (enviadas pelo PC)
@@ -15851,8 +16111,9 @@ def atualizar_servidor(tipo):
         ponderar_etfs(linhas, etfs, _ler_json(FICH_COMP, {}))
         texto = (f"Preços automáticos de {datetime.now(): %d/%m/%Y %H:%M} UTC ({len(precos)} títulos); notas da "
                  f"atualização completa de {dd.get('quando', '?')}" + nota_pie)
-        quando = dd.get("quando", "?")
+        quando, pc_g = dd.get("quando", "?"), dd.get("pc")
     else:
+        pc_g = None
         if tipo not in ("completa", "precos") and os.path.exists(fd):     # parcial: assinalados ou NG ≥ x
             with open(fd, encoding="utf-8") as f:
                 dd = json.loads(_decifrar(f.read().strip(), senha))
@@ -15873,6 +16134,8 @@ def atualizar_servidor(tipo):
                                   for k in (txt(d.get("nome")), txt(d.get("ticker")).upper())}
             cfg = dict(cfg, _ant=ant, _sel=(esc(ant[1]), esc(ant[2])))
             print(f"Atualização parcial ({tipo}).")
+        if tipo == "completa":                     # V509: aproveita a recolha automática
+            _RECOLHA["pre"] = True
         linhas, etfs, texto = atualizar_tudo(servidor=cfg)
         texto = texto.replace("Atualizado em", "Atualização automática em") + " (hora UTC)"
         quando = f"{datetime.now():%d/%m/%Y %H:%M} UTC"
@@ -15884,7 +16147,7 @@ def atualizar_servidor(tipo):
     with open(os.path.join(PASTA, "versao.txt"), "w", encoding="utf-8") as f:
         f.write(versao)
     with open(fd, "w", encoding="utf-8") as f:
-        f.write(_cifrar(json.dumps({"a": linhas, "e": etfs, "quando": quando}, ensure_ascii=False, default=_json_num), senha, True))
+        f.write(_cifrar(json.dumps({"a": linhas, "e": etfs, "quando": quando, **({"pc": pc_g} if pc_g else {})}, ensure_ascii=False, default=_json_num), senha, True))
     print(f"Página gerada ({len(linhas)} ações, {len(etfs)} ETFs) · versão {versao}")
 
 
@@ -16214,21 +16477,33 @@ def _ext_devidos(ls, dias, nome):
     if not ls or dias <= 0:
         return None
     hoje = date_.today()
-    devidos, outros, feitos_hoje = [], [], 0
+    devidos, outros, feitos_hoje, da_rec = [], [], 0, []
+    rec_ = _recolha_por_ticker() if _RECOLHA["usar"] else {}         # V509
     for d in ls:
         de, dr = _ler_dia(d.get("dt_ext")), _ler_dia(d.get("dt_res"))
         sem_dados = not isinstance(d.get("preco"), (int, float)) or d.get("max0") in (None, "")   # V454: sem dados: sempre
         if not sem_dados and not isinstance(d.get("mm200c"), (int, float)) and _hist_princ().get(txt(d.get("ticker")).upper()):
             sem_dados = True                           # V493: sem médias, mas com história na bolsa principal: completa-se já
+        tk_ = txt(d.get("ticker")).upper()
+        if tk_ in rec_:                                # V509: há dados da recolha automática, mais novos do que os da folha?
+            dh = date_.fromtimestamp(rec_[tk_])
+            if (sem_dados or (de is not None and dh > de)) and not (dr is not None and dh < dr <= hoje):
+                da_rec.append(d)
+                continue
+            _RECOLHA["sem"].add(tk_)                   # se for preciso, pede-se agora ao Yahoo
         if de is None or sem_dados or (hoje - de).days >= dias or (dr is not None and de < dr <= hoje):
             devidos.append(d)
         else:
             feitos_hoje += de == hoje
             outros.append((de, d))
-    quota = -(-len(ls) // int(dias)) - feitos_hoje - len(devidos)
+    quota = -(-len(ls) // int(dias)) - feitos_hoje - len(devidos) - len(da_rec)
     outros.sort(key=lambda x: x[0])
     extra = [d for _, d in outros[:max(0, quota)]]
     esc = devidos + extra
+    nomes_rec = {txt(d.get("nome")) for d in da_rec} | {txt(d.get("ticker")).upper() for d in da_rec}
+    if da_rec:
+        print(f"{nome}: {len(da_rec)} títulos renovados com os dados da recolha automática.")
+        registo(f"{nome}: {len(da_rec)} títulos da recolha automática")
     cabem = _quota_titulos()
     if len(esc) > cabem:                               # V475: só os que cabem no limite do Yahoo; os outros no próximo ▶ ATUALIZAR
         ja_p = {x for k in _retoma_ler() for x in k.split("|")[1:3] if x} if _retoma_ligada() else set()
@@ -16241,11 +16516,11 @@ def _ext_devidos(ls, dias, nome):
         print(f"{nome}: {n_t} títulos por renovar; nesta atualização vão {len(esc)} (os mais antigos), para o Yahoo não recusar. "
               f"Os outros {n_t - len(esc)} ficam para os próximos ▶ ATUALIZAR (os preços e as valorizações são de todos).")
         registo(f"extensiva: {len(esc)} de {n_t} por renovar (limite {_quota()['lim']:.0f}, {_quota()['pt']:.1f} por título)")
-        return {txt(d.get("nome")) for d in esc} | {txt(d.get("ticker")).upper() for d in esc}
+        return {txt(d.get("nome")) for d in esc} | {txt(d.get("ticker")).upper() for d in esc} | nomes_rec
     print(f"{nome}: atualização extensiva de {len(esc)} de {len(ls)} títulos ({EXT_NOME.get(int(dias), str(dias))}: "
           f"{len(devidos)} com o prazo cumprido ou resultados" + (f", {len(extra)} adiantados" if extra else "")
           + "); nos outros só os preços.")
-    return {txt(d.get("nome")) for d in esc} | {txt(d.get("ticker")).upper() for d in esc}
+    return {txt(d.get("nome")) for d in esc} | {txt(d.get("ticker")).upper() for d in esc} | nomes_rec
 
 
 def atualizar_tudo(so=None, servidor=None, forcar=False):
@@ -16329,6 +16604,14 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
             esc_e = set(FORCAR_SO_E)
             per[2] = True
         dias_ext = 0 if forcar else int(PESOS.get("ext_dias", 2) or 0)
+        _RECOLHA.update(usar=False, sem=set())     # V509: os escolhidos à mão (Assinalados...) e o FORÇAR pedem sempre ao Yahoo
+        if servidor is None and dias_ext > 0 and REF_A is None and REF_E is None:
+            for e_ in (esc_a, esc_e):
+                _RECOLHA["sem"] |= {x.upper() for x in e_ or ()}
+            _RECOLHA["usar"] = True
+        if servidor is not None and _RECOLHA.pop("pre", False):
+            _RECOLHA["usar"] = True
+            _recolha_juntar()
         if servidor is None and dias_ext > 0:
             for idx, nome_ in ((1, "Ações"), (2, "ETFs")):
                 if so not in (None, "acoes" if idx == 1 else "etfs") or idx not in ant:
@@ -16345,6 +16628,8 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
                         esc_a = dv
                     else:
                         esc_e = dv
+            if _RECOLHA["usar"]:
+                _recolha_juntar()
         elif forcar:
             print("Atualização extensiva de todos os títulos (forçada).")
         fa = esc_a if esc_a is not None else univ
@@ -16542,6 +16827,7 @@ def atualizar_tudo(so=None, servidor=None, forcar=False):
         SYNC.update(acrescentados=[list(a) for a in acrescentados], det=sorted(x for x in (estado.get("det") or set()) if x),
                     qtd=estado.get("qtd", {}), pcompra=estado.get("pcompra", {}), corr=estado.get("corr", {}),
                     modo=modo_atual(), hist_longa=dict(_hist_princ()), nao_dir={k: v for k, v in (_DIR["g"] or {}).items() if v[1]}, id_maus={k: v for k, v in _id_guardados().items() if v.get("ok") is False}, lp_min=LP_MIN, pesos=dict(PESOS), dos_etfs=_ler_json(FICH_ACOES_ETF, []),
+                    bolsas=_ler_json(FICH_EUR, {}),            # V509
                     par=json.loads(json.dumps(PAR)), apag_mao=dict(apag_mao()),       # V302: critérios e apagados
                     t212_mapa=_ler_json(FICH_T212_MAPA, {}) if e_dono() else {},       # V495
                     t212=_ler_json(FICH_T212, {}) if e_dono() else {},                 # V308: para a app (cifrada)
