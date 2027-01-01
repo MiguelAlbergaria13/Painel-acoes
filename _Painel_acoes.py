@@ -812,7 +812,7 @@ def cor_cabecalho(grupo):
 # versão do script (sobe a cada alteração): aparece no topo de todas as folhas e na página do telemóvel
 import warnings as _warnings                       # V461: avisos do openpyxl sobre formatações (sem importância)
 _warnings.filterwarnings("ignore", message=".*extension is not supported.*", category=UserWarning)
-VERSAO, DATA_VERSAO = "V514", "01/01/2027"   # V431 = a V420 + a correção da V426
+VERSAO, DATA_VERSAO = "V516", "01/01/2027"   # V431 = a V420 + a correção da V426
 TXT_VERSAO = f"{VERSAO} ({DATA_VERSAO})"
 
 
@@ -1602,6 +1602,7 @@ def _acerto_rever(linhas, etfs):
             ta, te = (totais_carteira(linhas, etfs)[x] for x in ("acoes", "etfs"))
             q["conta"]["acerto"] = dif
             q["acoes"], q["etfs"], q["total"] = ta, te, (q["conta"]["cap"], round(t, 2))
+            _rend_final(q.get("serie"), q.get("tir"), q["total"])          # V516
             gravar_posicao(q)
     except Exception as e_:
         registo(f"aviso: acerto não revisto: {e_}")
@@ -1788,6 +1789,61 @@ def _sp500_eur(ini, fim):
     return None
 
 
+FICH_SP_HORA = os.path.join(PASTA_AUX, BASE + "_cart_sp500.json")       # V515: {"dia hora (UTC)": cotação do ETF do S&P 500 a essa hora}
+
+
+def _sp500_horas(sp, ms):
+    """V515: (sp com os últimos dias em falta preenchidos, {(dia, hora): cotação do S&P 500 à hora de cada ordem}). As cotações de cada hora
+    ficam guardadas (o Yahoo só as dá durante algum tempo). Sem elas, a ordem conta ao fecho desse dia."""
+    import pandas as pd
+    t = sp.name or "SXR8.DE"
+    g = _ler_json(FICH_SP_HORA, {}) or {}
+    ks = {(m["data"], m["hora"]): f"{t} {m['data']} {m['hora']}" for m in ms if m.get("hora")}
+    falta = [k for k, x in ks.items() if x not in g]
+    try:
+        hj = pd.Timestamp(datetime.now().date())
+        d0 = max(min([pd.Timestamp(k[0]) for k in falta] + [hj - timedelta(days=6)]), hj - timedelta(days=700))
+        passo = 5 if (hj - d0).days <= 50 else 60
+        h = _por_ticker(_yf().download([t], start=(d0 - timedelta(days=1)).strftime("%Y-%m-%d"), interval=f"{passo}m", group_by="ticker",
+                                       auto_adjust=False, progress=False, threads=False), [t]).get(t)
+        h = h[["Open", "Close"]].dropna()
+        h.index = h.index.tz_convert("UTC").tz_localize(None) if h.index.tz is not None else h.index
+        for k in falta:
+            ts = pd.Timestamp(f"{k[0]} {k[1]}")
+            i = int(h.index.searchsorted(ts, side="right")) - 1
+            if i < 0 or ts - h.index[i] > timedelta(days=5):
+                continue
+            a_, f_ = float(h["Open"].iloc[i]), float(h["Close"].iloc[i])
+            p_ = a_ + (f_ - a_) * min(1.0, (ts - h.index[i]).total_seconds() / 60 / passo)
+            fe = sp.asof(ts.normalize())
+            if p_ > 0 and (pd.isna(fe) or 0.9 < p_ / float(fe) < 1.1):
+                g[ks[k]] = round(p_, 4)
+        if falta:
+            _gravar_json(FICH_SP_HORA, g)
+        u_ = h["Close"].groupby(h.index.normalize()).last()
+        novos = u_[[d for d in u_.index if d not in sp.index or d == hj]]
+        if len(novos):                                 # o Yahoo às vezes ainda não tem o fecho do último dia
+            sp = pd.concat([sp[~sp.index.isin(novos.index)], novos.astype(float)]).sort_index()
+    except Exception as e_:
+        registo(f"gráfico da posição: S&P 500 à hora das ordens: {type(e_).__name__}: {e_}")
+    return sp, {k: g[x] for k, x in ks.items() if x in g}
+
+
+def _cambio_parado(cxs, dias):
+    """V515: {dia: €} a acertar no dinheiro da conta de comparação: o que ficou noutra moeda (dólares de uma venda) está nas contas ao câmbio
+    de agora; em cada dia conta ao câmbio desse dia, como no total da Trading 212."""
+    import pandas as pd
+    pv = [(pd.Timestamp(m["data"]), x) for m in cxs for x in m.get("prov") or ()]
+    if not pv or not dias:
+        return {}
+    try:
+        fx = _cot_cache([f"{x}EUR=X" for x in sorted({p[1][1] for p in pv})], pd.Timestamp(dias[0]) - timedelta(days=15), datetime.now(), "fx")
+        return {d: sum(x[0] * float(fx[f"{x[1]}EUR=X"].asof(pd.Timestamp(d).normalize())) - x[2] for dp, x in pv if dp <= d) for d in dias}
+    except Exception as e_:
+        registo(f"gráfico da posição: câmbio do dinheiro parado: {type(e_).__name__}: {e_}")
+        return {}
+
+
 def _taxa_cap(r, dias):
     """V511: taxa anual capitalizável equivalente a um rendimento r em tantos dias com dinheiro em títulos. V512: só a partir de 60, como a TIR."""
     try:
@@ -1796,41 +1852,37 @@ def _taxa_cap(r, dias):
         return None
 
 
-def _rend_titulos(cxs, tab, sp, dias):
-    """V511/V514 (pedido do Miguel): rendimento do dinheiro realmente posto em títulos = tudo o que a conta ganhou (total − capital posto),
-    menos os juros do dinheiro parado (dos juros só fica a parte do peso dos títulos no total, no dia anterior) ÷ dinheiro em títulos (média
-    dos dias em que o houve). O ganho calcula-se em _rend_ganho. Vender x% dos títulos tira x% do dinheiro posto; no mesmo dia conta o saldo das compras e vendas (trocar não é pôr mais).
+def _rend_titulos(cxs, tab, sp, dias, horas=None):
+    """V511/V514 (pedido do Miguel): rendimento do dinheiro realmente posto em títulos = tudo o que a conta ganhou (total − capital posto; V515: também
+    todos os juros e o câmbio) ÷ dinheiro em títulos (média dos dias em que o houve). O ganho calcula-se em _rend_ganho. V515: horas = a
+    cotação do S&P 500 à hora de cada ordem. Vender x% dos títulos tira x% do dinheiro posto; no mesmo dia conta o saldo das compras e vendas (trocar não é pôr mais).
     O S&P 500 segue as mesmas decisões em proporção (V510): vender x% = vender x%; usar y% do dinheiro parado = usar y% do dele.
-    Devolve {dia: (eu, ele)}, cada um {"m" média €, "n" dias, "j" juros que contam, "p" juros do dinheiro parado, "t" total da conta} ou None."""
+    Devolve {dia: (eu, ele)}, cada um {"m" média €, "n" dias, "t" total da conta} ou None."""
     import pandas as pd
     por_dia, q, out = {}, {}, {}
     for m in cxs:
         por_dia.setdefault(pd.Timestamp(m["data"]).normalize(), []).append(m)
-    eu, ele = ({"v": 0.0, "cx": 0.0, "c": 0.0, "s": 0.0, "n": 0, "j": 0.0, "p": 0.0} for _ in range(2))
+    eu, ele = ({"v": 0.0, "cx": 0.0, "c": 0.0, "s": 0.0, "n": 0} for _ in range(2))
     u, ant, ha_sp = 0.0, None, sp is not None
     for d_ in sorted(set(por_dia) | {pd.Timestamp(x).normalize() for x in dias}):
-        pesos = [max(0.0, min(1.0, a["v"] / (a["v"] + a["cx"]))) if a["v"] + a["cx"] > 0 else 0.0 for a in (eu, ele)]
         salto = (d_ - ant).days - 1 if ant is not None else 0      # fins de semana e feriados também contam para a média
         ant = d_
         for a in (eu, ele):
             if a["c"] > 0.005 and salto > 0:
                 a["s"] += a["c"] * salto
                 a["n"] += salto
-        liq = 0.0                                      # > 0: comprei mais do que vendi
+        liq, ordens = 0.0, []                          # liq > 0: comprei mais do que vendi
         for m in por_dia.get(d_, ()):
             v, op = m.get("caixa") or 0.0, m.get("op")
             if op in ("Compra", "Venda") and m.get("ticker") and m.get("qtd"):
                 q[m["ticker"]] = q.get(m["ticker"], 0.0) + (-1 if op == "Venda" else 1) * m["qtd"]
                 liq -= v
+                ordens.append((-v, (horas or {}).get((m["data"], m.get("hora")))))
                 continue
             eu["cx"] += v
             if op == "Dividendo":                      # os do S&P 500 já estão na cotação
                 continue
             ele["cx"] += v
-            if op == "Juros":
-                for a, p_ in zip((eu, ele), pesos):
-                    a["j"] += v * p_
-                    a["p"] += v * (1 - p_)
         lin = tab.loc[tab.index <= d_] if tab is not None else ()
         lin = lin.iloc[-1] if len(lin) else {}
         val = sum(x * float(lin[t]) for t, x in q.items() if abs(x) > 1e-9 and t in lin and pd.notna(lin[t]))
@@ -1839,15 +1891,17 @@ def _rend_titulos(cxs, tab, sp, dias):
         if abs(liq) > 0.005:
             if not px:
                 ha_sp = False
+            xs = [(abs(v), p_ or px) for v, p_ in ordens if (v > 0) == (liq > 0) and v]
+            pe = sum(v for v, _ in xs) / sum(v / p_ for v, p_ in xs) if xs and px else px      # V515: preço médio às horas das ordens
             if liq > 0:
                 tem = max(eu["cx"], 0.0)               # o que faltar no meu dinheiro (depósito registado depois) entra em euros
                 c_ = ele["cx"] * min(1.0, liq / tem) + max(0.0, liq - tem) if tem > 0 else liq
-                u += c_ / px if px else 0.0
+                u += c_ / pe if pe else 0.0
                 eu["c"] += liq
                 ele["c"] += c_
             else:
                 f = min(1.0, -liq / (val - liq)) if val - liq > 0 else 1.0
-                c_ = -u * f * px
+                c_ = -u * f * pe
                 u -= u * f
                 eu["c"] *= 1 - f
                 ele["c"] *= 1 - f
@@ -1858,20 +1912,31 @@ def _rend_titulos(cxs, tab, sp, dias):
             if a["c"] > 0.005:
                 a["s"] += a["c"]
                 a["n"] += 1
-        out[d_] = tuple({"m": a["s"] / a["n"], "n": a["n"] - 1, "j": a["j"], "p": a["p"], "t": a["cx"] + a["v"]} if a["n"] and ok_ else None
+        out[d_] = tuple({"m": a["s"] / a["n"], "n": a["n"] - 1, "t": a["cx"] + a["v"]} if a["n"] and ok_ else None
                         for a, ok_ in ((eu, True), (ele, ha_sp)))
     return out
 
 
 def _rend_ganho(a, total, cap):
-    """V514: a com o ganho "g" em € (tudo menos os juros do dinheiro parado) e o rendimento "r" do dinheiro em títulos."""
-    g = total - cap - a["p"]
+    """V514: a com o ganho "g" em € (tudo) e o rendimento "r" do dinheiro em títulos."""
+    g = total - cap
     return {**a, "g": g, "r": g / a["m"]}
+
+
+def _rend_final(serie, tirs, total):
+    """V516: o último ponto do gráfico e o resumo com o total (capital posto, valor de agora) que se mostra nas contas de cima."""
+    k = (tirs or {}).get("rt")
+    if serie and len(serie[-1]) > 4 and total[0]:
+        serie[-1][4] = round((total[1] - total[0]) / total[0], 4)
+        if k:
+            g = total[1] - total[0]
+            k.update(g=round(g, 2), r=round(g / k["m"], 6), c=_taxa_cap(g / k["m"], k["n"]))
+            serie[-1][1] = round(k["r"], 4)
 
 
 def _rend_resumo(eu, ele):
     """V511: o que se mostra por cima do gráfico (janela e app)."""
-    o = {"g": round(eu["g"], 2), "m": round(eu["m"], 2), "j": round(eu["j"], 2), "p": round(eu["p"], 2), "n": eu["n"],
+    o = {"g": round(eu["g"], 2), "m": round(eu["m"], 2), "n": eu["n"],
          "r": round(eu["r"], 6), "c": _taxa_cap(eu["r"], eu["n"])}
     if ele:
         o.update(sr=round(ele["r"], 6), sc=_taxa_cap(ele["r"], ele["n"]))
@@ -1938,7 +2003,11 @@ def pos_serie(movs, moedas):
     cxs = sorted(cxs, key=lambda m: m["data"])
     out = []
     sp = _sp500_eur(ini, fim) if ms else None              # V498
-    rt_, eu_, sp_ = _rend_titulos(cxs, tab, sp, dias), None, None                # V511
+    horas_ = {}
+    if sp is not None:
+        sp, horas_ = _sp500_horas(sp, ms)                  # V515
+    rt_, eu_, sp_ = _rend_titulos(cxs, tab, sp, dias, horas_), None, None                # V511
+    fx_ = _cambio_parado(cxs, dias) if sp is not None else {}
     tot_t212 = (_ler_json(FICH_ACERTO, {}) or {}).get("totais") or {}        # V495
     for dia in dias:
         q, cash, cap, fl = {}, 0.0, 0.0, []
@@ -1967,7 +2036,7 @@ def pos_serie(movs, moedas):
         tir = _xirr(fl + [(dia.to_pydatetime(), val + cash)]) if (dia - pd.Timestamp(ini.date())).days >= 60 else None
         eu_, sp_ = rt_.get(pd.Timestamp(dia).normalize()) or (None, None)
         eu_ = eu_ and _rend_ganho(eu_, val + cash, cap)
-        sp_ = sp_ and _rend_ganho(sp_, sp_["t"] + acerto_no_dia(dia.date().isoformat()), cap)        # V511: [dia, rendimento do dinheiro em títulos, TIR da
+        sp_ = sp_ and _rend_ganho(sp_, sp_["t"] + acerto_no_dia(dia.date().isoformat()) + fx_.get(dia, 0.0), cap)        # V511: [dia, rendimento do dinheiro em títulos, TIR da
         out.append([dia.date().isoformat(), round(eu_["r"], 4) if eu_ else 0.0,          # conta, o do S&P 500, resultado da conta toda]
                     round(tir, 4) if isinstance(tir, (int, float)) else None, (round(sp_["r"], 4) if sp_ else None if eu_ else 0.0) if sp is not None else None,
                     round((val + cash - cap) / cap, 4)])
@@ -2249,13 +2318,8 @@ def dados_posicao(linhas, etfs):
                                 + (conta_.get("acerto") or 0.0))
             if serie and tot["total"][0] and tot["total"][1] > 0 and not falta_:
                 x_ = round((tot["total"][1] - tot["total"][0]) / tot["total"][0], 4)
-                if len(serie[-1]) > 4:                   # V511: o dinheiro em títulos com os preços desta atualização; a conta à parte
-                    serie[-1][4] = x_
-                    if tirs.get("rt"):
-                        k_ = tirs["rt"]
-                        g_ = tot["total"][1] - tot["total"][0] - k_["p"]
-                        k_.update(g=round(g_, 2), r=round(g_ / k_["m"], 6), c=_taxa_cap(g_ / k_["m"], k_["n"]))
-                        serie[-1][1] = round(k_["r"], 4)
+                if len(serie[-1]) > 4:                   # V511/V516
+                    _rend_final(serie, tirs, tot["total"])
                 else:
                     serie[-1][1] = x_
             elif falta_:
@@ -2275,11 +2339,13 @@ def _conta_txt(dp):
     if not k:
         return ""
     l_ = dp["total"][1] - dp["total"][0]
+    rt = (dp.get("tir") or {}).get("rt")
     if "rend" in k:                                     # V347: Trading 212 (o total já inclui o dinheiro na conta)
         return (f"Capital líquido investido: depositado {fmt_eur(k['dep'])}{_base_txt(k)} − levantado {fmt_eur(k['lev'])} − despesas dos "
                 f"depósitos {fmt_eur(k['desp'])} = {fmt_eur(k['cap'])}.   Dinheiro na conta: {fmt_eur(k['saldo'])}.\n"
                 f"Valor da conta (títulos + dinheiro{' + acerto' if k.get('acerto') else ''}): {fmt_eur(dp['total'][1])} · lucro/prejuízo {fmt_eur(l_, True)}"
-                + (f" ({l_ / k['cap']:+.2%} sobre o capital)".replace(".", ",") if k["cap"] > 0 else "")
+                + (f" ({_rt_pct(rt['r'])} sobre o dinheiro em títulos)" if rt else
+                   f" ({l_ / k['cap']:+.2%} sobre o capital)".replace(".", ",") if k["cap"] > 0 else "")
                 + f" = realizado nas vendas {fmt_eur(k['real'], True)} + latente + juros e dividendos "
                   f"{fmt_eur(k['rend'], True)} − taxas de câmbio {fmt_eur(k['taxas'])}"
                 + (f" + acerto com a Trading 212 {fmt_eur(k['acerto'], True)}" if k.get("acerto") else "") + ".\n")
@@ -2389,7 +2455,8 @@ def janela_posicao():
             negr = ("Segoe UI", 10, "bold") if k == "total" else ("Segoe UI", 10)
             vals = (nome, fmt_eur(c), (f"{a / at_:.1%}" if k212_ else f"{c / ct:.1%}").replace(".", ",") if k != "total"
                     else "100%", fmt_eur(a),
-                    fmt_eur(l, True), (f"{l / c:+.2%}".replace(".", ",") if c else ""),
+                    fmt_eur(l, True), _rt_pct(tirs_["rt"]["r"]) + " *" if k == "total" and tirs_.get("rt") else
+                    (f"{l / c:+.2%}".replace(".", ",") if c else ""),      # V516: no total, a percentagem do gráfico
                     (f"{tirs_[k]:+.2%}".replace(".", ",") if isinstance(tirs_.get(k), (int, float)) else "–"),
                     fmt_beta(bts.get(k)))
             for j, v in enumerate(vals):
@@ -2397,7 +2464,8 @@ def janela_posicao():
                 ttk.Label(res, text=v, font=negr, anchor="e" if j else "w",
                           foreground=cor if 4 <= j <= 5 else cor_t).grid(row=i, column=j, sticky="ew", padx=6, pady=1)
         ttk.Label(raiz, padding=(18, 2, 12, 0), foreground="#595959", font=("Segoe UI", 9), justify="left",
-                  text=_conta_txt(dp) + (f"Despesas (comissões, etc.): {fmt_eur((dp.get('desp') or {}).get('total') or 0)} "
+                  text=(f"* Sobre o dinheiro em títulos ({fmt_eur(tirs_['rt']['m'])}, média dos dias), como no gráfico.\n" if tirs_.get("rt") else "")
+                  + _conta_txt(dp) + (f"Despesas (comissões, etc.): {fmt_eur((dp.get('desp') or {}).get('total') or 0)} "
                         "(já incluídas nos valores das ordens).\n" if (dp.get("desp") or {}).get("total")
                         and not k212_ else "")
                   + "Beta = volatilidade comparada com o mercado (S&P 500): 1 = oscila como o mercado; "
@@ -3454,6 +3522,12 @@ def movs_t212(titulos, ex=None, gravar=True):
         isin = txt(g(l, "isin")).upper()
         b = {"plat": "TRD212", "data": data, "isin": isin, "id": id_, "nome": "", "ticker": "", "tipo": "", "qtd": None,
              "desp": 0.0, "res": None}
+        h_ = re.search(r"\d\d\d\d-\d\d-\d\d[ T](\d\d:\d\d)", str(t_))      # V515: hora (UTC) da ordem
+        if h_:
+            b["hora"] = h_.group(1)
+        pv_ = re.search(r"\[painel: (-?[\d.]+) ([A-Z]{3}) -> (-?[\d.]+) EUR;[^]]*provisório\]", " ".join(str(x) for x in l if isinstance(x, str)))
+        if pv_:                                          # V515: dinheiro que continua noutra moeda: [valor, moeda, € de agora]
+            b["prov"] = [[float(pv_.group(1)), pv_.group(2), float(pv_.group(3))]]
         if _cart_antes(t_, ate_):
             b["antes"] = True
         if ("buy" in al or "sell" in al) and isin:
@@ -3493,7 +3567,8 @@ def movs_t212(titulos, ex=None, gravar=True):
         cx0 = round(sum(m["caixa"] for m in antes_), 2)
         b0_ = _CART_BASE["v"] if _CART_BASE["v"] is not None else cx0     # a base não muda com o câmbio do dinheiro em $
         res = [{"plat": "TRD212", "data": ate_[:10], "isin": "", "id": "recomeco", "nome": "", "ticker": "", "tipo": "",
-                "qtd": None, "desp": 0.0, "res": None, "op": "Depósito", "valor": b0_, "caixa": cx0, "inicio": True}] \
+                "qtd": None, "desp": 0.0, "res": None, "op": "Depósito", "valor": b0_, "caixa": cx0, "inicio": True,
+                "prov": [x_ for m in antes_ for x_ in m.get("prov") or ()]}] \
             + [m for m in res if not m.get("antes")]
         nov_ = {m["isin"] for m in res if m.get("isin")}
         sem = [x_ for x_ in sem if any(nomes.get(i_) and x_.startswith(nomes[i_]) for i_ in nov_)]
@@ -10899,7 +10974,7 @@ def _retoma_ler():
             with open(_retoma_fich(), "rb") as f:
                 while True:
                     v, k, h, d = pickle.load(f)
-                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505", "V506", "V507", "V508", "V509", "V510", "V511", "V512", "V513") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
+                    if v in (VERSAO, "V474", "V475", "V476", "V477", "V478", "V479", "V480", "V481", "V482", "V483", "V484", "V485", "V486", "V487", "V488", "V489", "V490", "V491", "V492", "V493", "V494", "V495", "V496", "V497", "V498", "V499", "V500", "V501", "V502", "V503", "V504", "V505", "V506", "V507", "V508", "V509", "V510", "V511", "V512", "V513", "V514", "V515") and 0 <= time.time() - h < RETOMA_HORAS * 3600:
                         out[k] = (h, d)
         except FileNotFoundError:
             pass
@@ -13488,12 +13563,13 @@ async function verNovos(){
 verNovos();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')verNovos();});
 setTimeout(()=>{const t=D.a.concat(D.e).filter(d=>d.ce!=null&&d.vd!=null);if(!t.length)return;
-  const I=(D.ps&&D.ps.i)||null,K=(D.ps&&D.ps.k)||null,T2=!!(K&&K.rend!=null),c=T2?K.cap:(I?(I.a||0)+(I.e||0):t.reduce((s,d)=>s+d.ce,0)),v=t.reduce((s,d)=>s+d.vd,0)+(T2?K.saldo+(K.acerto||0):0),l=v-c,cor=l>=0?'#1e8e3e':'#d93025';
+  const I=(D.ps&&D.ps.i)||null,K=(D.ps&&D.ps.k)||null,T2=!!(K&&K.rend!=null),c=T2?K.cap:(I?(I.a||0)+(I.e||0):t.reduce((s,d)=>s+d.ce,0)),v=t.reduce((s,d)=>s+d.vd,0)+(T2?K.saldo+(K.acerto||0):0),l=v-c,cor=l>=0?'#1e8e3e':'#d93025',RT=T2&&D.ps.t&&D.ps.t.rt&&D.ps.t.rt.m>0?D.ps.t.rt:null;
+  if(RT){RT.g=l;RT.r=l/RT.m;if(RT.c!=null)RT.c=Math.pow(1+RT.r,365/RT.n)-1;}      // V516: a mesma percentagem em cima e no gráfico
   const g=document.getElementById('glob');g.style.display='block';
   const sub=(l,k)=>{const t=l.filter(d=>d.ce!=null&&d.vd!=null);return [I?(I[k]||0):t.reduce((s,d)=>s+d.ce,0),t.reduce((s,d)=>s+d.vd,0)];};
   const bm=l=>{const t=l.filter(d=>d.vd>0&&d.be!=null),w=t.reduce((s,d)=>s+d.vd,0);return w?t.reduce((s,d)=>s+d.vd*d.be,0)/w:null;};
-  const [ca,va]=sub(D.a,'a'),[ce,ve]=sub(D.e,'e'),lin=(n,cc,vv,q,b)=>`<b>${n}:</b> investido ${eur(cc)}${q?` (${num(cc/c*100,0)}%/carteira)`:''} / atual ${eur(vv)} <b style="color:${vv>=cc?'#1e8e3e':'#d93025'}">(${pct2(cc?vv/cc-1:0)})</b>${b!=null?` · beta <b>${num(b,2)}</b>`:''}`;
-  document.getElementById('qdt').innerHTML=[lin('Ações',ca,va,1,bm(D.a)),lin('ETFs',ce,ve,1,bm(D.e))].concat(T2?[`<b>Dinheiro na conta:</b> ${eur(K.saldo)}`].concat(K.acerto?[`<b>Acerto total com Trading212:</b> ${K.acerto<0?'−':'+'}${eur(Math.abs(K.acerto))}`]:[]):[]).concat([lin(T2?'Total (capital líquido investido / títulos + dinheiro)':'Total',c,v,0,bm(D.a.concat(D.e)))]).join('<br>')
+  const [ca,va]=sub(D.a,'a'),[ce,ve]=sub(D.e,'e'),lin=(n,cc,vv,q,b,rt)=>`<b>${n}:</b> investido ${eur(cc)}${q?` (${num(cc/c*100,0)}%/carteira)`:''} / atual ${eur(vv)} <b style="color:${vv>=cc?'#1e8e3e':'#d93025'}">(${pct2(rt?rt.r:cc?vv/cc-1:0)}${rt?' sobre '+eur(rt.m)+' em títulos, em média':''})</b>${b!=null?` · beta <b>${num(b,2)}</b>`:''}`;
+  document.getElementById('qdt').innerHTML=[lin('Ações',ca,va,1,bm(D.a)),lin('ETFs',ce,ve,1,bm(D.e))].concat(T2?[`<b>Dinheiro na conta:</b> ${eur(K.saldo)}`].concat(K.acerto?[`<b>Acerto total com Trading212:</b> ${K.acerto<0?'−':'+'}${eur(Math.abs(K.acerto))}`]:[]):[]).concat([lin(T2?'Total (capital líquido investido / títulos + dinheiro)':'Total',c,v,0,bm(D.a.concat(D.e)),RT)]).join('<br>')
     +'<div style="font-size:11px;color:#666;margin-top:4px">Beta = volatilidade comparada com o mercado (S&amp;P 500): 1 = oscila como o mercado; 1,3 = oscila 30% mais; 0,7 = 30% menos. Médias ponderadas pelo valor atual.</div>';
   document.getElementById('qdx').onclick=e=>{e.stopPropagation();document.getElementById('qd').style.display='none';};
   g.style.cursor='pointer';
@@ -13501,7 +13577,7 @@ setTimeout(()=>{const t=D.a.concat(D.e).filter(d=>d.ce!=null&&d.vd!=null);if(!t.
   const bg=bm(D.a.concat(D.e));
   g.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:baseline"><b>Posição global</b><span style="font-size:11px;color:var(--mu)">▸ ver posição</span></div>`
     +`<div>Investido/atual: <b style="white-space:nowrap">${eur(c)}</b> / <b style="white-space:nowrap">${eur(v)}</b></div>`
-    +`<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span>Resultado: <b style="color:${cor};white-space:nowrap">${l>=0?'+':'−'}${eur(Math.abs(l))} (${pct2(c?v/c-1:0)})</b></span>${bg!=null?`<span style="white-space:nowrap">β <b>${num(bg,2)}</b></span>`:''}</div>`
+    +`<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span>Resultado: <b style="color:${cor};white-space:nowrap">${l>=0?'+':'−'}${eur(Math.abs(l))} (${pct2(RT?RT.r:c?v/c-1:0)})</b>${RT?`<br><span style="font-size:11px;color:#555">% sobre ${eur(RT.m)} em títulos (média), como no gráfico</span>`:''}</span>${bg!=null?`<span style="white-space:nowrap">β <b>${num(bg,2)}</b></span>`:''}</div>`
     +(T2?`<div style="font-size:12px;color:#555;margin-top:3px">Capital líquido investido: <b style="white-space:nowrap">${eur(K.cap)}</b> (depositado ${eur(K.dep)}${K.base_d?` (com a base de ${eur(K.base)} em ${K.base_d.slice(8,10)}/${K.base_d.slice(5,7)}/${K.base_d.slice(0,4)})`:''} − levantado ${eur(K.lev)} − despesas ${eur(K.desp)}) · dinheiro na conta: <b style="white-space:nowrap">${eur(K.saldo)}</b></div>`:'')
     +((K=>K&&!T2?`<div style="font-size:12px;color:#555;margin-top:3px">Dinheiro na conta: <b style="white-space:nowrap">${eur(K.saldo)}</b> · valor da conta: <b style="white-space:nowrap">${eur(v+K.saldo)}</b><br>Capital posto: <b style="white-space:nowrap">${eur(K.cap)}</b> (depositado ${eur(K.dep)}${K.base_d?` (com a base de ${eur(K.base)} em ${K.base_d.slice(8,10)}/${K.base_d.slice(5,7)}/${K.base_d.slice(0,4)})`:''} − levantado ${eur(K.lev)} − despesas ${eur(K.desp)})${K.cap>0?` · <b style="color:${cor}">${pct2(l/K.cap)}</b> sobre o capital`:''}</div>`:'')(D.ps&&D.ps.k));},0);
 if(D.gh&&D.gh.t){
@@ -13796,7 +13872,7 @@ function evolucao(){                           // V243: Resultado e TIR da folha
   const S=P.s.slice();
   const K2=P.k&&P.k.rend!=null?P.k:null;     // V347: Trading 212: (títulos + dinheiro − capital) ÷ capital
   if(K2&&K2.cap>0){const t=D.a.concat(D.e).filter(d=>d.vd!=null),v=t.reduce((s,d)=>s+d.vd,0)+K2.saldo+(K2.acerto||0);
-    if(v>0){const hj=new Date().toISOString().slice(0,10),r=+(v/K2.cap-1).toFixed(4),u=S[S.length-1];
+    if(v>0){const hj=new Date().toISOString().slice(0,10),m_=P.t&&P.t.rt&&P.t.rt.m>0?P.t.rt.m:K2.cap,r=+((v-K2.cap)/m_).toFixed(4),u=S[S.length-1];
       if(u[0]>=hj)S[S.length-1]=[u[0],r,u[2],u[3]];else S.push([hj,r,null,u[3]]);}}
   else if(P.i){const t=D.a.concat(D.e).filter(d=>d.vd!=null),v=t.reduce((s,d)=>s+d.vd,0),c=(P.i.a||0)+(P.i.e||0);
     if(c>0&&v>0){const hj=new Date().toISOString().slice(0,10),r=+(v/c-1).toFixed(4),u=S[S.length-1];   // V344: o último ponto com os preços da app
@@ -13845,8 +13921,8 @@ function evolucao(){                           // V243: Resultado e TIR da folha
   const R_=T.rt,pr_=v=>v==null?'–':v>10?'&gt; +1000%':(v>=0?'+':'')+num(v*100,2)+'%',
     rl_=(nm,a,b)=>`<div style="font-size:12px;margin:3px 0">${nm}:<br><b style="color:${a==null?'#595959':cr(a)}">eu ${pr_(a)}</b> · <b style="color:#f28c00">S&amp;P 500 ${pr_(b)}</b></div>`,
     top_=R_?rl_('Rendimento do dinheiro em títulos',R_.r,R_.sr)+(R_.c!=null?rl_('Taxa anual capitalizável equivalente',R_.c,R_.sc):`<div style="font-size:12px;margin:3px 0;color:#595959">Taxa anual capitalizável equivalente: a partir de 60 dias (até agora: ${R_.n})</div>`)
-      +`<div style="font-size:11px;color:#595959;margin-bottom:4px">Ganho ${R_.g>=0?'+':'−'}${eur(Math.abs(R_.g))} sobre ${eur(R_.m)} (média)${R_.p?', sem '+eur(R_.p)+' de juros do dinheiro parado':''} · ${R_.n} ${R_.n===1?'dia':'dias'}</div>`
-      +(ul[4]!=null?`<div style="font-size:11px;margin-bottom:2px">Conta toda (com o dinheiro parado): <b style="color:${cr(ul[4])}">${pr_(ul[4])}</b>${ul[2]!=null?` · TIR <b style="color:${cr(ul[2])}">${pr_(ul[2])}/ano</b>`:''}</div>`:''):'';
+      +`<div style="font-size:11px;color:#595959;margin-bottom:4px">Ganho ${R_.g>=0?'+':'−'}${eur(Math.abs(R_.g))} sobre ${eur(R_.m)} (média) · ${R_.n} ${R_.n===1?'dia':'dias'}</div>`
+      +(ul[2]!=null?`<div style="font-size:11px;margin-bottom:2px">TIR da conta: <b style="color:${cr(ul[2])}">${pr_(ul[2])}/ano</b></div>`:''):'';
   return `<div class="card"><b>${R_?'Evolução: rendimento dos títulos (━) e TIR da conta (╍)':'Evolução: Resultado (━) e TIR por ano (╍)'}</b>
   ${top_||`<div style="font-size:12px;font-weight:700;margin:4px 0"><span style="color:${cr(ul[1])}">Resultado ${(ul[1]>=0?'+':'')+num(ul[1]*100,2)}%</span>${ul[2]!=null?` · <span style="color:${cr(ul[2])}">TIR ${(ul[2]>=0?'+':'')+num(ul[2]*100,2)}%/ano</span>`:''}</div>`}
   <div style="font-size:11px;margin-bottom:4px">TIR: ${[lin('ações','acoes'),lin('ETFs','etfs'),lin('total','total')].filter(x=>x).join(' · ')||'–'}</div>
